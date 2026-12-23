@@ -238,6 +238,34 @@ a to i během vlastního nahrávání. Upozornění ukazuje jen jména a vycház
 z adresy schůzky, takže funguje i bez agendy. Zobrazuje kolegy, kteří
 nahrávají kartu přímo.
 
+<span id="take-screenshots" />
+
+## Snímky obrazovky
+
+Když nahráváte kartu prohlížeče, můžete si uložit, co je na ní právě vidět,
+například sdílený snímek prezentace nebo schéma. Potřebujete rozšíření 0.12.0
+nebo novější a server, který snímky přijímá.
+
+Klikněte na fotoaparát v nahrávacím štítku, ve vyskakovacím okně nebo v bočním
+panelu, případně na nahrávané kartě stiskněte zkratku (**Alt+Shift+S**, pokud ji
+nezměníte vy nebo Chrome). Každé kliknutí pořídí jeden snímek viditelné části
+nahrávané karty. Mezi kliknutími se nic nezachytává a ovládání rozšíření na snímku
+není. Při nahrávání jiné obrazovky nebo aplikace fotoaparát není k dispozici.
+
+Snímky uvidíte ve vyskakovacím okně a v bočním panelu. Dokud nahrávání běží, můžete
+tam snímek smazat a smazání během několika sekund vrátit. K jedné nahrávce
+patří nejvýše 100 snímků.
+
+Nahrávka se ukládá spolu se svými snímky. Pokud se některé nepodaří odeslat,
+nahrávka počká v prohlížeči a rozšíření to zkouší dál. Hned to zkusí po volbě
+**Zkusit teď** ve vyskakovacím okně nebo v bočním panelu, případně **Opakovat
+odeslání** v Možnostech. **Uložit bez těchto snímků** uloží nahrávku teď. Vynechané
+snímky už později přidat nejde.
+
+Hotové snímky najdete v [přepisu a galerii](../user-guide/transcripts#meeting-screenshots)
+nahrávky. Řekněte ostatním účastníkům, že můžete pořizovat snímky, jak popisuje
+[Poznámka k souhlasu](#a-note-on-consent).
+
 <span id="agendas" />
 
 ## Agendy
@@ -405,6 +433,8 @@ běží. Volba **Zkusit teď** ověří spojení okamžitě. Běžící nahráv�
 šifrovaný zvuk se odešle po obnovení spojení. Jakmile rozšíření dostane z aktualizovaného serveru
 veřejný klíč vašeho účtu, můžete i během výpadku začít nahrávat. Naposledy načtená agenda zůstane v panelu k přečtení.
 
+<span id="a-note-on-consent" />
+
 ## Poznámka k souhlasu
 
 Nahrávání jiných osob může vyžadovat jejich souhlas a pravidla se liší podle
@@ -413,7 +443,5 @@ je připomínka a záznam pro odpovědnost, nikoli souhlas sám o sobě. Za
 informování účastníků a dodržení zákonů a podmínek platforem, které se na vás
 vztahují, odpovídáte vy.
 
-Pokud používáte verzi rozšíření s podporou snímků obrazovky a server jejich
-pořizování umožňuje, informujte účastníky před pořízením snímku. Snímky, které
-už jsou k nahrávce připojené, najdete v jejím
-[přepisu a galerii](../user-guide/transcripts#meeting-screenshots).
+Totéž platí pro [snímky obrazovky](#take-screenshots): mohou na nich být
+ostatní účastníci i to, co sdílejí. Informujte je, než snímek pořídíte.

@@ -1,7 +1,7 @@
 ---
 title: A meeting screenshot is taken only on a click, travels encrypted beside the audio, and never holds the recording back
 date: 2026-12-20
-updated: 2026-12-20 22:10
+updated: 2026-12-23 14:40
 status: superseded
 kind: feature
 issues: [547]
@@ -22,7 +22,7 @@ without the missing ones, says so, and they stay in the browser until the person
 
 **Superseded in part** by [A recording and its screenshots are sent as one whole](2026-12-20-recording-and-screenshots-as-one.md),
 which changes what happens when pictures cannot be sent: the recording waits for all of them, and only the person may leave one
-out. Everything else in this record still holds, and the gate on the server is still closed.
+out. Everything else in this record still holds. The gate opened after 2026.45, the first release with this code.
 
 ## Why
 
@@ -133,8 +133,8 @@ strip of previews.
 - Server: `uploadRecordingScreenshot`, the `screenshots` manifest of the `complete` route, and
   `RECORDING_SCREENSHOTS_ENABLED` in `screenshot-config.ts` as the gate. Every blob has a row in
   `storage_deletions` before its bytes are written, so a crash cannot leave an unknown file.
-- Tables `recording_screenshots` and `storage_deletions`, migrations 0169 to 0171. Both are empty and
-  inert until the gate opens.
+- Tables `recording_screenshots` and `storage_deletions`, migrations 0169 to 0171. Both stayed empty and
+  inert until the gate opened.
 - **`captureVisibleTab` works on a window, not on a tab.** The worker watches tab and window events during the
   capture and throws the picture away after any change. Removing that check would let a picture of
   another page through.
@@ -160,12 +160,14 @@ strip of previews.
 - The same browser showed the pill, popup, panel and options in English and Czech, light and dark, and on pages 440 and 360 px wide.
 - The pill was in none of 24 pictures; with hiding switched off it was in 24 of 24. A picture took
   about 0.2 s at rest and 0.5 to 0.7 s on one busy core.
-- Not covered: real meeting sites, macOS, Windows and Chrome's split view. They are checked by hand before the Store
-  release.
+- Not covered: real meeting sites, macOS, Windows and Chrome's split view. They are checked by hand before the first
+  release with the gate open.
 
 ## Consequences & open follow-ups
 
-- Opening the gate (the next release after this code) and only then the Store release of the extension.
+- The gate opened after 2026.45, the first release with this code. The Store release of the extension (0.12.0) goes
+  first and not after it as planned: against a server with the gate closed it records audio only and shows no camera,
+  and its other improvements did not have to wait. `RECORDING_SCREENSHOTS_ENABLED` stays as the way to stop intake again.
 - `finalize_receipt_conflict` marks a session whose recording is already published but whose receipt does not match. Pictures cannot
   cause it while every process knows them. A deployment that runs several processes and jumps from a version without screenshots straight
   to one with the gate open could hit it during the switch: the audio is published, the pictures are not. The release
@@ -173,7 +175,7 @@ strip of previews.
 - Pictures in the summary are a later phase of issue #547.
 - A tab in the background cannot be photographed; the controls offer to switch to it.
 - A published recording does not accept the pictures that stayed in the browser. The person can only delete them.
-- The Store entry needs a reason for `activeTab` and an updated description of the data.
+- The Store entry has its reason for `activeTab` in `extensions/recorder/store/STORE_SUBMISSION.md`.
 
 ## Related work
 
@@ -197,3 +199,4 @@ strip of previews.
 - **2026-12-15**: lifecycle, retention, quotas and backup merged (PR #555).
 - **2026-12-16**: web and MCP merged (PR #557).
 - **2026-12-20**: permission behaviour confirmed in Chromium; extension logic and controls built.
+- **2026-12-23**: 2026.45 released with the gate closed; the maintainer lets extension 0.12.0 go to the Store first; the gate opened.
