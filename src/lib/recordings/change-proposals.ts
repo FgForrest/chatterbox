@@ -23,12 +23,22 @@ import {
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
-import { AppError, ErrorCode } from "@/lib/errors";
+import { AppError, ErrorCode, isUniqueViolation } from "@/lib/errors";
 import {
     addRecordingToFolder,
     createFolder,
+    deleteFolder,
+    moveFolder,
     moveRecordingBetweenFolders,
+    renameFolder,
 } from "@/lib/folders/folders";
+import { descendantFolderIds } from "@/lib/folders/hierarchy";
+import {
+    isUnusedFolder,
+    keepJoinedMeetingPlacementsInTx,
+    type PrivateFolderUse,
+    privateFolderUse,
+} from "@/lib/folders/private-folder-use";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { isOrgAccount } from "@/lib/org/config";
 import {
@@ -36,14 +46,16 @@ import {
     type PrivateFolder,
     privateFolders,
 } from "@/lib/recordings/care";
+import { WAITS_FOR_OTHERS } from "@/lib/recordings/change-consent";
 import {
     type FilingTarget,
+    type FolderChange,
+    isFolderChange,
     MAX_CLIENT_ID,
     MAX_RECORDING_CHANGES,
     MAX_RECORDING_PROPOSAL_TITLE,
     outcomeNow,
     type RecordingChange,
-    type RecordingChangeOp,
     type RecordingChangeOutcome,
     readChanges,
     readOutcomes,
@@ -81,6 +93,10 @@ export interface RecordingChangeIssue {
         | "not_in_folder"
         | "invalid_name"
         | "same_title"
+        | "name_taken"
+        | "inside_itself"
+        | "folder_in_use"
+        | "folder_deleted"
         | "claimed_twice";
     message: string;
 }
@@ -88,8 +104,12 @@ export interface RecordingChangeIssue {
 interface CheckContext {
     details: Awaited<ReturnType<typeof ownRecordingDetails>>;
     folders: ReadonlyMap<string, PrivateFolder>;
+    /** What the folders to delete hold. */
+    use: ReadonlyMap<string, PrivateFolderUse>;
+    changes: readonly RecordingChange[];
 }
 
+type ItemChange = Exclude<RecordingChange, FolderChange>;
 type Problem = Omit<RecordingChangeIssue, "change">;
 
 function folderProblem(
@@ -118,13 +138,42 @@ function folderProblem(
     return null;
 }
 
+/** What is wrong with where something goes; only a folder may go right into the root. */
 function targetProblem(
     target: FilingTarget,
-    { folders }: CheckContext,
+    { folders, changes }: CheckContext,
+    rootToo = false,
 ): Problem | null {
-    return "id" in target
-        ? folderProblem(folders.get(target.id), target.id)
-        : folderProblem(folders.get(target.parent), target.parent, true);
+    const id = "id" in target ? target.id : target.parent;
+    const problem = folderProblem(
+        folders.get(id),
+        id,
+        rootToo || !("id" in target),
+    );
+    if (problem) return problem;
+    if (!("id" in target)) {
+        if (!target.name) {
+            return {
+                reason: "invalid_name",
+                message: "The folder's name is empty",
+            };
+        }
+        // Found by its name when applied, so it must do as it is.
+        const existing = existingTarget(target, folders);
+        const problem = existing && folderProblem(existing, existing.id);
+        if (problem) return problem;
+    }
+    const goesInto = existingTarget(target, folders)?.id ?? id;
+    return changes.some(
+        (change) =>
+            change.op === "delete_folder" &&
+            (change.subject === id || change.subject === goesInto),
+    )
+        ? {
+              reason: "folder_deleted",
+              message: "This proposal deletes the folder it goes into",
+          }
+        : null;
 }
 
 /** The folder a target already is, when there is one. */
@@ -142,8 +191,107 @@ function existingTarget(
     );
 }
 
+/** Why a folder would still be in use once the rest of the proposal is applied. */
+function inUseProblem(
+    folderId: string,
+    index: number,
+    { use, changes }: CheckContext,
+): Problem | null {
+    const held = use.get(folderId);
+    if (!held) return null;
+    const leaves = new Set<string>();
+    for (const [at, change] of changes.entries()) {
+        if (change.op === "move" && change.from === folderId) {
+            leaves.add(change.recording);
+        } else if (
+            change.op === "move_folder" ||
+            // Deleted in the order they are given.
+            (change.op === "delete_folder" && at < index)
+        ) {
+            leaves.add(change.subject);
+        }
+    }
+    const items = held.items.filter((id) => !leaves.has(id)).length;
+    const folders = held.subfolders.filter((id) => !leaves.has(id)).length;
+    if (items === 0 && folders === 0 && !held.other) return null;
+    return {
+        reason: "folder_in_use",
+        message: `Only a folder nothing uses can be deleted; ${folderId} still has ${items} items (recordings, mail or meetings) and ${folders} subfolders${held.other ? ", and tasks, an export, a share, settings of its own, a mail address in use or what others shared" : ""} after this proposal. Move out its recordings and subfolders in the same proposal, subfolders to delete before it; the rest the person does in the app`,
+    };
+}
+
+function folderChangeProblem(
+    change: FolderChange,
+    index: number,
+    context: CheckContext,
+): Problem | null {
+    const { folders } = context;
+    const subject = folders.get(change.subject);
+    if (!subject) return folderProblem(undefined, change.subject);
+    if (subject.root) {
+        return {
+            reason: "root_folder",
+            message: "The root cannot be renamed, moved or deleted",
+        };
+    }
+    const taken = (name: string, parentId: string | null) =>
+        [...folders.values()].some(
+            (folder) =>
+                folder.id !== subject.id &&
+                folder.parentId === parentId &&
+                lookupHash(folder.name) === lookupHash(name),
+        );
+    const nameTaken: Problem = {
+        reason: "name_taken",
+        message:
+            "A folder of that name is there already; move what is in one into the other instead",
+    };
+    switch (change.op) {
+        case "rename_folder":
+            if (!change.name) {
+                return { reason: "invalid_name", message: "The name is empty" };
+            }
+            if (change.name === subject.name) {
+                return {
+                    reason: "same_title",
+                    message: "It is called that already",
+                };
+            }
+            return taken(change.name, subject.parentId) ? nameTaken : null;
+        case "move_folder": {
+            const problem = targetProblem(change.folder, context, true);
+            if (problem) return problem;
+            const existing = existingTarget(change.folder, folders);
+            const into =
+                existing?.id ??
+                ("id" in change.folder
+                    ? change.folder.id
+                    : change.folder.parent);
+            if (
+                descendantFolderIds([...folders.values()], subject.id).has(into)
+            ) {
+                return {
+                    reason: "inside_itself",
+                    message: "A folder cannot go into itself or its subfolders",
+                };
+            }
+            if (existing?.id === subject.parentId) {
+                return {
+                    reason: "already_there",
+                    message: "It is in that folder already",
+                };
+            }
+            return existing && taken(subject.name, existing.id)
+                ? nameTaken
+                : null;
+        }
+        case "delete_folder":
+            return inUseProblem(subject.id, index, context);
+    }
+}
+
 function changeProblem(
-    change: RecordingChange,
+    change: ItemChange,
     context: CheckContext,
 ): Problem | null {
     const recording = context.details.get(change.recording);
@@ -163,18 +311,6 @@ function changeProblem(
     }
     const target = targetProblem(change.folder, context);
     if (target) return target;
-    if (!("id" in change.folder)) {
-        if (!change.folder.name) {
-            return {
-                reason: "invalid_name",
-                message: "The folder's name is empty",
-            };
-        }
-        // Found by its name when applied, so it must do as it is.
-        const existing = existingTarget(change.folder, context.folders);
-        const problem = existing && folderProblem(existing, existing.id);
-        if (problem) return problem;
-    }
     if (change.op === "file") {
         return recording.folderIds.length > 0
             ? {
@@ -207,6 +343,10 @@ function cleaned(change: RecordingChange): RecordingChange {
             reason,
         };
     }
+    if (change.op === "delete_folder") return { ...change, reason };
+    if (change.op === "rename_folder") {
+        return { ...change, name: oneLine(change.name), reason };
+    }
     return {
         ...change,
         folder:
@@ -215,6 +355,26 @@ function cleaned(change: RecordingChange): RecordingChange {
                 : { ...change.folder, name: oneLine(change.folder.name) },
         reason,
     };
+}
+
+/** What a change decides, which no other of its proposal may decide too. */
+function claimsOf(change: RecordingChange): string[] {
+    switch (change.op) {
+        case "file":
+        case "move":
+            return [`place ${change.recording}`];
+        case "rename":
+            return [`title ${change.recording}`];
+        case "rename_folder":
+            return [`folder name ${change.subject}`];
+        case "move_folder":
+            return [`folder place ${change.subject}`];
+        case "delete_folder":
+            return [
+                `folder name ${change.subject}`,
+                `folder place ${change.subject}`,
+            ];
+    }
 }
 
 async function requirePerson(userId: string): Promise<void> {
@@ -228,8 +388,8 @@ async function requirePerson(userId: string): Promise<void> {
 }
 
 /**
- * Store what a person's agent proposes for the person's own recordings.
- * Nothing changes until they apply it in Review. Refused with every problem
+ * Store what a person's agent proposes for the person's own recordings and
+ * private folders. Nothing changes until they apply it. Refused with every problem
  * found (400, `details.issues`), or while {@link MAX_OPEN_RECORDING_PROPOSALS}
  * of theirs wait (409).
  */
@@ -260,32 +420,47 @@ export async function proposeRecordingChanges(input: {
         );
     }
     const changes = input.changes.map(cleaned);
-    const [details, folders] = await Promise.all([
+    const [details, folderList] = await Promise.all([
         ownRecordingDetails(
             userId,
-            changes.map(({ recording }) => recording),
+            changes.flatMap((change) =>
+                isFolderChange(change) ? [] : change.recording,
+            ),
         ),
         privateFolders(userId),
     ]);
+    const folders = new Map(folderList.map((folder) => [folder.id, folder]));
     const context: CheckContext = {
         details,
-        folders: new Map(folders.map((folder) => [folder.id, folder])),
+        folders,
+        use: await privateFolderUse(
+            db,
+            userId,
+            changes.flatMap((change) =>
+                change.op === "delete_folder" && folders.has(change.subject)
+                    ? change.subject
+                    : [],
+            ),
+        ),
+        changes,
     };
     const issues: RecordingChangeIssue[] = [];
     const claimed = new Set<string>();
     for (const [index, change] of changes.entries()) {
-        const problem = changeProblem(change, context);
+        const problem = isFolderChange(change)
+            ? folderChangeProblem(change, index, context)
+            : changeProblem(change, context);
         if (problem) issues.push({ change: index, ...problem });
-        const claim = `${change.op === "rename" ? "title" : "place"} ${change.recording}`;
-        if (claimed.has(claim)) {
+        const claims = claimsOf(change);
+        if (claims.some((claim) => claimed.has(claim))) {
             issues.push({
                 change: index,
                 reason: "claimed_twice",
                 message:
-                    "Another change of this proposal files, moves or renames the same recording",
+                    "Another change of this proposal decides the same thing about this recording or folder",
             });
         }
-        claimed.add(claim);
+        for (const claim of claims) claimed.add(claim);
     }
     if (issues.length > 0) {
         throw new AppError(
@@ -296,6 +471,15 @@ export async function proposeRecordingChanges(input: {
         );
     }
     const stored = changes.map((change): StoredChange => {
+        if (isFolderChange(change)) {
+            const folder = folders.get(change.subject);
+            return folder?.parentId
+                ? {
+                      change,
+                      was: { name: folder.name, parent: folder.parentId },
+                  }
+                : { change };
+        }
         const recording = details.get(change.recording);
         return change.op === "rename" && recording
             ? { change, titleHash: titleHashOf(recording.title) }
@@ -364,11 +548,11 @@ export async function proposeRecordingChanges(input: {
     return { id };
 }
 
-/** Where a change puts a recording, as the app shows it. */
+/** Where a change puts a recording or a folder, as the app shows it. */
 export interface FilingTargetView {
     /** Null while the folder is not there. */
     id: string | null;
-    /** The names from below the root; null when the folder is gone. */
+    /** The names from below the root, none for the root; null when the folder is gone. */
     path: string[] | null;
     /** Applying makes the folder. */
     isNew: boolean;
@@ -376,10 +560,19 @@ export interface FilingTargetView {
     exported: boolean;
 }
 
-/** One change of a proposal, with what is true of its recording now. */
-export interface RecordingChangeView {
+interface ChangeStateView {
     index: number;
-    op: RecordingChangeOp;
+    reason: string | null;
+    state: "open" | RecordingChangeOutcome["state"];
+    staleReason: StaleReason | null;
+    decidedAt: string | null;
+    /** The client of the agent that passed on the decision; null when it was made in the app. */
+    decidedVia: string | null;
+}
+
+/** A change to a recording, with what is true of it now. */
+export interface ItemChangeView extends ChangeStateView {
+    op: ItemChange["op"];
     recording: {
         id: string;
         /** Null when it is gone. */
@@ -396,13 +589,34 @@ export interface RecordingChangeView {
     newTitle: string | null;
     /** It waits for a folder: filing it may start its processing. */
     startsProcessing: boolean;
-    reason: string | null;
-    state: "open" | RecordingChangeOutcome["state"];
-    staleReason: StaleReason | null;
-    decidedAt: string | null;
-    /** The client of the agent that passed on the decision; null when it was made in the app. */
-    decidedVia: string | null;
 }
+
+/** A change to a private folder, with what is true of it now. */
+export interface FolderChangeView extends ChangeStateView {
+    op: FolderChange["op"];
+    subject: {
+        id: string;
+        /** As it is now; as it was once the change is decided or the folder gone. */
+        name: string;
+        /** The names from below the root down to it; null when it is gone. */
+        path: string[] | null;
+        /** Particular people have it, or are invited to. */
+        sharedWithPeople: boolean;
+        /** An export of its own or of a folder above copies it out. */
+        exported: boolean;
+        /** Something is in it or uses it, so it cannot be deleted. */
+        inUse: boolean;
+    };
+    /** The folder it goes into; only of a move. */
+    folder: FilingTargetView | null;
+    newName: string | null;
+    /** Moving it makes an export copy it out, or stop. */
+    startsExport: boolean;
+    endsExport: boolean;
+}
+
+/** One change of a proposal. */
+export type RecordingChangeView = ItemChangeView | FolderChangeView;
 
 export interface RecordingProposalView {
     id: string;
@@ -437,9 +651,25 @@ async function viewsOf(
 ): Promise<RecordingProposalView[]> {
     if (rows.length === 0) return [];
     const ids = [...new Set(rows.flatMap((row) => row.recordingIds))];
-    const [details, folderList, facts] = await Promise.all([
+    const read = rows.map((row) => {
+        const changes = readChanges(row.changes);
+        return {
+            row,
+            changes,
+            outcomes: readOutcomes(row.outcomes, changes.length),
+        };
+    });
+    const toDelete = read.flatMap(({ changes, outcomes }) =>
+        changes.flatMap(({ change }, index) =>
+            change.op === "delete_folder" && !outcomes[index]
+                ? change.subject
+                : [],
+        ),
+    );
+    const [details, folderList, use, facts] = await Promise.all([
         ownRecordingDetails(userId, ids),
         privateFolders(userId),
+        privateFolderUse(db, userId, toDelete),
         db
             .select({
                 id: recordings.id,
@@ -485,21 +715,75 @@ async function viewsOf(
         };
     }
 
-    return rows.map((row) => {
-        const changes = readChanges(row.changes);
-        const outcomes = readOutcomes(row.outcomes, changes.length);
+    function folderChangeView(
+        { change, was }: { change: FolderChange; was?: StoredChange["was"] },
+        state: ChangeStateView,
+    ): FolderChangeView {
+        const folder = folders.get(change.subject);
+        const open = state.state === "open";
+        const above = folder?.parentId
+            ? folders.get(folder.parentId)
+            : undefined;
+        const into =
+            change.op === "move_folder"
+                ? (existingTarget(change.folder, folders) ??
+                  ("id" in change.folder
+                      ? undefined
+                      : folders.get(change.folder.parent)))
+                : undefined;
+        return {
+            ...state,
+            op: change.op,
+            subject: {
+                id: change.subject,
+                name: (open && folder?.name) || (was?.name ?? ""),
+                path: folder ? pathOf(folders, folder.id) : null,
+                sharedWithPeople: folder?.sharedWithPeople ?? false,
+                exported: folder?.exported ?? false,
+                inUse:
+                    use.has(change.subject) &&
+                    !isUnusedFolder(use.get(change.subject)),
+            },
+            folder:
+                change.op === "move_folder" ? targetView(change.folder) : null,
+            newName: change.op === "rename_folder" ? change.name : null,
+            startsExport:
+                folder !== undefined &&
+                (into?.exportedBy ?? []).some(
+                    (id) => !folder.exportedBy.includes(id),
+                ),
+            endsExport:
+                into !== undefined &&
+                (above?.exportedBy ?? []).some(
+                    (id) => !into.exportedBy.includes(id),
+                ),
+        };
+    }
+
+    return read.map(({ row, changes, outcomes }) => {
         return {
             id: row.id,
             title: decryptText(row.title),
             clientId: row.clientId,
             createdAt: row.createdAt.toISOString(),
             openChanges: row.openChanges,
-            changes: changes.map(({ change }, index): RecordingChangeView => {
+            changes: changes.map((stored, index): RecordingChangeView => {
+                const { change, was } = stored;
+                const state: ChangeStateView = {
+                    index,
+                    reason: change.reason || null,
+                    state: outcomes[index]?.state ?? "open",
+                    staleReason: outcomes[index]?.reason ?? null,
+                    decidedAt: outcomes[index]?.at ?? null,
+                    decidedVia: outcomes[index]?.via ?? null,
+                };
+                if (isFolderChange(change)) {
+                    return folderChangeView({ change, was }, state);
+                }
                 const detail = details.get(change.recording);
                 const fact = detail ? known.get(change.recording) : undefined;
-                const outcome = outcomes[index];
                 return {
-                    index,
+                    ...state,
                     op: change.op,
                     recording: {
                         id: change.recording,
@@ -522,13 +806,8 @@ async function viewsOf(
                         change.op === "rename" ? change.title || null : null,
                     startsProcessing:
                         change.op === "file" &&
-                        !outcome &&
+                        state.state === "open" &&
                         fact?.waits === true,
-                    reason: change.reason || null,
-                    state: outcome?.state ?? "open",
-                    staleReason: outcome?.reason ?? null,
-                    decidedAt: outcome?.at ?? null,
-                    decidedVia: outcome?.via ?? null,
                 };
             }),
         };
@@ -626,6 +905,11 @@ export async function openRecordingChangeCount(
     return row?.open ?? 0;
 }
 
+/** A refusal that says to try again: the tree is busy, or another change comes first. */
+function isRetryable(error: unknown): error is AppError {
+    return error instanceof AppError && error.details?.retryable === true;
+}
+
 /** Ends an apply under its locks: the change was decided meanwhile, or no longer fits. */
 class NotApplied extends Error {
     constructor(readonly outcome: RecordingChangeOutcome) {
@@ -633,8 +917,34 @@ class NotApplied extends Error {
     }
 }
 
+/** Refuse to delete a folder that another open change of its proposal is yet to empty: decided now, the deletion would be lost. */
+function assertNotEmptiedLater(
+    { changes, outcomes }: OpenProposal,
+    index: number,
+): void {
+    const change = changes[index]?.change;
+    if (change?.op !== "delete_folder") return;
+    const waits = changes.some((other, at) => {
+        if (at === index || outcomes[at]) return false;
+        return isFolderChange(other.change)
+            ? other.change.op !== "rename_folder" &&
+                  other.was?.parent === change.subject
+            : other.change.op === "move" &&
+                  other.change.from === change.subject;
+    });
+    if (waits) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "The folder is not empty yet; apply the changes that move out what is in it first",
+            409,
+            { retryable: true, waitsFor: WAITS_FOR_OTHERS },
+        );
+    }
+}
+
 interface OpenProposal {
     id: string;
+    changes: StoredChange[];
     stored: StoredChange;
     outcomes: (RecordingChangeOutcome | null)[];
 }
@@ -673,6 +983,7 @@ async function readChange(
     }
     return {
         id: row.id,
+        changes,
         stored,
         outcomes: readOutcomes(row.outcomes, changes.length),
     };
@@ -736,13 +1047,47 @@ async function isPlainFolder(
     return folder !== undefined;
 }
 
+/** Why a change to a folder no longer fits what it was proposed on; null when it does. The function that applies it checks where it goes. */
+async function folderStaleness(
+    executor: Pick<typeof db, "select">,
+    userId: string,
+    change: FolderChange,
+    was: StoredChange["was"],
+): Promise<StaleReason | null> {
+    const [folder] = await executor
+        .select({
+            name: recordingFolders.name,
+            parentId: recordingFolders.parentId,
+        })
+        .from(recordingFolders)
+        .where(
+            and(
+                eq(recordingFolders.id, change.subject),
+                eq(recordingFolders.userId, userId),
+                isNotNull(recordingFolders.parentId),
+            ),
+        )
+        .limit(1);
+    if (!folder) return "gone";
+    if (change.op === "move_folder") {
+        return folder.parentId === was?.parent ? null : "changed";
+    }
+    if (decryptText(folder.name) !== was?.name) return "changed";
+    if (change.op === "rename_folder") return null;
+    const use = await privateFolderUse(executor, userId, [change.subject]);
+    return isUnusedFolder(use.get(change.subject)) ? null : "not_empty";
+}
+
 /** Why a change no longer fits what it was proposed on; null when it does. */
 async function staleness(
     executor: Pick<typeof db, "select">,
     userId: string,
-    { change, titleHash }: StoredChange,
+    { change, titleHash, was }: StoredChange,
     folderId: string | null,
 ): Promise<StaleReason | null> {
+    if (isFolderChange(change)) {
+        return folderStaleness(executor, userId, change, was);
+    }
     const [recording] = await executor
         .select({ title: chatterItems.title })
         .from(recordings)
@@ -823,11 +1168,13 @@ async function applyChange(
     let written = false;
     try {
         const known =
-            change.op !== "rename" && "id" in change.folder
+            (change.op === "file" || change.op === "move") &&
+            "id" in change.folder
                 ? change.folder.id
                 : null;
         // Before a folder is made for nothing; the guard decides.
         const stale = await staleness(db, userId, stored, known);
+        if (stale === "not_empty") assertNotEmptiedLater(proposal, index);
         if (stale) throw new NotApplied(outcomeNow("stale", stale));
         const guarded = (folderId: string | null) => async (tx: Tx) => {
             const current = await readChange(
@@ -840,6 +1187,7 @@ async function applyChange(
             const decided = current.outcomes[index];
             if (decided) throw new NotApplied(decided);
             const stale = await staleness(tx, userId, current.stored, folderId);
+            if (stale === "not_empty") assertNotEmptiedLater(current, index);
             if (stale) throw new NotApplied(outcomeNow("stale", stale));
             await writeOutcomeInTx(tx, userId, current, index, applied);
             written = true;
@@ -855,6 +1203,30 @@ async function applyChange(
             });
             return applied;
         }
+        if (change.op === "rename_folder") {
+            await renameFolder({
+                userId,
+                folderId: change.subject,
+                name: change.name,
+                origin,
+                guard: guarded(null),
+            });
+            return applied;
+        }
+        if (change.op === "delete_folder") {
+            await deleteFolder(userId, change.subject, {
+                origin,
+                guard: async (tx) => {
+                    await guarded(null)(tx);
+                    await keepJoinedMeetingPlacementsInTx(
+                        tx,
+                        userId,
+                        change.subject,
+                    );
+                },
+            });
+            return applied;
+        }
         const folderId =
             "id" in change.folder
                 ? change.folder.id
@@ -867,6 +1239,16 @@ async function applyChange(
                           origin,
                       })
                   ).id;
+        if (change.op === "move_folder") {
+            await moveFolder({
+                userId,
+                folderId: change.subject,
+                parentId: folderId,
+                origin,
+                guard: guarded(null),
+            });
+            return applied;
+        }
         if (change.op === "file") {
             await addRecordingToFolder({
                 userId,
@@ -893,8 +1275,14 @@ async function applyChange(
         if (error instanceof NotApplied) {
             return settle(userId, proposalId, index, error.outcome);
         }
-        // Refused by the rules of the app; a failure of the app leaves it open.
-        if (error instanceof AppError && error.statusCode < 500) {
+        // Refused by the rules of the app, or a folder of that name is there; a
+        // failure of the app or a busy tree leaves it open.
+        if (
+            isUniqueViolation(error) ||
+            (error instanceof AppError &&
+                error.statusCode < 500 &&
+                !isRetryable(error))
+        ) {
             return settle(
                 userId,
                 proposalId,
@@ -908,7 +1296,9 @@ async function applyChange(
 
 /**
  * Apply or decline changes of a person's own proposal (404 for anyone
- * else's), one by one: one that cannot be applied does not stop the others,
+ * else's), one by one, folders to delete last. One that cannot be decided
+ * right now stays open and is left out of the answer, or thrown when none was
+ * decided: one that cannot be applied does not stop the others,
  * and one decided already keeps what became of it, so sending the same
  * request again does nothing twice. A change the proposal does not have is
  * refused (400) before any is decided.
@@ -925,20 +1315,37 @@ export async function decideRecordingChanges(
     const asked = [...new Set(indexes)].sort((a, b) => a - b);
     const last = asked.at(-1);
     if (last !== undefined) {
-        await readChange(db, userId, proposalId, last, false);
+        const { changes } = await readChange(
+            db,
+            userId,
+            proposalId,
+            last,
+            false,
+        );
+        const deletes = (index: number) =>
+            Number(changes[index]?.change.op === "delete_folder");
+        // Once what the others move out has left the folder.
+        asked.sort((a, b) => deletes(a) - deletes(b) || a - b);
     }
+    let waiting: AppError | null = null;
     for (const index of asked) {
-        decided.push({
-            index,
-            outcome:
-                decision === "apply"
-                    ? await applyChange(userId, proposalId, index, through)
-                    : await settle(userId, proposalId, index, {
-                          ...outcomeNow("declined"),
-                          ...viaOf(through.via),
-                      }),
-        });
+        try {
+            decided.push({
+                index,
+                outcome:
+                    decision === "apply"
+                        ? await applyChange(userId, proposalId, index, through)
+                        : await settle(userId, proposalId, index, {
+                              ...outcomeNow("declined"),
+                              ...viaOf(through.via),
+                          }),
+            });
+        } catch (error) {
+            if (!isRetryable(error)) throw error;
+            waiting ??= error;
+        }
     }
+    if (waiting && decided.length === 0) throw waiting;
     return decided;
 }
 
@@ -1000,6 +1407,12 @@ export async function restoreRecordingProposalsInTx(
             ? { id: mapId(target.id) }
             : { ...target, parent: mapId(target.parent) };
     const mapChange = (change: RecordingChange): RecordingChange => {
+        if (isFolderChange(change)) {
+            const subject = mapId(change.subject);
+            return change.op === "move_folder"
+                ? { ...change, subject, folder: mapTarget(change.folder) }
+                : { ...change, subject };
+        }
         const recording = mapId(change.recording);
         if (change.op === "rename") return { ...change, recording };
         const folder = mapTarget(change.folder);
@@ -1009,8 +1422,9 @@ export async function restoreRecordingProposalsInTx(
     };
     const rows = proposals.map((proposal) => {
         const changes = proposal.changes.map(
-            ({ change, ...rest }): StoredChange => ({
+            ({ change, was, ...rest }): StoredChange => ({
                 ...rest,
+                ...(was ? { was: { ...was, parent: mapId(was.parent) } } : {}),
                 change: mapChange(change),
             }),
         );

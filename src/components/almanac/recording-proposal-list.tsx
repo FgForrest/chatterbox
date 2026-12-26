@@ -4,21 +4,26 @@ import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useFormatter } from "next-intl";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { Button } from "@/components/ui/button";
-import { getApiErrorMessage } from "@/lib/api-errors";
+import { parseApiError } from "@/lib/api-errors";
 import { formatDurationMs } from "@/lib/format-duration";
 import { itemDetailHref } from "@/lib/item-detail";
-import { isHarmlessRecordingChange } from "@/lib/recordings/change-consent";
+import {
+    isFolderChangeView,
+    isHarmlessRecordingChange,
+} from "@/lib/recordings/change-consent";
 import type { RecordingChangeOutcome } from "@/lib/recordings/change-proposal-store";
 import type {
+    FolderChangeView,
+    ItemChangeView,
     RecordingChangeView,
     RecordingProposalView,
 } from "@/lib/recordings/change-proposals";
 
-/** What a person's agent proposed for their own recordings, for them to apply or decline change by change. */
+/** What a person's agent proposed for their own recordings and private folders, for them to apply or decline change by change. */
 export function RecordingProposalList({
     proposals,
     focus,
@@ -41,27 +46,38 @@ export function RecordingProposalList({
 
 interface ChangeGroup {
     key: string;
+    kind: "into" | "rename" | "folders";
+    /** Where recordings go. */
     folder: RecordingChangeView["folder"];
     changes: RecordingChangeView[];
 }
 
-/** By the folder things go to, renames last. */
+const GROUP_ORDER = ["into", "rename", "folders"];
+
+/** Recordings by the folder they go to, then their new titles, then what happens to folders. */
 function groupsOf(changes: readonly RecordingChangeView[]): ChangeGroup[] {
     const groups = new Map<string, ChangeGroup>();
     for (const change of changes) {
-        const key = change.folder
-            ? `folder ${change.folder.id ?? change.folder.path?.join("/").toLocaleLowerCase()}`
-            : "rename";
-        const group = groups.get(key) ?? {
+        const folder = isFolderChangeView(change) ? null : change.folder;
+        const kind = isFolderChangeView(change)
+            ? "folders"
+            : folder
+              ? "into"
+              : "rename";
+        const key = folder
+            ? `folder ${folder.id ?? folder.path?.join("/").toLocaleLowerCase()}`
+            : kind;
+        const group: ChangeGroup = groups.get(key) ?? {
             key,
-            folder: change.folder,
+            kind,
+            folder,
             changes: [],
         };
         group.changes.push(change);
         groups.set(key, group);
     }
     return [...groups.values()].sort(
-        (a, b) => Number(a.folder === null) - Number(b.folder === null),
+        (a, b) => GROUP_ORDER.indexOf(a.kind) - GROUP_ORDER.indexOf(b.kind),
     );
 }
 
@@ -147,12 +163,19 @@ function ProposalCard({
                     }),
                 },
             );
-            if (!response.ok) {
-                throw new Error(await getApiErrorMessage(response, failed));
+            let decided: { index: number; outcome: RecordingChangeOutcome }[] =
+                [];
+            if (response.ok) {
+                ({ decided } = (await response.json()) as {
+                    decided: typeof decided;
+                });
+            } else {
+                const { error, details } = await parseApiError(response);
+                // None could be decided right now; they all still wait.
+                if (details?.retryable !== true) {
+                    throw new Error(error || failed);
+                }
             }
-            const { decided } = (await response.json()) as {
-                decided: { index: number; outcome: RecordingChangeOutcome }[];
-            };
             const outcomes = new Map(
                 decided.map(({ index, outcome }) => [index, outcome]),
             );
@@ -175,6 +198,7 @@ function ProposalCard({
             const applied = count("applied");
             const declined = count("declined");
             const stale = count("stale");
+            const waiting = chosen.length - decided.length;
             if (applied > 0) {
                 toast.success(
                     i18n(
@@ -196,6 +220,14 @@ function ProposalCard({
                     i18n(
                         "{count, plural, one {# change was out of date and not applied} other {# changes were out of date and not applied}}.",
                         { count: stale },
+                    ),
+                );
+            }
+            if (waiting > 0) {
+                toast.warning(
+                    i18n(
+                        "{count, plural, one {# change still waits} other {# changes still wait}}: it could not be applied now, or another change comes first.",
+                        { count: waiting },
                     ),
                 );
             }
@@ -288,7 +320,7 @@ function ProposalCard({
 }
 
 function Group({
-    group: { folder, changes },
+    group: { kind, folder, changes },
     proposalId,
     selected,
     onToggle,
@@ -302,6 +334,7 @@ function Group({
     const groupId = useId();
     const open = changes.filter((change) => change.state === "open");
     function title(): string {
+        if (kind === "folders") return i18n("Your private folders");
         if (!folder) return i18n("Rename");
         return folder.path
             ? i18n("Into {folder}", { folder: folder.path.join(" / ") })
@@ -325,40 +358,41 @@ function Group({
                 )}
             </div>
             <ul className="divide-y rounded-md border">
-                {changes.map((change) => (
-                    <ChangeRow
-                        key={change.index}
-                        inputId={`recording-change-${proposalId}-${change.index}`}
-                        describedBy={groupId}
-                        change={change}
-                        checked={selected.has(change.index)}
-                        onToggle={(on) => onToggle([change.index], on)}
-                    />
-                ))}
+                {changes.map((change) => {
+                    const row: RowProps = {
+                        inputId: `recording-change-${proposalId}-${change.index}`,
+                        describedBy: groupId,
+                        checked: selected.has(change.index),
+                        onToggle: (on) => onToggle([change.index], on),
+                    };
+                    return isFolderChangeView(change) ? (
+                        <FolderRow
+                            key={change.index}
+                            {...row}
+                            change={change}
+                        />
+                    ) : (
+                        <ItemRow key={change.index} {...row} change={change} />
+                    );
+                })}
             </ul>
         </section>
     );
 }
 
-function ChangeRow({
-    inputId,
-    describedBy,
-    change,
-    checked,
-    onToggle,
-}: {
+interface RowProps {
     inputId: string;
     /** The heading that says where the change leads. */
     describedBy: string;
-    change: RecordingChangeView;
     checked: boolean;
     onToggle: (on: boolean) => void;
-}) {
+}
+
+function ItemRow({ change, ...row }: RowProps & { change: ItemChangeView }) {
     const i18n = useExtracted();
     const format = useFormatter();
     const { recording } = change;
     const open = change.state === "open";
-    const title = recording.title ?? i18n("A deleted recording");
     const facts = [
         recording.recordedAt &&
             format.dateTime(new Date(recording.recordedAt), {
@@ -387,23 +421,8 @@ function ChangeRow({
                   i18n("People you share it with will see the new title."),
           ].filter((note) => note !== false)
         : [];
-
-    function decision(): string {
-        const date = change.decidedAt
-            ? format.dateTime(new Date(change.decidedAt), {
-                  dateStyle: "medium",
-              })
-            : "";
-        if (change.state === "applied")
-            return i18n("Applied, {date}", { date });
-        if (change.state === "declined") {
-            return i18n("Declined, {date}", { date });
-        }
+    function staleText(): string {
         switch (change.staleReason) {
-            case "restored":
-                return i18n(
-                    "Not applied: it came back from a backup undecided.",
-                );
             case "conflict":
                 return i18n(
                     "Not applied: the folder was deleted or shared, or the recording cannot be changed now.",
@@ -417,6 +436,178 @@ function ChangeRow({
                     "Not applied: the recording was moved or renamed since the proposal.",
                 );
         }
+    }
+    return (
+        <ChangeRow
+            {...row}
+            change={change}
+            title={recording.title ?? i18n("A deleted recording")}
+            newTitle={open ? change.newTitle : null}
+            facts={
+                <>
+                    {facts.join(", ")}
+                    {recording.title !== null && (
+                        <>
+                            {facts.length > 0 && ", "}
+                            <Link
+                                href={itemDetailHref(recording.id, {
+                                    view: "private",
+                                })}
+                                className="text-primary hover:underline"
+                            >
+                                {i18n("open")}
+                            </Link>
+                        </>
+                    )}
+                </>
+            }
+            notes={notes}
+            staleText={staleText()}
+        />
+    );
+}
+
+function FolderRow({
+    change,
+    ...row
+}: RowProps & { change: FolderChangeView }) {
+    const i18n = useExtracted();
+    const { op, subject, folder } = change;
+    const open = change.state === "open";
+    const path = open ? subject.path : null;
+    const above = path?.slice(0, -1) ?? [];
+    function action(): string {
+        if (op === "delete_folder") return i18n("Delete the folder");
+        if (op === "rename_folder") {
+            return open
+                ? i18n("Rename the folder")
+                : i18n("Rename the folder to {name}", {
+                      name: change.newName ?? "",
+                  });
+        }
+        if (!folder?.path) {
+            return i18n("Move into a folder that no longer exists");
+        }
+        return folder.path.length > 0
+            ? i18n("Move into {folder}", { folder: folder.path.join(" / ") })
+            : i18n("Move to the top of your private folders");
+    }
+    function shownNotes(): string[] {
+        if (!open) return [];
+        if (!subject.path) return [i18n("The folder no longer exists.")];
+        return [
+            op === "delete_folder" &&
+                (subject.inUse
+                    ? i18n(
+                          "Something is in the folder or uses it now, so it cannot be deleted yet. First apply the changes that move it out.",
+                      )
+                    : i18n("The folder is empty.")),
+            op === "delete_folder" &&
+                i18n(
+                    "Its e-mail address stops working for good. This cannot be undone.",
+                ),
+            op === "rename_folder" &&
+                subject.sharedWithPeople &&
+                i18n("People you share it with may see the new name."),
+            op === "rename_folder" &&
+                subject.exported &&
+                i18n("It is exported: its copies move to the new name."),
+            op === "move_folder" &&
+                i18n(
+                    "Everything in it moves along. Processing settings of the new place apply to what is filed in it later, unless it has its own.",
+                ),
+            folder?.isNew && i18n("The folder will be created."),
+            change.startsExport &&
+                i18n(
+                    "It goes into an exported folder, so what is in it is copied out of the app.",
+                ),
+            change.endsExport &&
+                i18n(
+                    "It leaves an exported folder, so that export stops covering it.",
+                ),
+            op === "move_folder" &&
+                subject.exported &&
+                !change.startsExport &&
+                !change.endsExport &&
+                i18n("It is exported: its copies move along."),
+        ].filter((note) => typeof note === "string");
+    }
+    function staleText(): string {
+        switch (change.staleReason) {
+            case "conflict":
+                return i18n(
+                    "Not applied: the folder it goes into was deleted or shared, or has a folder of that name.",
+                );
+            case "gone":
+                return i18n("Not applied: the folder was deleted.");
+            case "not_empty":
+                return i18n(
+                    "Not applied: something was in the folder or used it.",
+                );
+            default:
+                return i18n(
+                    "Not applied: the folder was moved or renamed since the proposal.",
+                );
+        }
+    }
+    return (
+        <ChangeRow
+            {...row}
+            change={change}
+            title={subject.name}
+            newTitle={open ? change.newName : null}
+            facts={[
+                action(),
+                above.length > 0 &&
+                    i18n("now in {folder}", { folder: above.join(" / ") }),
+            ]
+                .filter(Boolean)
+                .join(", ")}
+            notes={shownNotes()}
+            staleText={staleText()}
+        />
+    );
+}
+
+function ChangeRow({
+    inputId,
+    describedBy,
+    checked,
+    onToggle,
+    change,
+    title,
+    newTitle,
+    facts,
+    notes,
+    staleText,
+}: RowProps & {
+    change: RecordingChangeView;
+    title: string;
+    /** What an open change would call it. */
+    newTitle: string | null;
+    facts: ReactNode;
+    notes: string[];
+    /** Why it was not applied, when it was not. */
+    staleText: string;
+}) {
+    const i18n = useExtracted();
+    const format = useFormatter();
+    const open = change.state === "open";
+
+    function decision(): string {
+        const date = change.decidedAt
+            ? format.dateTime(new Date(change.decidedAt), {
+                  dateStyle: "medium",
+              })
+            : "";
+        if (change.state === "applied")
+            return i18n("Applied, {date}", { date });
+        if (change.state === "declined") {
+            return i18n("Declined, {date}", { date });
+        }
+        return change.staleReason === "restored"
+            ? i18n("Not applied: it came back from a backup undecided.")
+            : staleText;
     }
 
     return (
@@ -438,38 +629,21 @@ function ChangeRow({
                     htmlFor={open ? inputId : undefined}
                     className="flex flex-wrap items-center gap-x-1.5 break-words"
                 >
-                    <span className={change.newTitle ? "" : "font-medium"}>
+                    <span className={newTitle ? "" : "font-medium"}>
                         {title}
                     </span>
-                    {change.newTitle && open && (
+                    {newTitle && (
                         <>
                             <ArrowRight
                                 className="size-3.5 shrink-0 text-muted-foreground"
                                 aria-label={i18n("becomes")}
                             />
-                            <span className="font-medium">
-                                {change.newTitle}
-                            </span>
+                            <span className="font-medium">{newTitle}</span>
                         </>
                     )}
                 </label>
                 <div id={`${inputId}-facts`}>
-                    <p className="text-xs text-muted-foreground">
-                        {facts.join(", ")}
-                        {recording.title !== null && (
-                            <>
-                                {facts.length > 0 && ", "}
-                                <Link
-                                    href={itemDetailHref(recording.id, {
-                                        view: "private",
-                                    })}
-                                    className="text-primary hover:underline"
-                                >
-                                    {i18n("open")}
-                                </Link>
-                            </>
-                        )}
-                    </p>
+                    <p className="text-xs text-muted-foreground">{facts}</p>
                     {notes.length > 0 && (
                         <p className="text-xs">{notes.join(" ")}</p>
                     )}

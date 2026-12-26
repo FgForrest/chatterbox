@@ -21,8 +21,15 @@ export const MAX_RECORDING_CHANGES = 50;
 export const MAX_RECORDING_PROPOSAL_TITLE = 120;
 export const MAX_RECORDING_CHANGE_REASON = 500;
 
-/** What a person's agent may propose for their recordings. */
-export const RECORDING_CHANGE_OPS = ["file", "move", "rename"] as const;
+/** What a person's agent may propose for their recordings and private folders. */
+export const RECORDING_CHANGE_OPS = [
+    "file",
+    "move",
+    "rename",
+    "rename_folder",
+    "move_folder",
+    "delete_folder",
+] as const;
 export type RecordingChangeOp = (typeof RECORDING_CHANGE_OPS)[number];
 
 /** What a proposal is called once what it says of a recording had to go. */
@@ -62,35 +69,75 @@ const changeSchema = z.discriminatedUnion("op", [
         title: z.string().max(MAX_RECORDING_TITLE_LENGTH),
         reason: reasonSchema,
     }),
+    z.object({
+        op: z.literal("rename_folder"),
+        subject: idSchema,
+        name: z.string().max(MAX_FOLDER_NAME),
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("move_folder"),
+        subject: idSchema,
+        // The folder it goes into; the root is one.
+        folder: targetSchema,
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("delete_folder"),
+        subject: idSchema,
+        reason: reasonSchema,
+    }),
 ]);
 
-/** Where a recording goes: a folder, or one of a name in a folder. */
+/** Where a recording or a folder goes: a folder, or one of a name in a folder. */
 export type FilingTarget = z.infer<typeof targetSchema>;
 /** One change a proposal asks for. */
 export type RecordingChange = z.infer<typeof changeSchema>;
+/** One about a folder; the others are about a recording. */
+export type FolderChange = Extract<RecordingChange, { subject: string }>;
+
+export function isFolderChange(
+    change: RecordingChange,
+): change is FolderChange {
+    return "subject" in change;
+}
 
 const storedChangeSchema = z.object({
     change: changeSchema,
     /** Of a rename: the hash of the title it was proposed for. */
     titleHash: z.string().max(64).optional(),
+    /** Of a change to a folder: what it was called and where it was then. */
+    was: z
+        .object({ name: z.string().max(MAX_FOLDER_NAME), parent: idSchema })
+        .optional(),
 });
 export type StoredChange = z.infer<typeof storedChangeSchema>;
 
 /** Longest client id kept, as much as a restore takes. */
 export const MAX_CLIENT_ID = 200;
 
+/** Why a change was not applied. */
+export const STALE_REASONS = [
+    "changed",
+    "conflict",
+    "gone",
+    "not_empty",
+    "restored",
+] as const;
+
 const outcomeSchema = z.object({
     state: z.enum(["applied", "declined", "stale"]),
     at: z.string().max(40),
     /** Why a stale one was not applied. */
-    reason: z.enum(["changed", "conflict", "gone", "restored"]).optional(),
+    reason: z.enum(STALE_REASONS).optional(),
     /** The client through which the person's agent passed on their decision; absent when they decided in the app. */
     via: z.string().max(MAX_CLIENT_ID).optional(),
 });
 /**
  * What became of a change. A `stale` one was not applied: `changed`, the
- * recording is not where or what it was; `conflict`, the app refuses it now;
- * `gone`, the recording or what the change said of it was erased;
+ * recording or folder is not where or what it was; `conflict`, the app
+ * refuses it now; `gone`, the recording or what the change said of it was
+ * erased, or the folder deleted; `not_empty`, the folder to delete is in use;
  * `restored`, it came undecided from a backup.
  */
 export type RecordingChangeOutcome = z.infer<typeof outcomeSchema>;
@@ -138,7 +185,10 @@ export function storedOutcomes(
 }
 
 export function recordingIdsOf(changes: readonly StoredChange[]): string[] {
-    return [...new Set(changes.map(({ change }) => change.recording))].sort();
+    const ids = changes.flatMap(({ change }) =>
+        isFolderChange(change) ? [] : change.recording,
+    );
+    return [...new Set(ids)].sort();
 }
 
 export function outcomeNow(
@@ -155,7 +205,8 @@ export function outcomeNow(
 /**
  * Take what the owner's proposals say of a recording out of them, decided
  * ones included: the proposed title, the hash of its present one, the name of a folder to be made for it,
- * the reason, and the proposal's own title, which may speak of it. An open
+ * the reason, and the proposal's own title and the reasons of its changes to
+ * folders, which may speak of it. An open
  * change that then says nothing, or whose recording is gone, is stale.
  *
  * Under the recording's lock, which proposing and applying take before a
@@ -185,6 +236,10 @@ export async function forgetRecordingInProposalsInTx(
         const outcomes = readOutcomes(row.outcomes, changes.length);
         for (const [index, stored] of changes.entries()) {
             const { change } = stored;
+            if (isFolderChange(change)) {
+                change.reason = null;
+                continue;
+            }
             if (change.recording !== recordingId) continue;
             delete stored.titleHash;
             let says = true;

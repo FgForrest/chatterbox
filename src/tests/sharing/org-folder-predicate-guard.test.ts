@@ -104,6 +104,8 @@ const ALLOWED: Record<string, string> = {
         "Receiver filing and visible private folder aliases follow invitation membership.",
     "lib/recordings/care.ts":
         "Care of a person's own recordings names only folders of the caller's Private tree; sharing is read with the publication predicate.",
+    "lib/folders/private-folder-use.ts":
+        "Subfolders of the caller's own private folders, to tell whether one is unused; the caller has checked whose they are.",
     "lib/recordings/change-proposals.ts":
         "Proposed filing is checked and applied only in the caller's Private tree, in folders shared with nobody.",
     "lib/mail/detail.ts":

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { McpToolError } from "@/lib/mcp/errors";
+import { WAITS_FOR_OTHERS } from "@/lib/recordings/change-consent";
 
 /** Recorded as the client of a decision whose token names none. */
 export const UNNAMED_CLIENT = "mcp";
@@ -54,6 +55,21 @@ export const UNREAD_EFFECTS = {
     needs_consent_to_effects: true,
 };
 
+const NOT_DECIDED = [
+    "needs_consent_to_effects",
+    "refused",
+    "failed",
+    "waits_for_others",
+] as const;
+
+function notDecidedBecause(error: unknown): (typeof NOT_DECIDED)[number] {
+    if (!(error instanceof AppError)) return "failed";
+    if (error.details?.waitsFor === WAITS_FOR_OTHERS) return "waits_for_others";
+    return error.statusCode < 500 && error.details?.retryable !== true
+        ? "refused"
+        : "failed";
+}
+
 /** What every tool of this kind answers with. */
 export const decisionOutput = {
     decided: z.array(
@@ -65,7 +81,7 @@ export const decisionOutput = {
                     "What became of it; one decided earlier keeps what became of it then.",
                 ),
             stale_reason: z
-                .enum(["changed", "conflict", "gone", "restored"])
+                .enum(["changed", "conflict", "gone", "not_empty", "restored"])
                 .nullable(),
         }),
     ),
@@ -74,9 +90,9 @@ export const decisionOutput = {
             z.object({
                 index: z.number().int(),
                 because: z
-                    .enum(["needs_consent_to_effects", "refused", "failed"])
+                    .enum(NOT_DECIDED)
                     .describe(
-                        "`refused`: the person may not decide it, so do not try again; `failed`: the app failed, try again.",
+                        "`refused`: the person may not decide it, so do not try again; `failed`: the app failed, try again; `waits_for_others`: a folder to delete that other open changes of the proposal are to empty: decide those first.",
                     ),
                 effects: z.array(z.string()),
             }),
@@ -91,12 +107,14 @@ export interface Decidable {
     needsConsent: boolean;
     /** It can only be declined: a newer version stored it. */
     unknown?: boolean;
+    /** Decided after the others, whatever its index. */
+    last?: boolean;
     effects: string[];
 }
 
 interface Outcome {
     state: "applied" | "declined" | "stale";
-    reason?: "changed" | "conflict" | "gone" | "restored";
+    reason?: "changed" | "conflict" | "gone" | "not_empty" | "restored";
 }
 
 /**
@@ -124,6 +142,8 @@ export async function decideWithConsent(
             { changes: missing },
         );
     }
+    const last = (index: number) => Number(byIndex.get(index)?.last === true);
+    asked.sort((a, b) => last(a) - last(b) || a - b);
     const applying = input.decision === "apply";
     const unknown = asked.filter((index) => {
         const change = byIndex.get(index);
@@ -155,7 +175,7 @@ export async function decideWithConsent(
     }[] = [];
     const notDecided: {
         index: number;
-        because: "needs_consent_to_effects" | "refused" | "failed";
+        because: (typeof NOT_DECIDED)[number];
         effects: string[];
     }[] = [];
     for (const index of asked) {
@@ -178,16 +198,16 @@ export async function decideWithConsent(
                 stale_reason: outcome.reason ?? null,
             });
         } catch (error) {
-            const refused = error instanceof AppError && error.statusCode < 500;
+            const because = notDecidedBecause(error);
             // Nothing was decided yet: the call is refused as a whole.
-            if (refused && decided.length === 0) throw error;
+            if (because === "refused" && decided.length === 0) throw error;
             console.error("[mcp] a change was not decided", {
                 index,
                 error: error instanceof Error ? error.name : "unknown",
             });
             notDecided.push({
                 index,
-                because: refused ? "refused" : "failed",
+                because,
                 effects,
             });
         }

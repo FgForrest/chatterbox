@@ -92,15 +92,17 @@ A fact your agent adds or corrects counts as entered by hand: no recording or ma
 
 A change is checked again when you apply it. If what it is about changed meanwhile, or the record became the Organization's, it is not applied and says why. Things you delete this way may be suggested by Learn again. Your own full backup holds these proposals, and a restore brings them back as history.
 
-### Your recordings, proposed by your agent
+### Your recordings and folders, proposed by your agent
 
-Your AI client can also look over your own recordings and propose where to file them and what to call them (see [Looking after recordings](../self-hosting/mcp#looking-after-recordings)). Ask it, for example, to file what is in no folder. The proposals wait under **Review → Your recordings, proposed by your agent**, grouped by the folder the recordings go to, and only you see them. You can also decide in the conversation: the client tells you what each change does and applies what you agree to.
+Your AI client can also look over your own recordings and propose where to file them, what to call them, and how to arrange your private folders (see [Looking after recordings](../self-hosting/mcp#looking-after-recordings)). Ask it, for example, to file what is in no folder, or to join two folders into one. It can delete only a folder that nothing is in and nothing uses. The proposals wait under **Review → Your recordings and folders, proposed by your agent**, grouped by the folder the recordings go to, and only you see them. You can also decide in the conversation: the client tells you what each change does and applies what you agree to.
 
 Before you choose **Apply selected**, look at what a change says:
 
 - **Filing it may start its processing**: a new recording waits for a folder before it is processed.
 - **Recordings in this folder are exported from the app**: a copy leaves the app. Such a change does not start selected.
 - **The folder will be created**: nothing of that name is there yet.
+- **Delete the folder**: it never starts selected, and the folder's e-mail address stops working for good. If the same proposal first moves something out of the folder, apply that first.
+- **It is exported**: renaming or moving such a folder also changes its copies outside the app, so it does not start selected. Neither does renaming a folder you share, since the others may see the new name.
 - A new title does not start selected when you wrote the present one yourself, or when the Organization or people you share the recording with see its title.
 
 If you renamed the recording meanwhile, it does not get the new title. If you filed it elsewhere, or shared the folder with someone, it is not filed or moved. The change then says why. Your agent cannot delete a recording this way, change its audio or change who can open it.
