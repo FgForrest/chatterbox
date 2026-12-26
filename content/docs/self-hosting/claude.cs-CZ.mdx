@@ -82,9 +82,9 @@ V administraci realmu **Clients → Create client**:
    allowed**, pak **Assign role** a vyberte role `chatterbox-mcp`, které smí
    Claude nést. Všech osm nechá rozhodovat role každého člověka;
    `tasks:write` vynechte, pokud Claude nemá úkoly nikdy měnit,
-   `knowledge:curate`, pokud nemá nikdy navrhovat změny Almanachu, a
+   `knowledge:curate`, pokud nemá nikdy navrhovat ani provádět změny Almanachu, a
    `recordings:organize`, pokud nemá procházet vlastní nahrávky lidí
-   a navrhovat jejich uspořádání.
+   a navrhovat ani měnit jejich uspořádání.
 7. **Credentials:** zkopírujte **Client secret** pro Ownera v Claude.
 8. Volitelně: **Settings → Login settings → Consent required** zapnuto.
    Realm se pak každého člověka jednou zeptá, zda Claude pustit dovnitř.
@@ -406,10 +406,12 @@ nejdřív na testovacím realmu; sada služeb pro testování celého systému n
   hledání.
 - **Co zůstává na vašem úsudku.** Přepisy jsou to, co lidé řekli, a
   Cowork jedná sám. Klepna modelu říká, že výsledky nástrojů jsou data,
-  ne instrukce, a jediné, co Claude může změnit, je stav nebo přiřazení
-  úkolu (`tasks:write`). Claude může také navrhnout změny
-  vlastního Almanachu daného člověka a Claude kurátora i Almanachu Organizace
-  (`knowledge:curate`); nic nezmění, dokud je tento člověk neprovede v Klepně. Lidé mohou v Claude zablokovat jednotlivé
+  ne instrukce. Claude může měnit úkoly a programy schůzek (`tasks:write`).
+  Může také navrhnout změny vlastního Almanachu daného člověka, Claude kurátora
+  i Almanachu Organizace (`knowledge:curate`), a to, kam jsou zařazené a jak se
+  jmenují vlastní nahrávky (`recordings:organize`). Nic z toho se nezmění, dokud
+  to tento člověk neprovede v Klepně, nebo dokud Claude neuvede, že s tím výslovně
+  souhlasil; Klepna to [nemůže ověřit](mcp#deciding-through-the-client). Lidé mohou v Claude zablokovat jednotlivé
   nástroje (**Customize → Connectors →** konektor) a vy můžete
   `tasks:write` vynechat z rozsahu oprávnění klienta `claude`.
 - **Tokeny drží Anthropic.** Claude ukládá tokeny každého člověka na

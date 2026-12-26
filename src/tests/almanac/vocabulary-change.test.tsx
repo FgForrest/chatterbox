@@ -49,6 +49,7 @@ function show(
                                 staleReason: null,
                                 decidedAt: null,
                                 decidedBy: null,
+                                decidedVia: null,
                                 ...change,
                             },
                         ],

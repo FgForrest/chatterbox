@@ -49,6 +49,7 @@ function list(...changes: Change[]) {
                         state: "open",
                         staleReason: null,
                         decidedAt: null,
+                        decidedVia: null,
                         ...change,
                         recording: {
                             id: `rec-${index}`,
@@ -86,6 +87,15 @@ afterEach(() => {
 });
 
 describe("recordings an agent proposes to order", () => {
+    it("says when a decision came through an agent", () => {
+        show({
+            state: "applied",
+            decidedAt: "2026-12-26T11:00:00.000Z",
+            decidedVia: "claude",
+        });
+        expect(screen.getByText(/Through an agent \(claude\)/)).toBeTruthy();
+    });
+
     it("groups by the folder and says what applying does", () => {
         show(
             { startsProcessing: true, reason: "A client call" },

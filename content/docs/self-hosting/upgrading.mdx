@@ -144,11 +144,18 @@ Releases after 2026.46 change who an AI client connected over
 [MCP](mcp#proposing-changes) can propose Almanac changes for. There is no new
 setting, permission or migration.
 
-- Every person whose client carries `knowledge:curate` now has the three
-  Almanac tools (what needs tidying, proposing, and the list of proposals), for
+- Every person whose client carries `knowledge:curate` now has the four
+  Almanac tools (what needs tidying, proposing, the list of proposals, and
+  deciding them), for
   their own Almanac. Before, only curators saw them. To keep the
   tools from a client, take `knowledge:curate` out of its scope. The
   Organization's Almanac still needs `org.curate`.
+- **`knowledge:curate` now also lets the client apply a proposal**, deletions and
+  merges in the Organization's Almanac included, when it states that the person
+  explicitly agreed. Until now only a person could, in the app. Chatterbox
+  [cannot check the consent](mcp#deciding-through-the-client). If you do not want
+  that, take the permission out of the client's scope, or have people block
+  `decide_almanac_changes` in their client.
 - A client reads the tool list when it connects, so people may have to
   reconnect it.
 - An Organization proposal is seen and decided only by the curator whose client
@@ -160,7 +167,8 @@ setting, permission or migration.
 Releases after 2026.46 add the MCP permission `recordings:organize`. With it, an
 AI client can [look over a person's own recordings and propose how to file and
 name them](mcp#looking-after-recordings). The person confirms each change in
-Chatterbox.
+Chatterbox or in the conversation with the client, which then applies it
+([deciding through the client](mcp#deciding-through-the-client)).
 Nobody has it until you add it: create the role on the MCP resource client,
 assign it to people, and let the client carry it. With a client scope for each
 permission, create one of this name too. Without the role nothing changes.

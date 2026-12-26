@@ -604,6 +604,7 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
             "list_recording_care",
             "propose_recording_changes",
             "list_recording_proposals",
+            "decide_recording_changes",
         ]);
         expect(holder.answer.isError).toBeFalsy();
         const reader = await offered({

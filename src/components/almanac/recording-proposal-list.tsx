@@ -11,21 +11,12 @@ import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import { formatDurationMs } from "@/lib/format-duration";
 import { itemDetailHref } from "@/lib/item-detail";
+import { isHarmlessRecordingChange } from "@/lib/recordings/change-consent";
 import type { RecordingChangeOutcome } from "@/lib/recordings/change-proposal-store";
 import type {
     RecordingChangeView,
     RecordingProposalView,
 } from "@/lib/recordings/change-proposals";
-
-/** Whether a change is ticked at first: not what copies a recording out, replaces a person's own title or one others see. */
-function preselected(change: RecordingChangeView): boolean {
-    if (change.recording.title === null) return false;
-    return change.op === "rename"
-        ? !change.recording.titledByPerson &&
-              !change.recording.inOrganization &&
-              !change.recording.sharedWithPeople
-        : change.folder?.path != null && !change.folder.exported;
-}
 
 /** What a person's agent proposed for their own recordings, for them to apply or decline change by change. */
 export function RecordingProposalList({
@@ -91,7 +82,8 @@ function ProposalCard({
                 initial.changes
                     .filter(
                         (change) =>
-                            change.state === "open" && preselected(change),
+                            change.state === "open" &&
+                            isHarmlessRecordingChange(change),
                     )
                     .map((change) => change.index),
             ),
@@ -106,7 +98,11 @@ function ProposalCard({
         // Shared or exported since: not to be applied without a fresh look.
         const riskier = initial.changes.filter((change) => {
             const earlier = before.get(change.index);
-            return earlier && preselected(earlier) && !preselected(change);
+            return (
+                earlier &&
+                isHarmlessRecordingChange(earlier) &&
+                !isHarmlessRecordingChange(change)
+            );
         });
         setSelected((current) => {
             const next = new Set(current);
@@ -487,6 +483,14 @@ function ChangeRow({
                     {!open && (
                         <p className="text-xs text-muted-foreground">
                             {decision()}
+                            {change.decidedVia && change.state !== "stale" && (
+                                <>
+                                    {" "}
+                                    {i18n("Through an agent ({client}).", {
+                                        client: change.decidedVia,
+                                    })}
+                                </>
+                            )}
                         </p>
                     )}
                 </div>

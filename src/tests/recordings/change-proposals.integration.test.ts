@@ -509,7 +509,14 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
         expect(proposed).toEqual({
             id,
             url: `https://chatterbox.example.test/almanac/review?proposal=${id}`,
-            changes: 2,
+            changes: [
+                {
+                    index: 0,
+                    effects: ["Makes the folder, which is new."],
+                    needs_consent_to_effects: false,
+                },
+                { index: 1, effects: [], needs_consent_to_effects: false },
+            ],
         });
         expect(touched).toContain("a");
         await decide(id, "decline", [1]);
@@ -547,6 +554,66 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
             outcome: "invalid",
             details: { issues: [{ change: 0, reason: "already_filed" }] },
         });
+    });
+
+    it("applies over MCP what the person agreed to, and asks again for what others see", async () => {
+        await record("a");
+        await record("b");
+        const id = await propose(rename("a", "Offer"), rename("b", "Plan"));
+        const tool = RECORDING_PROPOSAL_TOOLS.find(
+            ({ name }) => name === "decide_recording_changes",
+        );
+        const context = (userId: string) => ({
+            caller: userCaller(
+                userId,
+                `${userId}@example.test`,
+                ["recordings:organize"],
+                orgUserId,
+            ),
+            touched: [],
+        });
+        const agreed = {
+            proposal_id: id,
+            decision: "apply",
+            explicit_user_consent: true,
+        };
+        await expect(
+            tool?.run(context(BOB), { ...agreed, changes: [0] }),
+        ).rejects.toMatchObject({ outcome: "invalid" });
+        await expect(
+            tool?.run(context(ALICE), { ...agreed, changes: [0, 5] }),
+        ).rejects.toMatchObject({ outcome: "invalid" });
+        expect(await titleOf("a")).toBe("Recording a");
+
+        // Shared since the person agreed: they have not heard who sees it.
+        await shareRecording(db(), "b", orgUserId);
+        expect(
+            await tool?.run(context(ALICE), { ...agreed, changes: [0, 1] }),
+        ).toEqual({
+            decided: [{ index: 0, state: "applied", stale_reason: null }],
+            not_decided: [
+                {
+                    index: 1,
+                    because: "needs_consent_to_effects",
+                    effects: ["The Organization will see the new title."],
+                },
+            ],
+        });
+        expect([await titleOf("a"), await titleOf("b")]).toEqual([
+            "Offer",
+            "Recording b",
+        ]);
+        await tool?.run(context(ALICE), {
+            ...agreed,
+            changes: [1],
+            explicit_consent_to_effects: true,
+        });
+        expect(await titleOf("b")).toBe("Plan");
+        const [proposal] = await listRecordingProposals(ALICE);
+        expect(proposal?.changes.map((change) => change.decidedVia)).toEqual([
+            context(ALICE).caller.clientId,
+            context(ALICE).caller.clientId,
+        ]);
     });
 
     it("limits how many proposals wait", async () => {

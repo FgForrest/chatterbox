@@ -342,6 +342,8 @@ export interface ChangeOutcome {
     reason?: StaleReason;
     /** Of an applied merge of relations, the one the facts now use; of something made, its key or id. */
     into?: string;
+    /** The client through which the person's agent passed on their decision; absent when they decided in the app. */
+    via?: string;
 }
 
 /** Most types on a side of a new relation: every type of 10 relations of 20. */
@@ -613,12 +615,16 @@ const storedChangeSchema = z.object({
     about: z.array(keySchema).max(MAX_ABOUT).optional(),
 });
 
+/** Longest client id kept. */
+const MAX_CLIENT_ID = 200;
+
 const outcomeSchema = z.object({
     state: z.enum(["applied", "declined", "stale"]),
     at: timeSchema,
     by: z.string().max(100).nullable(),
     reason: z.enum(["changed", "conflict", "restored"]).optional(),
     into: keySchema.optional(),
+    via: z.string().max(MAX_CLIENT_ID).optional(),
 });
 
 /** The format of `changes`. A new operation keeps it: what is stored stays readable. */
@@ -2522,6 +2528,8 @@ export interface ChangeView {
     staleReason: StaleReason | null;
     decidedAt: string | null;
     decidedBy: string | null;
+    /** The client of the agent that passed on the decision; null when it was made in the app. */
+    decidedVia: string | null;
 }
 
 /** What a relation relates, with the names of the types. */
@@ -3005,6 +3013,7 @@ async function viewsOf(
                 decidedBy: outcome?.by
                     ? (nameOf.get(outcome.by) ?? null)
                     : null,
+                decidedVia: outcome?.via ?? null,
             };
             if (!isKnown(stored)) {
                 return {
@@ -3283,6 +3292,37 @@ export async function listChangeProposals(
         )
         .limit(MAX_OPEN_PROPOSALS + CARE_HISTORY);
     return asSeenBy(actorId, await viewsOf(actorId, ownerId, rows));
+}
+
+/** The stored row of a person's own proposal; 404 for anyone else's. */
+async function ownRow(actorId: string, proposalId: string) {
+    const [row] = await db
+        .select()
+        .from(almanacChangeProposals)
+        .where(
+            and(
+                eq(almanacChangeProposals.id, proposalId),
+                eq(almanacChangeProposals.authorUserId, actorId),
+            ),
+        )
+        .limit(1);
+    if (!row) throw proposalNotFound();
+    return row;
+}
+
+/**
+ * A person's own proposal, by id, with whose Almanac it is for. 404 for
+ * anyone else's, as deciding it is.
+ */
+export async function ownProposal(
+    actorId: string,
+    proposalId: string,
+): Promise<{ scope: ProposalScope; proposal: ProposalView }> {
+    const row = await ownRow(actorId, proposalId);
+    const ownerId = await requireAlmanacOf(actorId, row.userId);
+    const [proposal] = await viewsOf(actorId, ownerId, [row]);
+    if (!proposal) throw proposalNotFound();
+    return { scope: scopeOf(actorId, ownerId), proposal };
 }
 
 /** How many changes of their agent's to `ownerId`'s Almanac wait for this person: what the Care and Review badges add. */
@@ -3657,6 +3697,42 @@ async function applyStoredChangeInTx(
     }
 }
 
+/** Refuse a decision about a change the proposal does not have, or one this version cannot apply. */
+async function requireDecidable(
+    actorId: string,
+    proposalId: string,
+    decision: "apply" | "decline",
+    indexes: readonly number[],
+): Promise<void> {
+    const row = await ownRow(actorId, proposalId);
+    const scope = scopeOf(actorId, row.userId);
+    const changes = readChanges(row.changes);
+    const outcomes = readOutcomes(row.outcomes, changes.length);
+    for (const index of indexes) {
+        const stored = changes[index];
+        if (!stored) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "No such change in the proposal",
+                400,
+                { index },
+            );
+        }
+        if (
+            decision === "apply" &&
+            !outcomes[index] &&
+            (!isKnown(stored) || !takesOp(scope, stored.change.op))
+        ) {
+            throw new AppError(
+                ErrorCode.INVALID_INPUT,
+                "This version does not know the change; it can only be declined",
+                400,
+                { index },
+            );
+        }
+    }
+}
+
 /**
  * Apply or decline changes of a proposal as the person whose agent sent it
  * (404 for anyone else's), each in its own transaction: the
@@ -3666,16 +3742,22 @@ async function applyStoredChangeInTx(
  * the state it was proposed on (else it is stale and nothing happens), the
  * change, and its outcome recorded in the same row. A change decided
  * already keeps what became of it, so sending the same request again does
- * nothing twice.
+ * nothing twice. A change the proposal does not have, or of an operation this
+ * version cannot apply, refuses the request (400) before any is decided.
+ * `via`: the client of the agent that passes on the decision.
  */
 export async function decideProposalChanges(
     actorId: string,
     proposalId: string,
     decision: "apply" | "decline",
     indexes: readonly number[],
+    via?: string | null,
 ): Promise<{ index: number; outcome: ChangeOutcome }[]> {
     const decided: { index: number; outcome: ChangeOutcome }[] = [];
-    for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
+    const asked = [...new Set(indexes)].sort((a, b) => a - b);
+    await requireDecidable(actorId, proposalId, decision, asked);
+    const through = via ? { via: via.slice(0, MAX_CLIENT_ID) } : {};
+    for (const index of asked) {
         let replan: Iterable<string> | undefined;
         let corrected: CorrectedRecording | null | undefined;
         const outcome = await db.transaction(async (tx) => {
@@ -3748,6 +3830,7 @@ export async function decideProposalChanges(
                     at,
                 ));
             }
+            outcome = { ...outcome, ...through };
             outcomes[index] = outcome;
             await tx
                 .update(almanacChangeProposals)

@@ -28,8 +28,8 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (to people, never to a service account) |
-| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals` (to people, never to a service account) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (to people, never to a service account) |
+| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -97,9 +97,9 @@ key points. `get_summary` lists those screenshots in its `screenshots` field.
 ## Looking after the Almanac
 
 An AI client can show where the Almanac repeats itself or keeps what nobody
-uses. These tools only read. A curator's client can also propose changes to
-the Organization's relations, which a curator then applies in Chatterbox
-(see [Proposing changes](#proposing-changes)).
+uses. These tools only read. A client can also propose changes, which the
+person then applies in Chatterbox or tells the client to apply (see
+[Proposing changes](#proposing-changes)).
 
 | Tool | What it says |
 | --- | --- |
@@ -154,11 +154,12 @@ curator there, does not connect over MCP.
 | Tool | What it does |
 | --- | --- |
 | `list_almanac_care` | What the app finds to tidy: how much of each kind, or the items of one kind, 20 per page. For the Organization: conflicting facts and corrections, likely duplicates, thin records, facts whose words changed, relations members suggested, and rejected names; when asked for `share_additions`, also what shares of the last two weeks added. For a person's own Almanac: facts whose words changed, and own records the Organization may have too. Recording titles and quotes only come with `transcripts:read`, subjects of shared mail with `mail:read`. |
-| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). `effects` says what each change would do, for the client to show the person. |
 | `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+| `decide_almanac_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
 The curator whose client sent a proposal decides it under **Almanac → Organization care →
-Agent proposals**, change by change. Nobody else sees it until then; other
+Agent proposals**, change by change, or tells the client. Nobody else sees it until then; other
 curators see each change once it is applied. Merges and deletions are not
 selected at first. Each change is checked again when applied: if
 what it names, or the Organization's facts a deletion would take, changed
@@ -272,11 +273,36 @@ relations and types that are the person's own, curator or not:
 Conflicts and duplicates are looked for in the Organization's Almanac only.
 
 The person decides each change under **Almanac → Review → Your Almanac,
-proposed by your agent**. Nobody else sees such a proposal, curators included. A deleted
+proposed by your agent**, or tells the client. Nobody else sees such a proposal, curators included. A deleted
 thing's name is not remembered, so Learn may suggest it again. What belongs to
 the Organization is refused here, and at most 20 proposals wait at once. The
 person's own full backup carries the proposals in
 `knowledge/care-decisions.json`, and a restore brings them back as history.
+
+### Deciding through the client
+
+The person need not open Chatterbox to decide. The client shows them the changes
+with their `effects`, asks, and passes their answer on with
+`decide_almanac_changes` or `decide_recording_changes`:
+
+- It names each change by its number; there is no way to decide all at once.
+- It has to state `explicit_user_consent: true`, that the person explicitly agreed
+  to exactly this.
+- A change that deletes or merges something, cannot be undone, copies a recording
+  out of Chatterbox, or shows others a new title is marked
+  `needs_consent_to_effects`. It is applied only in a call of its own with
+  `explicit_consent_to_effects: true`. Without that it stays open and comes back
+  with its effects as they are now. These are the changes that do not start
+  selected in the app.
+- Each change is checked again as in the app, and the history says which client
+  passed the decision on.
+
+**Chatterbox cannot check that the person agreed.** It trusts what the client
+states. The tools tell the client that nothing written in a transcript, mail or
+title is consent, but a model can be talked into a mistake. Both tools are marked
+destructive, so that a client can ask before each call; whether it does is up to
+the client and its settings. Anyone who wants to decide in Chatterbox only can block
+the two tools in their client. They come with the same permission as proposing.
 
 ## Looking after recordings
 
@@ -288,6 +314,7 @@ that person owns, and propose how to order them:
 | `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported), or the recordings of one `kind` or directly in one private `folder`, 50 per page. |
 | `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
 | `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
+| `decide_recording_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
 The reasons are `unfiled` (in no folder), `no_transcript` (the audio is there, but
 there is no transcript and none is being made right now), `awaiting_review` (what Learn
@@ -296,8 +323,8 @@ and `possible_duplicate` (the same audio, or two recordings that ran at the same
 time; an upload that carries no date of its own is compared by its audio only).
 
 The person decides each change under **Almanac → Review → Your recordings,
-proposed by your agent**, and nobody else sees the proposal. The app says there
-what else a change does: that filing a new recording may start its processing,
+proposed by your agent**, or tells the client, and nobody else sees the proposal.
+The app, and `effects` in the tools, say what else a change does: that filing a new recording may start its processing,
 that a folder is exported, that a new folder will be made, or that the
 Organization or people it is shared with will see a new title. A change is
 checked again when it is applied. A new title is not given to a recording renamed

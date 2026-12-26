@@ -928,6 +928,7 @@ describe("Almanac curator care", () => {
             staleReason: null,
             decidedAt: null,
             decidedBy: null,
+            decidedVia: null,
         };
         const reject: ChangeView = {
             index: 1,
@@ -945,6 +946,7 @@ describe("Almanac curator care", () => {
             staleReason: null,
             decidedAt: null,
             decidedBy: null,
+            decidedVia: null,
         };
         const proposal: ProposalView = {
             id: "proposal-1",

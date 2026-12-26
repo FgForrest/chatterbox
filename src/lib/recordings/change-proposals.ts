@@ -38,6 +38,7 @@ import {
 } from "@/lib/recordings/care";
 import {
     type FilingTarget,
+    MAX_CLIENT_ID,
     MAX_RECORDING_CHANGES,
     MAX_RECORDING_PROPOSAL_TITLE,
     outcomeNow,
@@ -61,9 +62,6 @@ import { renameRecording } from "@/lib/recordings/rename";
 export const MAX_OPEN_RECORDING_PROPOSALS = 20;
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-/** Longest client id a proposal keeps, as much as a restore takes. */
-const MAX_CLIENT_ID = 200;
 
 /** A title exactly as it is, unlike `lookupHash`; stored only inside the encrypted changes. */
 function titleHashOf(title: string): string {
@@ -402,6 +400,8 @@ export interface RecordingChangeView {
     state: "open" | RecordingChangeOutcome["state"];
     staleReason: StaleReason | null;
     decidedAt: string | null;
+    /** The client of the agent that passed on the decision; null when it was made in the app. */
+    decidedVia: string | null;
 }
 
 export interface RecordingProposalView {
@@ -528,6 +528,7 @@ async function viewsOf(
                     state: outcome?.state ?? "open",
                     staleReason: outcome?.reason ?? null,
                     decidedAt: outcome?.at ?? null,
+                    decidedVia: outcome?.via ?? null,
                 };
             }),
         };
@@ -583,6 +584,28 @@ export async function recordingProposalsPage(
         proposals: await viewsOf(userId, rows.slice(0, limit)),
         more: rows.length > limit,
     };
+}
+
+/** A person's own proposal, by id; 404 for anyone else's. */
+export async function ownRecordingProposal(
+    userId: string,
+    proposalId: string,
+): Promise<RecordingProposalView> {
+    const rows = await db
+        .select()
+        .from(recordingChangeProposals)
+        .where(
+            and(
+                eq(recordingChangeProposals.id, proposalId),
+                eq(recordingChangeProposals.userId, userId),
+            ),
+        )
+        .limit(1);
+    const [view] = await viewsOf(userId, rows);
+    if (!view) {
+        throw new AppError(ErrorCode.NOT_FOUND, "Proposal not found", 404);
+    }
+    return view;
 }
 
 /** How many changes to their recordings wait for a person. */
@@ -767,6 +790,18 @@ async function staleness(
         : "conflict";
 }
 
+/** How a decision reached the app. */
+interface DecidedThrough {
+    /** The tab that asked for it. */
+    origin?: string;
+    /** The client of the person's agent that passed it on. */
+    via?: string | null;
+}
+
+function viaOf(via: DecidedThrough["via"]): { via?: string } {
+    return via ? { via: via.slice(0, MAX_CLIENT_ID) } : {};
+}
+
 /**
  * Apply one change through the function that does it in the app. Its `guard`
  * locks the proposal last, checks the change against what it was proposed on
@@ -777,14 +812,14 @@ async function applyChange(
     userId: string,
     proposalId: string,
     index: number,
-    origin: string | undefined,
+    { origin, via }: DecidedThrough,
 ): Promise<RecordingChangeOutcome> {
     const proposal = await readChange(db, userId, proposalId, index, false);
     const earlier = proposal.outcomes[index];
     if (earlier) return earlier;
     const { stored } = proposal;
     const { change } = stored;
-    const applied = outcomeNow("applied");
+    const applied = { ...outcomeNow("applied"), ...viaOf(via) };
     let written = false;
     try {
         const known =
@@ -883,7 +918,7 @@ export async function decideRecordingChanges(
     proposalId: string,
     decision: "apply" | "decline",
     indexes: readonly number[],
-    origin?: string,
+    through: DecidedThrough = {},
 ): Promise<{ index: number; outcome: RecordingChangeOutcome }[]> {
     await requirePerson(userId);
     const decided: { index: number; outcome: RecordingChangeOutcome }[] = [];
@@ -897,13 +932,11 @@ export async function decideRecordingChanges(
             index,
             outcome:
                 decision === "apply"
-                    ? await applyChange(userId, proposalId, index, origin)
-                    : await settle(
-                          userId,
-                          proposalId,
-                          index,
-                          outcomeNow("declined"),
-                      ),
+                    ? await applyChange(userId, proposalId, index, through)
+                    : await settle(userId, proposalId, index, {
+                          ...outcomeNow("declined"),
+                          ...viaOf(through.via),
+                      }),
         });
     }
     return decided;
