@@ -27,6 +27,7 @@ import {
 } from "@/components/people/known-facts";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
+import { isHarmlessChange } from "@/lib/knowledge/change-consent";
 import type {
     ChangeOutcome,
     ChangeSubjectView,
@@ -68,20 +69,6 @@ const GROUP_ORDER: readonly ChangeView["op"][] = [
     "decide_suggestion",
     "unknown",
 ];
-
-/** Changes that lose nothing and are easy to put right by hand; the rest the person picks. */
-const PRESELECTED: ReadonlySet<ChangeView["op"]> = new Set<ChangeView["op"]>([
-    "not_duplicates",
-    "update_record",
-    "add_name",
-    "rename_type",
-    "keep_type",
-    "rename_relation",
-    "keep_relation",
-    "create_relation",
-    "create_type",
-    "create_thing",
-]);
 
 /**
  * Proposals a person's agent sent, for them to apply or decline change by
@@ -131,7 +118,7 @@ function ProposalCard({
         () =>
             new Set(
                 open
-                    .filter((change) => PRESELECTED.has(change.op))
+                    .filter((change) => isHarmlessChange(change.op))
                     .map((change) => change.index),
             ),
     );
@@ -961,6 +948,14 @@ function ChangeRow({
                 {!open && (
                     <p className="text-xs text-muted-foreground">
                         {decision()}
+                        {change.decidedVia && change.state !== "stale" && (
+                            <>
+                                {" "}
+                                {i18n("Through an agent ({client}).", {
+                                    client: change.decidedVia,
+                                })}
+                            </>
+                        )}
                     </p>
                 )}
                 {open &&

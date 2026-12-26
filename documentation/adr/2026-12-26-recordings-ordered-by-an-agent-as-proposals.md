@@ -1,14 +1,14 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-26 21:15
-status: accepted
+updated: 2026-12-27 00:10
+status: superseded
 kind: feature
 issues: []
 prs: [617, 618, 619]
 areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
 relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
 ---
 
@@ -17,6 +17,11 @@ relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
 A person's AI client can look over the recordings the person owns and propose to file, move or
 rename them. Nothing changes until the person applies a change under **Review**. The permission is
 `recordings:organize`; it implies no other one.
+
+**Superseded in part:** the person no longer has to apply a change under Review. Their agent may do
+it when it states their explicit consent
+([2026-12-27-agent-passes-on-the-persons-decision](2026-12-27-agent-passes-on-the-persons-decision.md)). The rest of this
+record holds.
 
 ## Why
 

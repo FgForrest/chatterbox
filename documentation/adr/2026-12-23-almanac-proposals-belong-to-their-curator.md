@@ -1,14 +1,14 @@
 ---
 title: An agent's Almanac proposal belongs to the person it works for, for the Organization's Almanac or their own
 date: 2026-12-23
-updated: 2026-12-23 23:45
-status: accepted
+updated: 2026-12-27 00:10
+status: superseded
 kind: feature
 issues: []
 prs: [612, 613, 614, 615, 616]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/change-proposal-people.ts, src/lib/knowledge/change-proposal-names.ts, src/lib/knowledge/change-proposal-erasure.ts, src/lib/knowledge/change-proposal-creations.ts, src/lib/knowledge/change-proposal-reshape.ts, src/lib/knowledge/change-proposal-organization.ts, src/lib/knowledge/share-review.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
-superseded-by: []
+superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
 relates: [2026-12-26-recordings-ordered-by-an-agent-as-proposals]
 ---
 
@@ -32,6 +32,11 @@ and remove nicknames and misheard forms, and take back corrections in transcript
 
 Finally, they create relations, types and things, change what a relation relates, allow a rejected
 name again, and take back what a share added.
+
+**Superseded in part:** the person no longer has to apply a change in the app. Their agent may do it
+when it states their explicit consent
+([2026-12-27-agent-passes-on-the-persons-decision](2026-12-27-agent-passes-on-the-persons-decision.md)). The rest of this
+record holds.
 
 ## Why
 

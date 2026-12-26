@@ -30,8 +30,8 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
-| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals` (jen lidem, nikdy servisnímu účtu) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (jen lidem, nikdy servisnímu účtu) |
+| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -101,9 +101,9 @@ Se samotným `summaries:read` zpřístupní jen snímky odkazované zápisem jak
 ## Péče o Almanach
 
 AI klient dokáže ukázat, kde se Almanach opakuje a co v něm nikdo
-nepoužívá. Tyto nástroje pouze čtou. Klient kurátora může navíc navrhnout
-změny vztahů Organizace, které pak kurátor provede v Klepně (viz
-[Návrhy změn](#proposing-changes)).
+nepoužívá. Tyto nástroje pouze čtou. Klient může navíc navrhnout změny,
+které pak daný člověk provede v Klepně, nebo klientovi řekne, ať je provede
+(viz [Návrhy změn](#proposing-changes)).
 
 | Nástroj | Co řekne |
 | --- | --- |
@@ -159,11 +159,12 @@ Organizace, se přes MCP nepřipojuje.
 | Nástroj | Co dělá |
 | --- | --- |
 | `list_almanac_care` | Co aplikace našla k úklidu: počty podle druhu, nebo položky jednoho druhu po 20 na stránku. U Organizace rozporná fakta a opravy, pravděpodobné duplicity, slabé záznamy, fakta, u kterých se změnila slova, vztahy navržené členy a odmítnuté názvy; na dotaz `share_additions` také to, co přidala sdílení za poslední dva týdny. U vlastního Almanachu fakta, u kterých se změnila slova, a vlastní záznamy, které možná má i Organizace. Názvy nahrávek a citace jen s `transcripts:read`, předměty sdílených e-mailů s `mail:read`. |
-| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
+| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). `effects` říká, co by každá změna udělala, aby to klient mohl člověku ukázat. |
 | `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+| `decide_almanac_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
 
 O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče o Organizaci →
-Návrhy od agenta**, změnu po změně. Nikdo jiný ho do té doby nevidí; ostatní
+Návrhy od agenta**, změnu po změně, nebo to řekne klientovi. Nikdo jiný ho do té doby nevidí; ostatní
 kurátoři uvidí každou změnu, až se provede. Sloučení a smazání nejsou na
 začátku vybraná. Každá změna se při provedení znovu ověří:
 pokud se od návrhu změnilo to, co změna jmenuje, nebo fakta Organizace, která by
@@ -277,11 +278,40 @@ jen danému člověku, ať je kurátorem, nebo ne:
 Rozpory a duplicity se hledají jen v Almanachu Organizace.
 
 O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Váš Almanach:
-návrhy Vašeho agenta**. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
+návrhy Vašeho agenta**, nebo to řekne klientovi. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
 Klepna nezapamatuje, takže ho Učení může navrhnout znovu. Co patří Organizaci,
 se tu odmítne, a najednou čeká nejvýše 20 návrhů. Návrhy nese i vlastní úplná
 záloha daného člověka v `knowledge/care-decisions.json`; obnova je vrátí jako
 historii.
+
+<span id="deciding-through-the-client" />
+
+### Rozhodování přes klienta
+
+Kvůli rozhodnutí není nutné otevírat Klepnu. Klient člověku ukáže změny i s jejich
+důsledky (`effects`), zeptá se a odpověď předá nástrojem `decide_almanac_changes`
+nebo `decide_recording_changes`:
+
+- Každou změnu jmenuje jejím číslem; rozhodnout o všech naráz nejde.
+- Musí uvést `explicit_user_consent: true`, tedy že daný člověk výslovně
+  souhlasil právě s tímto.
+- Co je víc než drobná oprava nebo nový vztah, typ či věc, je označené
+  `needs_consent_to_effects`: sloučení, smazání, změny faktů, e-mailů, rozporů
+  a navržených vztahů, odebrání jména, povolení odmítnutého názvu, zkopírování
+  nahrávky mimo Klepnu a nový název tam, kde ten současný napsal sám daný člověk
+  nebo ho vidí ostatní.
+  Provede se jen samostatným voláním s `explicit_consent_to_effects: true`. Bez něj
+  zůstane čekat a vrátí se s aktuálními důsledky. Jsou to tytéž změny, které
+  v aplikaci nejsou na začátku vybrané.
+- Každá změna se znovu ověří stejně jako v aplikaci a historie uvádí, který klient
+  rozhodnutí předal.
+
+**Klepna nemůže ověřit, že člověk opravdu souhlasil.** Věří tomu, co klient uvede.
+Nástroje klientovi říkají, že nic napsaného v přepisu, e-mailu nebo názvu není
+souhlas, ale model se dá zmást. Oba nástroje jsou označené jako destruktivní, aby
+se klient mohl před každým voláním zeptat; zda to udělá, záleží na klientovi a jeho
+nastavení. Kdo chce rozhodovat jen v Klepně, může oba nástroje ve svém klientovi
+zablokovat. Patří ke stejnému oprávnění jako navrhování.
 
 <span id="looking-after-recordings" />
 
@@ -295,6 +325,7 @@ S oprávněním `recordings:organize` může AI klient projít nahrávky, které
 | `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované), nebo nahrávky jednoho druhu (`kind`) či přímo v jedné soukromé složce (`folder`) po 50 na stránku. |
 | `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
 | `list_recording_proposals` | Co bylo navrženo a jak každá změna dopadla: `open`, `applied`, `declined` nebo `stale` (neprovedeno, s důvodem). |
+| `decide_recording_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
 
 Důvody jsou `unfiled` (není v žádné složce), `no_transcript` (zvuk existuje, ale
 přepis chybí a právě se nevytváří), `awaiting_review` (poznatky z Učení nebo
@@ -303,8 +334,8 @@ navržené úkoly), `empty` (kratší než 10 sekund, nebo v ní téměř nic ne
 bez vlastního data se porovnává jen podle zvuku).
 
 O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Vaše nahrávky:
-návrhy Vašeho agenta** a nikdo jiný návrh nevidí. Aplikace tam uvádí, co dalšího
-změna způsobí: že se zařazením nové nahrávky může spustit její zpracování, že se
+návrhy Vašeho agenta**, nebo to řekne klientovi, a nikdo jiný návrh nevidí.
+Aplikace i nástroje (`effects`) uvádějí, co dalšího změna způsobí: že se zařazením nové nahrávky může spustit její zpracování, že se
 složka exportuje, že se vytvoří nová složka nebo že nový název uvidí Organizace
 či lidé, se kterými je nahrávka sdílená. Při provedení se změna znovu ověří.
 Nahrávka, kterou mezitím někdo přejmenoval, nový název nedostane. Zařazení a

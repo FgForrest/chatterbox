@@ -40,7 +40,7 @@ export const POST = apiHandler<ProposalContext>(async (request, context) => {
         id,
         body.data.decision,
         body.data.changes,
-        readEventOrigin(request.headers),
+        { origin: readEventOrigin(request.headers) },
     );
     return NextResponse.json({ decided });
 });

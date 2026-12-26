@@ -153,13 +153,22 @@ the tokens, Chatterbox only checks them.
   that user; a service account (`client_id` claim) acts as the
   Organization account. Accounts are never created from a token.
 - **What.** The eight client roles open areas using the app's access rules
-  (`knowledge:curate` only proposes changes to the person's own Almanac, or as
-  a curator to the Organization's, which that person applies in the app;
+  (`knowledge:curate` proposes changes to the person's own Almanac, or as
+  a curator to the Organization's;
   `recordings:organize` shows titles, dates and folders of the person's own
-  recordings and only proposes where to file and how to name them, which that
-  person applies in the app), except
+  recordings and proposes where to file and how to name them), except
   `list_attended_recordings`, which discloses only title, start and duration of
   attended recordings, including ones the caller cannot read.
+- **Consent through the client.** A proposed change is applied by the person in
+  the app, or by the client when it states that the person explicitly agreed,
+  with a separate statement for changes that delete, cannot be undone or are
+  seen by others. The server cannot verify the statement: a model misled by text
+  in a transcript or mail could make it falsely, and then change or delete what the
+  person themselves could through a proposal. What limits that: the tools are
+  marked destructive, name every change, repeat every check of the app, never
+  delete recordings or change who sees them, and record the client. To rule it out,
+  withhold the two permissions from the client, or block `decide_almanac_changes`
+  and `decide_recording_changes` in it.
 - **Where from.** `MCP_ALLOWED_CLIENTS` lists the clients (`azp`) that
   may call. Requests through the public entrance, marked by the reverse
   proxy with `MCP_PUBLIC_INGRESS_HEADER`, are served only for

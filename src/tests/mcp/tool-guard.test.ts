@@ -12,8 +12,13 @@ const PROPOSAL_TOOLS = new Set([
     "propose_almanac_changes",
     "propose_recording_changes",
 ]);
+const DECIDING_TOOLS = new Set([
+    "decide_almanac_changes",
+    "decide_recording_changes",
+]);
 const WRITE_TOOLS = new Set([
     ...PROPOSAL_TOOLS,
+    ...DECIDING_TOOLS,
     "update_task",
     "create_task",
     "follow_task",
@@ -70,7 +75,9 @@ describe("the MCP tool registry", () => {
     it.each(
         ALL_TOOLS.filter(
             (tool) =>
-                WRITE_TOOLS.has(tool.name) && !PROPOSAL_TOOLS.has(tool.name),
+                WRITE_TOOLS.has(tool.name) &&
+                !PROPOSAL_TOOLS.has(tool.name) &&
+                !DECIDING_TOOLS.has(tool.name),
         ).map((tool) => [tool.name, tool] as const),
     )("%s writes only with tasks:write", (name, tool) => {
         expect(tool.anyOf).toEqual(["tasks:write"]);
@@ -82,18 +89,21 @@ describe("the MCP tool registry", () => {
         );
     });
 
-    it("offers curation only to a person holding knowledge:curate, and only as a proposal", () => {
+    it("offers curation only to a person holding knowledge:curate, and marks only deciding as destructive", () => {
         const curation = ALL_TOOLS.filter((tool) =>
             tool.anyOf.includes("knowledge:curate"),
         );
         expect(curation.map((tool) => tool.name).sort()).toEqual([
+            "decide_almanac_changes",
             "list_almanac_care",
             "list_almanac_proposals",
             "propose_almanac_changes",
         ]);
         for (const tool of curation) {
             expect(tool.anyOf).toEqual(["knowledge:curate"]);
-            expect(tool.annotations.destructiveHint).toBe(false);
+            expect(tool.annotations.destructiveHint).toBe(
+                DECIDING_TOOLS.has(tool.name),
+            );
             expect(tool.available?.({ ...everything, isCurator: true })).toBe(
                 true,
             );
@@ -120,10 +130,13 @@ describe("the MCP tool registry", () => {
             "list_recording_care",
             "propose_recording_changes",
             "list_recording_proposals",
+            "decide_recording_changes",
         ]);
         for (const tool of care) {
             expect(tool.anyOf).toEqual(["recordings:organize"]);
-            expect(tool.annotations.destructiveHint).toBe(false);
+            expect(tool.annotations.destructiveHint).toBe(
+                DECIDING_TOOLS.has(tool.name),
+            );
             expect(tool.available?.(everything)).toBe(true);
             expect(
                 tool.available?.({

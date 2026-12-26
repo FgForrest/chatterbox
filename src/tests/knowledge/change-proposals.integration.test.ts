@@ -2408,6 +2408,112 @@ describeWithDatabase(
                 await expect(rejection("person")).rejects.toThrow();
             });
 
+            it("applies over MCP what the curator agreed to, a deletion only with consent to what it does", async () => {
+                const kept = await thing(ORG, "project", "Atlas", "Old");
+                const wrong = await thing(ORG, "project", "Atlsa");
+                const receipt = await propose([
+                    {
+                        op: "update_record",
+                        kind: "entity",
+                        record: kept,
+                        description: "New",
+                        reason: "Out of date",
+                    },
+                    {
+                        op: "reject_record",
+                        kind: "entity",
+                        record: wrong,
+                        reason: "A misheard word",
+                    },
+                ]);
+                const curator = {
+                    ...userCaller(
+                        CURATOR,
+                        "curator@example.test",
+                        ["knowledge:curate"],
+                        ORG,
+                    ),
+                    isCurator: true,
+                };
+                const decide = (
+                    changes: number[],
+                    more: Record<string, unknown> = {},
+                    caller: McpCaller = curator,
+                ) =>
+                    callTool(caller, "decide_almanac_changes", {
+                        proposal_id: receipt.id,
+                        decision: "apply",
+                        changes,
+                        explicit_user_consent: true,
+                        ...more,
+                    });
+                await expect(
+                    decide([0], { explicit_user_consent: false }),
+                ).rejects.toThrow();
+                await expect(
+                    decide([0], {}, { ...curator, isCurator: false }),
+                ).rejects.toMatchObject({ outcome: "denied" });
+                await expect(
+                    decide(
+                        [0],
+                        {},
+                        {
+                            ...userCaller(
+                                SECOND,
+                                "second@example.test",
+                                ["knowledge:curate"],
+                                ORG,
+                            ),
+                            isCurator: true,
+                        },
+                    ),
+                ).rejects.toThrow("Proposal not found");
+                expect((await thingRow(wrong))?.id).toBe(wrong);
+
+                const first = await decide([0, 1]);
+                expect(first).toMatchObject({
+                    decided: [{ index: 0, state: "applied" }],
+                    not_decided: [
+                        { index: 1, because: "needs_consent_to_effects" },
+                    ],
+                });
+                expect(JSON.stringify(first.not_decided)).toContain(
+                    "This cannot be undone.",
+                );
+                expect((await thingRow(wrong))?.id).toBe(wrong);
+
+                expect(
+                    await decide([1], { explicit_consent_to_effects: true }),
+                ).toMatchObject({
+                    decided: [{ index: 1, state: "applied" }],
+                    not_decided: [],
+                });
+                expect(await thingRow(wrong)).toBeUndefined();
+                const [proposal] = await listChangeProposals(CURATOR);
+                expect(
+                    proposal?.changes.map((change) => change.decidedVia),
+                ).toEqual([curator.clientId, curator.clientId]);
+            });
+
+            it("decides none when one of the changes is not there", async () => {
+                const id = await thing(ORG, "project", "Atlas", "Old");
+                const receipt = await propose([
+                    {
+                        op: "update_record",
+                        kind: "entity",
+                        record: id,
+                        description: "New",
+                        reason: "Out of date",
+                    },
+                ]);
+                await expect(
+                    decideProposalChanges(CURATOR, receipt.id, "apply", [0, 9]),
+                ).rejects.toMatchObject({ statusCode: 400 });
+                expect(
+                    (await listChangeProposals(CURATOR))[0]?.changes[0]?.state,
+                ).toBe("open");
+            });
+
             it("refuses people as a type to merge into", async () => {
                 const tool = await createOrgType(CURATOR, {
                     kind: "entity",
@@ -5056,6 +5162,51 @@ describeWithDatabase(
                 ).not.toContain("Dvořáková");
             });
 
+            it("lets a member's agent apply a change to their own Almanac, and a backup keeps through which client", async () => {
+                const mine = await thing(MEMBER, "Apolo");
+                const receipt = await propose(MEMBER, [
+                    {
+                        op: "update_record",
+                        kind: "entity",
+                        record: mine,
+                        name: "Apollo",
+                        reason: "Typo",
+                    },
+                ]);
+                expect(
+                    await callTool(
+                        {
+                            ...userCaller(
+                                MEMBER,
+                                "member@example.test",
+                                ["knowledge:curate"],
+                                ORG,
+                            ),
+                            isCurator: false,
+                        } as McpCaller,
+                        "decide_almanac_changes",
+                        {
+                            proposal_id: receipt.id,
+                            decision: "apply",
+                            changes: [0],
+                            explicit_user_consent: true,
+                        },
+                    ),
+                ).toEqual({
+                    decided: [
+                        { index: 0, state: "applied", stale_reason: null },
+                    ],
+                    not_decided: [],
+                });
+                const archive = await collectCareArchive({
+                    kind: "personal",
+                    userId: MEMBER,
+                } as never);
+                expect(JSON.stringify(archive)).toContain(
+                    '"via":"test-client"',
+                );
+            });
+
             it("defaults to the caller's Almanac over MCP: a member's own, a curator's Organization", async () => {
                 const caller = (id: string, isCurator: boolean) => ({
                     ...userCaller(
@@ -5132,13 +5283,14 @@ describeWithDatabase(
                     "list_almanac_care",
                     "propose_almanac_changes",
                     "list_almanac_proposals",
+                    "decide_almanac_changes",
                 ]);
                 expect(
                     allowedTools(CURATION_TOOLS, {
                         ...curator,
                         isCurator: false,
                     }),
-                ).toHaveLength(3);
+                ).toHaveLength(4);
                 expect(
                     allowedTools(CURATION_TOOLS, {
                         kind: "service",

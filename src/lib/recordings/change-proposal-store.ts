@@ -76,11 +76,16 @@ const storedChangeSchema = z.object({
 });
 export type StoredChange = z.infer<typeof storedChangeSchema>;
 
+/** Longest client id kept, as much as a restore takes. */
+export const MAX_CLIENT_ID = 200;
+
 const outcomeSchema = z.object({
     state: z.enum(["applied", "declined", "stale"]),
     at: z.string().max(40),
     /** Why a stale one was not applied. */
     reason: z.enum(["changed", "conflict", "gone", "restored"]).optional(),
+    /** The client through which the person's agent passed on their decision; absent when they decided in the app. */
+    via: z.string().max(MAX_CLIENT_ID).optional(),
 });
 /**
  * What became of a change. A `stale` one was not applied: `changed`, the

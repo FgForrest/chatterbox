@@ -49,6 +49,7 @@ function show(
                                 staleReason: null,
                                 decidedAt: null,
                                 decidedBy: null,
+                                decidedVia: null,
                                 ...change,
                             },
                         ],
@@ -72,6 +73,16 @@ async function asked(): Promise<string> {
 afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+});
+
+it("says when a decision came through an agent", () => {
+    show({
+        op: "create_type",
+        state: "applied",
+        decidedAt: "2026-12-26T11:00:00.000Z",
+        decidedVia: "claude",
+    });
+    expect(screen.getByText(/Through an agent \(claude\)/)).toBeTruthy();
 });
 
 describe("something new", () => {

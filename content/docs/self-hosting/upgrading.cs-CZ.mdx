@@ -152,11 +152,17 @@ Vydání novější než 2026.46 mění, pro koho může AI klient připojený p
 [MCP](mcp#proposing-changes) navrhovat změny Almanachu. Nepřibylo žádné
 nastavení, oprávnění ani migrace.
 
-- Tři nástroje pro Almanach (co je potřeba uklidit, návrh změn a seznam
-  návrhů) má nově každý, jehož klient nese `knowledge:curate`,
+- Čtyři nástroje pro Almanach (co je potřeba uklidit, návrh změn, seznam
+  návrhů a rozhodnutí o nich) má nově každý, jehož klient nese `knowledge:curate`,
   a to pro vlastní Almanach. Dříve je viděli jen kurátoři. Pokud je klient mít
   nemá, odeberte mu `knowledge:curate` z rozsahu oprávnění. Almanach Organizace
   dál vyžaduje `org.curate`.
+- **`knowledge:curate` nově klientovi dovoluje návrh i provést**, včetně smazání
+  a sloučení v Almanachu Organizace, když uvede, že s tím daný člověk výslovně
+  souhlasil. Dosud to mohl jen člověk v aplikaci. Klepna
+  [souhlas nemůže ověřit](mcp#deciding-through-the-client). Pokud to nechcete,
+  odeberte oprávnění z rozsahu klienta, nebo ať si lidé ve svém klientovi zablokují
+  `decide_almanac_changes`.
 - Klient si seznam nástrojů načítá při připojení, takže ho lidé možná budou
   muset připojit znovu.
 - Návrh pro Organizaci vidí a rozhoduje jen kurátor, jehož klient ho poslal.
@@ -168,7 +174,8 @@ nastavení, oprávnění ani migrace.
 Vydání novější než 2026.46 přidává oprávnění MCP `recordings:organize`. S ním
 může AI klient [procházet vlastní nahrávky daného člověka a navrhovat, kam je
 zařadit a jak je pojmenovat](mcp#looking-after-recordings). Každou změnu ten
-člověk potvrdí v Klepně.
+člověk potvrdí v Klepně, nebo v konverzaci s klientem, který ji pak provede
+([rozhodování přes klienta](mcp#deciding-through-the-client)).
 Dokud ho nepřidáte, nemá ho nikdo: vytvořte roli u klienta chráněných zdrojů
 MCP, přiřaďte ji lidem a povolte ji klientovi. Pokud máte pro každé oprávnění
 rozsah klienta, vytvořte ho i pod tímto názvem. Bez této role se nic nemění.
