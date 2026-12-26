@@ -74,8 +74,8 @@ Při autorizaci přes poskytovatele identity jsou osoby s oprávněním `org.cur
 - upravovat sdílené nahrávky a poštu,
 - na otevřené sdílené položce dokončit Učení v pohledu Organizace a upravovat přijaté sdílené úkoly,
 - spravovat profily, osoby, věci a navržené vztahy Organizace,
-- procházet **Almanach → Péče → Možné duplicity**, porovnávat a slučovat záznamy Organizace nebo zvolit **Nejsou stejní**, aby se dvojice už nenabízela žádnému kurátorovi (viz [Péče](almanac.md#care-possible-duplicates)),
-- rozhodovat o změnách Almanachu Organizace, které navrhl jejich AI klient, pod **Almanach → Péče → Návrhy od agenta** (viz [Péče](almanac.md#care-agent-proposals)),
+- procházet **Almanach → Péče o Organizaci → Možné duplicity**, porovnávat a slučovat záznamy Organizace nebo zvolit **Nejsou stejní**, aby se dvojice už nenabízela žádnému kurátorovi (viz [Péče o Organizaci](almanac.md#care-possible-duplicates)),
+- rozhodovat o změnách Almanachu Organizace, které navrhl jejich AI klient, pod **Almanach → Péče o Organizaci → Návrhy od agenta** (viz [Péče o Organizaci](almanac.md#care-agent-proposals)),
 - nastavit export složek Organizace,
 - zálohovat Organizaci s evidencí vlastníka každé položky.
 

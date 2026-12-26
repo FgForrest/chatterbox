@@ -5,8 +5,13 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CareProblemList } from "@/components/almanac/care-problem-list";
 import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
+import { ChangedFacts } from "@/components/almanac/changed-facts";
 import { DuplicateFixCard } from "@/components/almanac/duplicate-fix-card";
 import { RejectedThingsList } from "@/components/almanac/rejected-things-list";
+import {
+    SuggestedRelations,
+    type SuggestedRelationsProps,
+} from "@/components/people/suggested-relations";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
 import type { CareProblemKind } from "@/lib/knowledge/care-types";
@@ -17,6 +22,7 @@ import type {
     DuplicateCandidate,
     DuplicatePage,
 } from "@/lib/knowledge/duplicates";
+import type { ChangedFacts as ChangedFactList } from "@/lib/knowledge/evidence-review";
 import type { RejectedThingView } from "@/lib/knowledge/rejected-things";
 
 /** Extensible curator queue: problem types on the left and actionable evidence cards on the right. */
@@ -25,6 +31,8 @@ export function CareQueue({
     sessionKey,
     proposals = [],
     rejected: listedRejected = [],
+    suggestions,
+    changedFacts = { facts: [], more: 0 },
     focusProposal,
 }: {
     initial?: DuplicatePage;
@@ -33,6 +41,10 @@ export function CareQueue({
     proposals?: ProposalView[];
     /** Things rejected for good; the section shows while any exist. */
     rejected?: RejectedThingView[];
+    /** Relations members suggested, decided ones too; the section shows while any exist. */
+    suggestions?: SuggestedRelationsProps;
+    /** Organization facts from others' recordings whose source changed; the section shows while any wait. */
+    changedFacts?: ChangedFactList;
     /** The proposal a link named: its section opens on it. */
     focusProposal?: string | null;
 }) {
@@ -42,7 +54,12 @@ export function CareQueue({
         0,
     );
     const [section, setSection] = useState<
-        "proposals" | "duplicates" | "rejected" | CareProblemKind
+        | "proposals"
+        | "suggestions"
+        | "changed_facts"
+        | "duplicates"
+        | "rejected"
+        | CareProblemKind
     >(
         openChanges > 0 ||
             (focusProposal &&
@@ -160,6 +177,10 @@ export function CareQueue({
             if (version === requestVersion.current) setLoading(false);
         }
     }
+    const openSuggestions =
+        suggestions?.phrases.filter(({ status }) => status === "open").length ??
+        0;
+    const factsToCheck = changedFacts.facts.length + changedFacts.more;
     const kinds = [
         ...(proposals.length > 0
             ? [
@@ -172,6 +193,35 @@ export function CareQueue({
                                 })
                               : i18n("Agent proposals"),
                       hint: i18n("Changes a curator's agent asks for"),
+                  } as const,
+              ]
+            : []),
+        ...(suggestions && suggestions.phrases.length > 0
+            ? [
+                  {
+                      id: "suggestions",
+                      label:
+                          openSuggestions > 0
+                              ? i18n("Suggested relations ({count, number})", {
+                                    count: openSuggestions,
+                                })
+                              : i18n("Suggested relations"),
+                      hint: i18n("Relations members would use"),
+                  } as const,
+              ]
+            : []),
+        // Stays while it is open, also once its last fact is decided.
+        ...(factsToCheck > 0 || section === "changed_facts"
+            ? [
+                  {
+                      id: "changed_facts",
+                      label:
+                          factsToCheck > 0
+                              ? i18n("Facts to check ({count, number})", {
+                                    count: factsToCheck,
+                                })
+                              : i18n("Facts to check"),
+                      hint: i18n("Their recording changed since"),
                   } as const,
               ]
             : []),
@@ -236,6 +286,10 @@ export function CareQueue({
                         proposals={proposals}
                         focus={focusProposal}
                     />
+                ) : section === "suggestions" ? (
+                    suggestions && <SuggestedRelations {...suggestions} />
+                ) : section === "changed_facts" ? (
+                    <OrganizationFactsToCheck {...changedFacts} />
                 ) : section === "rejected" ? (
                     <RejectedThingsList
                         things={rejected}
@@ -326,5 +380,26 @@ export function CareQueue({
                 )}
             </div>
         </div>
+    );
+}
+
+function OrganizationFactsToCheck(changedFacts: ChangedFactList) {
+    const i18n = useExtracted();
+    if (changedFacts.facts.length === 0) {
+        return (
+            <p className="py-10 text-center text-sm text-muted-foreground">
+                {i18n("All done here.")}
+            </p>
+        );
+    }
+    return (
+        <>
+            <p className="text-sm text-muted-foreground">
+                {i18n(
+                    "From recordings other people shared. Their transcript or speaker changed after someone confirmed these facts. They are not shown or used until the owner of the recording or a curator decides.",
+                )}
+            </p>
+            <ChangedFacts {...changedFacts} />
+        </>
     );
 }

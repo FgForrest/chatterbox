@@ -36,6 +36,14 @@ import {
     type DuplicateCandidate,
     listDuplicateCandidates,
 } from "@/lib/knowledge/duplicates";
+import {
+    type ChangedFact,
+    organizationChangedFacts,
+} from "@/lib/knowledge/evidence-review";
+import {
+    listVocabularyProposals,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
 
 vi.mock("next-intl", async (importOriginal) => {
     const original = await importOriginal<typeof NextIntl>();
@@ -95,6 +103,22 @@ vi.mock("@/lib/knowledge/change-proposals", () => ({
 vi.mock("@/lib/knowledge/rejected-things", () => ({
     listRejectedThings: vi.fn(async () => []),
 }));
+vi.mock("@/lib/knowledge/vocabulary", () => ({
+    listVocabularyProposals: vi.fn(async () => []),
+    vocabularyVisibleTo: vi.fn(async () => ({
+        entityTypes: [],
+        relationTypes: [],
+    })),
+}));
+vi.mock("@/lib/knowledge/vocabulary-labels-server", () => ({
+    getVocabularyLabels: vi.fn(async () => ({
+        entityType: (key: string, label?: string) => label ?? key,
+        relation: (key: string, label?: string) => label ?? key,
+    })),
+}));
+vi.mock("@/lib/knowledge/evidence-review", () => ({
+    organizationChangedFacts: vi.fn(async () => ({ facts: [], more: 0 })),
+}));
 vi.mock("@/components/learn/review-events", () => ({
     announceLearnReviewsChanged: vi.fn(),
     usePendingReviews: () => 0,
@@ -109,6 +133,28 @@ globalThis.ResizeObserver ??= class {
     disconnect() {}
 } as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
+
+const changedFact: ChangedFact = {
+    evidenceId: "ev-1",
+    revision: 1,
+    subject: { kind: "person", id: "p1", text: "Jana Malá" },
+    relation: { key: "o_guides", label: "guides" },
+    object: { kind: "literal", text: "the pilot" },
+    scope: "org",
+    recording: {
+        id: "rec-1",
+        title: "Weekly",
+        recordedAt: "2026-12-20T10:00:00.000Z",
+        audioAvailable: true,
+        view: "org",
+    },
+    startMs: 12_000,
+    change: "words",
+    speaker: null,
+    before: "Jana guides the pilot",
+    now: "Jana likes the pilot",
+    keepable: true,
+};
 
 const candidate: DuplicateCandidate = {
     key: "person:left:right",
@@ -214,12 +260,14 @@ afterEach(async () => {
 describe("Almanac curator care", () => {
     it("only shows Care to curators and marks it active, with no count yet", () => {
         render(<AlmanacTabs canCurate={false} />);
-        expect(screen.queryByRole("link", { name: "Care" })).toBeNull();
+        expect(
+            screen.queryByRole("link", { name: "Organization care" }),
+        ).toBeNull();
         cleanup();
         render(<AlmanacTabs canCurate />);
         expect(
             screen
-                .getByRole("link", { name: "Care" })
+                .getByRole("link", { name: "Organization care" })
                 .getAttribute("aria-current"),
         ).toBe("page");
     });
@@ -345,6 +393,61 @@ describe("Almanac curator care", () => {
         fireEvent.click(screen.getByRole("button", { name: "Compare again" }));
         await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
         expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+    it("shows what waits in the Organization: relations members suggested and facts to check", async () => {
+        vi.mocked(listVocabularyProposals).mockResolvedValueOnce([
+            { id: "s1", phrase: "mentors", count: 2, status: "open" },
+            { id: "s2", phrase: "likes", count: 1, status: "rejected" },
+        ]);
+        vi.mocked(vocabularyVisibleTo).mockResolvedValueOnce({
+            entityTypes: [],
+            relationTypes: [
+                { key: "o_guides", label: "guides", adoptedAsKey: null },
+                { key: "u_old", label: "old", adoptedAsKey: "o_guides" },
+            ],
+        } as unknown as Awaited<ReturnType<typeof vocabularyVisibleTo>>);
+        vi.mocked(organizationChangedFacts).mockResolvedValueOnce({
+            facts: [changedFact],
+            more: 3,
+        });
+        const page = await CarePage({ searchParams: Promise.resolve({}) });
+        const { rerender } = render(page);
+        expect(
+            screen.getByRole("heading", { name: "Organization care" }),
+        ).toBeTruthy();
+
+        fireEvent.click(
+            screen.getByRole("button", { name: /Suggested relations \(1\)/ }),
+        );
+        expect(screen.getByText('"mentors"')).toBeTruthy();
+        expect(screen.getByRole("option", { name: "guides" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "old" })).toBeNull();
+
+        fireEvent.click(
+            screen.getByRole("button", { name: /Facts to check \(4\)/ }),
+        );
+        expect(screen.getByRole("link", { name: /Weekly/ })).toBeTruthy();
+
+        // The last one decided: the section stays open and says so.
+        rerender(await CarePage({ searchParams: Promise.resolve({}) }));
+        expect(
+            screen.getByRole("button", { name: /Facts to check/ }),
+        ).toBeTruthy();
+        expect(screen.getByText("All done here.")).toBeTruthy();
+        expect(
+            screen.queryByRole("button", { name: /Suggested relations/ }),
+        ).toBeNull();
+    });
+    it("asks for no suggestions for an account that opens Care without curating", async () => {
+        vi.mocked(userCuratesOrganizationNow)
+            .mockResolvedValueOnce(true) // canOpenCare
+            .mockResolvedValueOnce(false);
+        vi.mocked(listVocabularyProposals).mockClear();
+        render(await CarePage({ searchParams: Promise.resolve({}) }));
+        expect(listVocabularyProposals).not.toHaveBeenCalled();
+        expect(
+            screen.queryByRole("button", { name: /Suggested relations/ }),
+        ).toBeNull();
     });
     it("loads only people on the server and provides a route loading state", async () => {
         const page = await CarePage({ searchParams: Promise.resolve({}) });

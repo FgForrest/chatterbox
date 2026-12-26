@@ -432,7 +432,9 @@ it("loads a share fix only when its folder flag is expanded", async () => {
 });
 it("feeds the Care badge from the layout and avoids loading it for members", async () => {
     render(await AlmanacLayout({ children: null }), { wrapper });
-    expect(screen.getByRole("link", { name: "Care7" })).toBeTruthy();
+    expect(
+        screen.getByRole("link", { name: "Organization care7" }),
+    ).toBeTruthy();
     expect(mocks.count).toHaveBeenCalledWith("curator");
     cleanup();
     mocks.count.mockClear();

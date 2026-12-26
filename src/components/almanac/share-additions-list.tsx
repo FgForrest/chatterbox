@@ -165,7 +165,7 @@ export function ShareAdditionsGroupCard({
                 additions: [...current.additions, ...page.additions],
             }));
         } catch {
-            toast.error(i18n("Could not load Care"));
+            toast.error(i18n("Could not load Organization care"));
         } finally {
             setBusy(false);
         }

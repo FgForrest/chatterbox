@@ -577,7 +577,7 @@ export async function applyRecordChangeInTx(
             ) {
                 throw new AppError(
                     ErrorCode.CONFLICT,
-                    "A curator rejected things of this name; allow it again in Care first",
+                    "A curator rejected things of this name; allow it again in Organization care first",
                     409,
                     { reason: "entityRejected" },
                 );

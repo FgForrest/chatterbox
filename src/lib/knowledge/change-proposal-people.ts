@@ -461,7 +461,7 @@ async function conversionIssues(
             reason: "refused",
             record: person.id,
             message:
-                "A curator rejected things of this name; it has to be allowed again in Care first",
+                "A curator rejected things of this name; it has to be allowed again in Organization care first",
         });
     }
     if ((person.notes ?? "").trim().length > MAX_ENTITY_DESCRIPTION_LENGTH) {

@@ -659,7 +659,7 @@ function ChangeRow({
         impact = (
             <p className="text-xs text-muted-foreground">
                 {i18n(
-                    "Both stay, and Care no longer offers them as duplicates.",
+                    "Both stay, and Organization care no longer offers them as duplicates.",
                 )}
             </p>
         );
@@ -713,7 +713,7 @@ function ChangeRow({
                               "Its name is not remembered, so Learn may suggest it again.",
                           )
                         : i18n(
-                              "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Care. Things members keep for themselves stay.",
+                              "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Organization care. Things members keep for themselves stay.",
                           )}
                 </p>
                 {!personal &&
