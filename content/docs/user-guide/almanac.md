@@ -92,9 +92,9 @@ A fact your agent adds or corrects counts as entered by hand: no recording or ma
 
 A change is checked again when you apply it. If what it is about changed meanwhile, or the record became the Organization's, it is not applied and says why. Things you delete this way may be suggested by Learn again. Your own full backup holds these proposals, and a restore brings them back as history.
 
-### Your recordings, proposed by your agent
+### Your recordings and folders, proposed by your agent
 
-Your AI client can also look over your own recordings and propose where to file them and what to call them (see [Looking after recordings](../self-hosting/mcp#looking-after-recordings)). Ask it, for example, to file what is in no folder. The proposals wait under **Review → Your recordings, proposed by your agent**, grouped by the folder the recordings go to, and only you see them. You can also decide in the conversation: the client tells you what each change does and applies what you agree to.
+Your AI client can also look over your own recordings and propose where to file them, what to call them, and how to arrange your private folders (see [Looking after recordings](../self-hosting/mcp#looking-after-recordings)). Ask it, for example, to file what is in no folder, or to join two folders into one. It can delete only a folder that nothing is in and nothing uses. The proposals wait under **Review → Your recordings and folders, proposed by your agent**, grouped by the folder the recordings go to, and only you see them. You can also decide in the conversation: the client tells you what each change does and applies what you agree to.
 
 Before you choose **Apply selected**, look at what a change says:
 

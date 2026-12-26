@@ -23,6 +23,10 @@ import {
 import { decryptText } from "@/lib/encryption/fields";
 import { listPersonalFolderOrganization } from "@/lib/folders/folders";
 import { applicableExportConfigurationIds } from "@/lib/folders/hierarchy";
+import {
+    isUnusedFolder,
+    privateFolderUse,
+} from "@/lib/folders/private-folder-use";
 import { recordingsNeedingReview } from "@/lib/learn/pending";
 import { getOrgUserId } from "@/lib/org/config";
 import { sharedFolderIds } from "@/lib/sharing/folder-shares";
@@ -397,6 +401,8 @@ export interface PrivateFolder {
     recordings: number;
     sharedWithPeople: boolean;
     exported: boolean;
+    /** Its own export or of a folder above, by configuration. */
+    exportedBy: string[];
 }
 
 /** The user's private folders, without those other people shared with them. */
@@ -433,15 +439,31 @@ export async function privateFolders(userId: string): Promise<PrivateFolder[]> {
     const filed = new Map(
         counts.map(({ folderId, count }) => [folderId, count]),
     );
-    return folders.map((folder) => ({
-        id: folder.id,
-        parentId: folder.parentId,
-        name: folder.name,
-        root: folder.kind === "private",
-        recordings: filed.get(folder.id) ?? 0,
-        sharedWithPeople: shared.has(folder.id),
-        exported:
-            applicableExportConfigurationIds(folders, folder.id, configurations)
-                .length > 0,
-    }));
+    return folders.map((folder) => {
+        const exportedBy = applicableExportConfigurationIds(
+            folders,
+            folder.id,
+            configurations,
+        );
+        return {
+            id: folder.id,
+            parentId: folder.parentId,
+            name: folder.name,
+            root: folder.kind === "private",
+            recordings: filed.get(folder.id) ?? 0,
+            sharedWithPeople: shared.has(folder.id),
+            exported: exportedBy.length > 0,
+            exportedBy,
+        };
+    });
+}
+
+/** Those of the user's private folders that nothing is in and nothing uses, without the root: they can go. */
+export async function unusedPrivateFolders(
+    userId: string,
+    folders: readonly PrivateFolder[],
+): Promise<Set<string>> {
+    const ids = folders.flatMap(({ id, root }) => (root ? [] : id));
+    const use = await privateFolderUse(db, userId, ids);
+    return new Set(ids.filter((id) => isUnusedFolder(use.get(id))));
 }

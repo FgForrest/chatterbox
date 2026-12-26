@@ -65,7 +65,7 @@ export const decisionOutput = {
                     "What became of it; one decided earlier keeps what became of it then.",
                 ),
             stale_reason: z
-                .enum(["changed", "conflict", "gone", "restored"])
+                .enum(["changed", "conflict", "gone", "not_empty", "restored"])
                 .nullable(),
         }),
     ),
@@ -91,12 +91,14 @@ export interface Decidable {
     needsConsent: boolean;
     /** It can only be declined: a newer version stored it. */
     unknown?: boolean;
+    /** Decided after the others, whatever its index. */
+    last?: boolean;
     effects: string[];
 }
 
 interface Outcome {
     state: "applied" | "declined" | "stale";
-    reason?: "changed" | "conflict" | "gone" | "restored";
+    reason?: "changed" | "conflict" | "gone" | "not_empty" | "restored";
 }
 
 /**
@@ -124,6 +126,8 @@ export async function decideWithConsent(
             { changes: missing },
         );
     }
+    const last = (index: number) => Number(byIndex.get(index)?.last === true);
+    asked.sort((a, b) => last(a) - last(b) || a - b);
     const applying = input.decision === "apply";
     const unknown = asked.filter((index) => {
         const change = byIndex.get(index);
@@ -178,7 +182,10 @@ export async function decideWithConsent(
                 stale_reason: outcome.reason ?? null,
             });
         } catch (error) {
-            const refused = error instanceof AppError && error.statusCode < 500;
+            const refused =
+                error instanceof AppError &&
+                error.statusCode < 500 &&
+                error.details?.retryable !== true;
             // Nothing was decided yet: the call is refused as a whole.
             if (refused && decided.length === 0) throw error;
             console.error("[mcp] a change was not decided", {

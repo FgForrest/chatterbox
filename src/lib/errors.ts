@@ -219,6 +219,15 @@ function attachErrorId(app: AppError): string {
     return errorId;
 }
 
+/** Whether PostgreSQL refused a write for a duplicate (SQLSTATE 23505). */
+export function isUniqueViolation(error: unknown): boolean {
+    const { code, cause } = (error ?? {}) as {
+        code?: unknown;
+        cause?: { code?: unknown };
+    };
+    return code === "23505" || cause?.code === "23505";
+}
+
 export function mapErrorToAppError(error: unknown): AppError {
     const seen = new Set<object>();
     let cause = error;
@@ -284,10 +293,7 @@ export function mapErrorToAppError(error: unknown): AppError {
         // genuine 500-class bug whose message happens to contain those
         // words would otherwise get silently downgraded to a 409 with no
         // errorId and no log line.
-        const pgCode = (error as { code?: unknown; cause?: { code?: unknown } })
-            .code;
-        const causeCode = (error as { cause?: { code?: unknown } }).cause?.code;
-        if (pgCode === "23505" || causeCode === "23505") {
+        if (isUniqueViolation(error)) {
             return new AppError(
                 ErrorCode.UNIQUE_CONSTRAINT_VIOLATION,
                 "This resource already exists",

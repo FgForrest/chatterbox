@@ -17,10 +17,13 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("sonner", () => ({ toast }));
 
 import { RecordingProposalList } from "@/components/almanac/recording-proposal-list";
-import type { RecordingChangeView } from "@/lib/recordings/change-proposals";
+import type {
+    FolderChangeView,
+    ItemChangeView,
+} from "@/lib/recordings/change-proposals";
 
-type Change = Partial<Omit<RecordingChangeView, "recording">> & {
-    recording?: Partial<RecordingChangeView["recording"]>;
+type Change = Partial<Omit<ItemChangeView, "recording">> & {
+    recording?: Partial<ItemChangeView["recording"]>;
 };
 
 function list(...changes: Change[]) {
@@ -278,5 +281,111 @@ describe("recordings an agent proposes to order", () => {
         expect(screen.queryByRole("button")).toBeNull();
         expect(screen.queryByRole("link")).toBeNull();
         expect(screen.getByText("A deleted recording")).toBeTruthy();
+    });
+});
+
+describe("private folders an agent proposes to arrange", () => {
+    const folderChange = (
+        index: number,
+        {
+            subject,
+            ...change
+        }: Partial<Omit<FolderChangeView, "subject">> & {
+            op: FolderChangeView["op"];
+            subject?: Partial<FolderChangeView["subject"]>;
+        },
+    ): FolderChangeView => ({
+        index,
+        reason: null,
+        state: "open",
+        staleReason: null,
+        decidedAt: null,
+        decidedVia: null,
+        folder: null,
+        newName: null,
+        startsExport: false,
+        endsExport: false,
+        ...change,
+        subject: {
+            id: `folder-${index}`,
+            name: "Acme",
+            path: ["Clients", "Acme"],
+            sharedWithPeople: false,
+            exported: false,
+            inUse: false,
+            ...subject,
+        },
+    });
+    const into = (path: string[]) => ({
+        id: "target",
+        path,
+        isNew: false,
+        exported: false,
+    });
+    function showFolders(...changes: FolderChangeView[]) {
+        render(
+            <RecordingProposalList
+                proposals={[
+                    {
+                        id: "proposal",
+                        title: "Tidy the folders",
+                        clientId: null,
+                        createdAt: "2026-12-26T10:00:00.000Z",
+                        openChanges: changes.length,
+                        changes,
+                    },
+                ]}
+            />,
+        );
+    }
+
+    it("selects renaming and moving, never deleting or what others or an export would see", () => {
+        showFolders(
+            folderChange(0, { op: "rename_folder", newName: "Acme Ltd." }),
+            folderChange(1, { op: "move_folder", folder: into([]) }),
+            folderChange(2, { op: "delete_folder" }),
+            folderChange(3, {
+                op: "rename_folder",
+                newName: "Acme Inc.",
+                subject: { sharedWithPeople: true },
+            }),
+            folderChange(4, {
+                op: "move_folder",
+                folder: into(["Archive"]),
+                startsExport: true,
+            }),
+        );
+        expect(ticked()).toEqual([true, true, false, false, false]);
+        for (const text of [
+            "Acme Ltd.",
+            /Move to the top of your private folders, now in Clients/,
+            /Move into Archive/,
+            /Its e-mail address stops working for good/,
+            /People you share it with may see the new name/,
+            /copied out of the app/,
+        ]) {
+            expect(screen.getByText(text)).toBeTruthy();
+        }
+    });
+
+    it("says what became of a change under the folder's old name", () => {
+        showFolders(
+            folderChange(0, {
+                op: "delete_folder",
+                state: "stale",
+                staleReason: "not_empty",
+            }),
+            folderChange(1, {
+                op: "rename_folder",
+                newName: "Acme Ltd.",
+                state: "applied",
+                decidedAt: "2026-12-26T11:00:00.000Z",
+            }),
+        );
+        expect(
+            screen.getByText(/something was in the folder or used it/),
+        ).toBeTruthy();
+        expect(screen.getByText("Rename the folder to Acme Ltd.")).toBeTruthy();
+        expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
     });
 });

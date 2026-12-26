@@ -291,8 +291,8 @@ with their `effects`, asks, and passes their answer on with
 - Whatever is more than a small correction or a new relation, type or thing is
   marked `needs_consent_to_effects`: merges, deletions, changes to facts, e-mails,
   conflicts and suggested relations, a name taken away, a rejected name allowed
-  again, copying a recording out of Chatterbox, and a new title where the person
-  wrote the present one or others see it. It is applied only in a call of its own with
+  again, deleting a folder, copying a recording out of Chatterbox, renaming or moving an exported folder, and a new
+  title or folder name where the person wrote the present title or others see it. It is applied only in a call of its own with
   `explicit_consent_to_effects: true`. Without that it stays open and comes back
   with its effects as they are now. These are the changes that do not start
   selected in the app.
@@ -309,12 +309,12 @@ the two tools in their client. They come with the same permission as proposing.
 ## Looking after recordings
 
 With `recordings:organize` a person's AI client can look over the recordings
-that person owns, and propose how to order them:
+that person owns and their private folders, and propose how to order them:
 
 | Tool | What it says |
 | --- | --- |
 | `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported), or the recordings of one `kind` or directly in one private `folder`, 50 per page. |
-| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
+| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
 | `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
 | `decide_recording_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
@@ -324,7 +324,7 @@ found, or proposed tasks), `empty` (under 10 seconds, or next to nothing was sai
 and `possible_duplicate` (the same audio, or two recordings that ran at the same
 time; an upload that carries no date of its own is compared by its audio only).
 
-The person decides each change under **Almanac → Review → Your recordings,
+The person decides each change under **Almanac → Review → Your recordings and folders,
 proposed by your agent**, or tells the client, and nobody else sees the proposal.
 The app, and `effects` in the tools, say what else a change does: that filing a new recording may start its processing,
 that a folder is exported, that a new folder will be made, or that the
@@ -333,9 +333,18 @@ checked again when it is applied. A new title is not given to a recording rename
 meanwhile. A recording is not filed or moved when it is elsewhere by now, or when
 the folder is shared. At most 20 proposals wait at once.
 
+Only a folder that nothing uses can be deleted: no recordings, mail, meetings or
+subfolders in it, no tasks, share, export or processing settings of its own.
+`list_recording_care` marks such folders `unused`. A proposal may also empty a
+folder first, by moving out its recordings and subfolders, and delete it last;
+that is how two folders are joined. If anything is in the folder by the time it
+would be deleted, it stays. Deleting a folder ends its e-mail address for good.
+A name another folder in the same place has is refused. Moving a folder into or
+out of an exported one changes what the export copies, and `effects` says so.
+
 The tools never cover recordings shared by others, mail or meetings. They cannot
-delete a recording, cut its audio or change who sees it, so folders shared with
-people and the Organization's folders are refused. When a recording is deleted,
+delete a recording, cut its audio or change who sees it, so filing into folders shared with
+people is refused, and so is anything with the Organization's folders. A shared folder can be renamed, which its people may see. When a recording is deleted,
 its proposed title, folder name and reasons are removed from the proposals, and
 so are they when its transcript is erased or its audio cut. The person's own full
 backup carries the proposals in `knowledge/care-decisions.json`, and a restore

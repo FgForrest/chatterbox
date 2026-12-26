@@ -1,12 +1,12 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-27 00:10
+updated: 2026-12-26 23:10
 status: superseded
 kind: feature
 issues: []
 prs: [617, 618, 619]
-areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
+areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/folders/private-folder-use.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: []
 superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
 relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
@@ -73,6 +73,12 @@ functions take.
   empty or recorded twice, and the person decides in the app.
 - **Renaming a shared recording is allowed**, as its owner may do so in the app. The change says that
   the Organization, or people it is shared with, will see the title, and it does not start selected.
+- **Private folders** can be renamed, moved and deleted the same way. Only a folder nothing uses is
+  deleted, although the app deletes one with all its subfolders: a person who confirms fifty changes
+  must not lose a tree, a share or tasks' places by one of them. `privateFolderUse` is the one list of
+  what counts; a new reference to `recording_folders` belongs in it. A proposal may empty a folder
+  and delete it, so deletions are applied last whatever their index. Renaming a shared folder is
+  allowed and marked, as with a shared recording.
 - **Where it is confirmed:** by whose the thing is, not by the kind of work. **Review** holds what is
   the viewer's own; **Organization care** holds what is the Organization's. A new screen for
   confirming something follows the same rule.
@@ -83,6 +89,12 @@ functions take.
   takes the recording's lock and then the proposals about it. Proposing takes a shared lock on the
   recordings, after the person's own row in `users`, which keeps the limit of waiting proposals exact
   and follows the order of deleting an account. Never call a filing function from a transaction that already holds a proposal's row.
+- For a folder: the Organization's tree lock, the private tree's lock, the folder's row, then the
+  proposal's. `moveFolder` may retry, and its guard runs again each time. A refusal marked
+  `retryable` (a busy tree, export copies being removed) leaves the change open. A name another
+  folder has is refused by the unique index, not by the guard.
+- A folder change is compared with what it decides, the name or the parent, not with the folder's
+  `version`: a proposal may rename and move the same folder.
 - A guard uses only its `tx`. It checks again that the folder is the person's own, below the root and
   shared with nobody; inviting someone to a folder waits for the same folder row.
 - A new folder is found or made before the filing, in its own transaction, by name under the tree's
@@ -108,8 +120,7 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
   changes.
 - An upload without a date of its own is dated by its upload, so the overview compares such
   recordings by their audio only.
-- Not done yet: renaming, moving and deleting private folders, naming speakers, and moves into the
-  Organization's folders.
+- Not done yet: naming speakers, and moves into the Organization's folders.
 
 - As in the app, a rename moves the recording's files before the title is written. When the change
   is then refused, the files carry the proposed title until the storage reconciliation job, queued

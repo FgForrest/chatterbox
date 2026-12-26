@@ -106,9 +106,9 @@ Při provedení se každá změna znovu ověří. Pokud se mezitím změnilo to,
 
 <span id="your-recordings-proposed-by-your-agent" />
 
-### Vaše nahrávky: návrhy Vašeho agenta
+### Vaše nahrávky a složky: návrhy Vašeho agenta
 
-AI klient může také projít Vaše vlastní nahrávky a navrhnout, kam je zařadit a jak je pojmenovat (viz [Péče o nahrávky](../self-hosting/mcp#looking-after-recordings)). Požádejte ho třeba, aby zařadil, co není v žádné složce. Návrhy čekají v **Kontrola → Vaše nahrávky: návrhy Vašeho agenta**, seskupené podle složky, do které nahrávky míří, a vidíte je jen Vy. Rozhodnout můžete i v konverzaci: klient Vám řekne, co která změna udělá, a provede to, s čím souhlasíte.
+AI klient může také projít Vaše vlastní nahrávky a navrhnout, kam je zařadit, jak je pojmenovat a jak uspořádat Vaše soukromé složky (viz [Péče o nahrávky](../self-hosting/mcp#looking-after-recordings)). Požádejte ho třeba, aby zařadil, co není v žádné složce, nebo spojil dvě složky do jedné. Smazat může jen složku, ve které nic není a kterou nic nepoužívá. Návrhy čekají v **Kontrola → Vaše nahrávky a složky: návrhy Vašeho agenta**, seskupené podle složky, do které nahrávky míří, a vidíte je jen Vy. Rozhodnout můžete i v konverzaci: klient Vám řekne, co která změna udělá, a provede to, s čím souhlasíte.
 
 Než zvolíte **Provést vybrané**, podívejte se, co je u změny uvedeno:
 

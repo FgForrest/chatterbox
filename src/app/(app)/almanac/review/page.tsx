@@ -127,11 +127,13 @@ export default async function ReviewQueuePage({
             {order.length > 0 && (
                 <section className="space-y-3">
                     <h2 className="text-lg font-semibold">
-                        {i18n("Your recordings, proposed by your agent")}
+                        {i18n(
+                            "Your recordings and folders, proposed by your agent",
+                        )}
                     </h2>
                     <p className="text-sm text-muted-foreground">
                         {i18n(
-                            "Where to file your recordings and what to call them. Only you see this, and nothing changes until you apply it.",
+                            "Where to file your recordings, what to call them, and how to arrange your private folders. Only you see this, and nothing changes until you apply it.",
                         )}
                     </p>
                     <RecordingProposalList

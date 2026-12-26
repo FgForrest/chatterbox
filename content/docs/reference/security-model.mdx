@@ -156,7 +156,8 @@ the tokens, Chatterbox only checks them.
   (`knowledge:curate` proposes changes to the person's own Almanac, or as
   a curator to the Organization's;
   `recordings:organize` shows titles, dates and folders of the person's own
-  recordings and proposes where to file and how to name them), except
+  recordings, and proposes where to file and how to name them and how to
+  arrange the private folders), except
   `list_attended_recordings`, which discloses only title, start and duration of
   attended recordings, including ones the caller cannot read.
 - **Consent through the client.** A proposed change is applied by the person in
@@ -166,7 +167,7 @@ the tokens, Chatterbox only checks them.
   in a transcript or mail could make it falsely, and then change or delete what the
   person themselves could through a proposal. What limits that: the tools are
   marked destructive, name every change, repeat every check of the app, never
-  delete recordings or change who sees them, and record the client. To rule it out,
+  delete recordings or change who sees them, delete only folders nothing uses, and record the client. To rule it out,
   withhold the two permissions from the client, or block `decide_almanac_changes`
   and `decide_recording_changes` in it.
 - **Where from.** `MCP_ALLOWED_CLIENTS` lists the clients (`azp`) that
