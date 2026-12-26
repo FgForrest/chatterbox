@@ -122,12 +122,18 @@ Organizace:
 
 - **Vztahy**: sloučit vztahy, které říkají totéž, smazat vztah, který by nic
   neměl vyjadřovat, ponechat vztah, který přinesl sdílený obsah, nebo vztah
-  lépe pojmenovat.
-- **Typy věcí**: sloučit, ponechat nebo přejmenovat. Smazání typu se nenabízí.
+  lépe pojmenovat, vytvořit nový, nebo změnit, co vztah spojuje a zda drží
+  jedinou hodnotu.
+- **Typy věcí**: sloučit, ponechat, přejmenovat nebo vytvořit. Smazání typu se
+  nenabízí.
 - **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
   opravit jméno osoby nebo název, popis či typ věci.
 - **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
-  přeslechnuté slovo. Osoby se místo toho mažou a jejich jméno se nezapamatuje.
+  přeslechnuté slovo, nebo odmítnutý název znovu povolit. Osoby se místo toho
+  mažou a jejich jméno se nezapamatuje.
+- **Chybějící věci**: přidat věc s typem a popisem. Osoby se takto nepřidávají.
+- **Co přidalo sdílení**: vzít zpět, co přineslo sdílení jedné nahrávky nebo
+  e-mailu, celé nebo zčásti.
 - **Osoby**: smazat, změnit záznam, který nikdy osobou nebyl (tým, firma), na
   věc, nebo nastavit e-mail.
 - **Další jména**: přidat přezdívku, odebrat přezdívku nebo přeslechnutou podobu,
@@ -150,7 +156,7 @@ Organizace, se přes MCP nepřipojuje.
 
 | Nástroj | Co dělá |
 | --- | --- |
-| `list_almanac_care` | Co aplikace našla k úklidu: počty podle druhu, nebo položky jednoho druhu po 20 na stránku. U Organizace rozporná fakta a opravy, pravděpodobné duplicity, slabé záznamy, fakta, u kterých se změnila slova, vztahy navržené členy a odmítnuté názvy. U vlastního Almanachu fakta, u kterých se změnila slova, a vlastní záznamy, které možná má i Organizace. Názvy nahrávek a citace jen s `transcripts:read`. |
+| `list_almanac_care` | Co aplikace našla k úklidu: počty podle druhu, nebo položky jednoho druhu po 20 na stránku. U Organizace rozporná fakta a opravy, pravděpodobné duplicity, slabé záznamy, fakta, u kterých se změnila slova, vztahy navržené členy a odmítnuté názvy; na dotaz `share_additions` také to, co přidala sdílení za poslední dva týdny. U vlastního Almanachu fakta, u kterých se změnila slova, a vlastní záznamy, které možná má i Organizace. Názvy nahrávek a citace jen s `transcripts:read`, předměty sdílených e-mailů s `mail:read`. |
 | `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
 | `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
@@ -222,6 +228,20 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   členů s tímto názvem, stejně jako rozhodnutí v Kontrole.
 - V jednom návrhu nemohou být dvě změny o témž faktu ani změna záznamu nebo
   vztahu, který jiná jeho změna slučuje nebo maže.
+- Co návrh vytvoří, dostane klíč nebo ID až po provedení (`into` v
+  `list_almanac_proposals`), takže změny, které to používají, patří do dalšího
+  návrhu. Název, který už existuje, se odmítne; odmítnutý název také, dokud ho
+  kurátor znovu nepovolí.
+- Vztah, který dostane jinou podobu, zůstává týmž vztahem. Fakta Organizace,
+  která nová podoba nepřipouští (`does_not_fit`), i ta, která by platila vedle
+  sebe, ačkoli vztah nově drží jedinou hodnotu (`clash`), je třeba vyjmenovat v
+  `drop_facts`, a tím se smažou; jedna hodnota každé osoby či věci musí zůstat. Fakta členů, která se nehodí, se smažou také a z
+  více hodnot zůstane platit ta naposledy změněná. Ze vztahu k textu nejde udělat
+  vztah k věcem ani naopak.
+- Vrácení toho, co přidalo sdílení, ponechá vše, co od té doby někdo upravil,
+  potvrdil nebo použil, stejně jako **Vrátit vše ze sdílení**
+  ve složce. Nahrávka nebo e-mail zůstane sdílený. Pokud se od návrhu změnilo, co by se odebralo, nevrátí se nic. Osoba, která má v Klepně účet, ani její
+  e-maily se takto nikdy neodeberou.
 - Vestavěné vztahy a typy se nemění.
 - Co si členové vedou o lidech a věcech Organizace, se řídí změnou kurátora:
   přejde tam, kam se hodí, a zmizí, kam ne. Návrh říká, že se to může stát,
@@ -244,7 +264,8 @@ jen danému člověku, ať je kurátorem, nebo ne:
 
 - sloučit lidi nebo věci, opravit jméno osoby nebo název, popis či typ věci a
   věc smazat;
-- přejmenovat nebo smazat vztah a přejmenovat typ věci;
+- přejmenovat, smazat nebo vytvořit vztah nebo změnit, co spojuje, přejmenovat
+  nebo vytvořit typ věci a přidat věc;
 - přidat, opravit nebo smazat vlastní fakta, i když se týkají lidí nebo věcí
   Organizace;
 - smazat osobu, změnit záznam, který osobou není, na věc, nebo nastavit e-mail;

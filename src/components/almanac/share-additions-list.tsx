@@ -13,6 +13,61 @@ import type {
     SharedAdditionsGroup,
     ShareUndoResult,
 } from "@/lib/knowledge/share-review";
+import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
+
+/** What kinds of additions and the reasons to keep one are called. */
+export function useAdditionNames(): {
+    kind: (kind: ShareAddition["kind"]) => string;
+    /** The addition itself; of a fact also its relation. */
+    label: (addition: Pick<ShareAddition, "label" | "relation">) => string;
+    reason: (reason: KeptReason) => string;
+} {
+    const i18n = useExtracted();
+    const vocabulary = useVocabularyLabels();
+    return {
+        label: ({ label, relation }) => {
+            if (!label) return i18n("No longer present");
+            return relation
+                ? i18n("{name} ({type})", {
+                      name: label,
+                      type: vocabulary.relation(relation.key, relation.label),
+                  })
+                : label;
+        },
+        kind: (kind) => {
+            switch (kind) {
+                case "person":
+                    return i18n("Person");
+                case "entity":
+                    return i18n("Thing");
+                case "fact":
+                    return i18n("Fact");
+                case "correction":
+                    return i18n("Correction");
+                case "alias":
+                    return i18n("Alias");
+                case "email":
+                    return i18n("E-mail");
+            }
+        },
+        reason: (reason) => {
+            switch (reason) {
+                case "changed":
+                    return i18n("Kept: edited or confirmed since sharing");
+                case "merged":
+                    return i18n("Kept: involved in a merge");
+                case "later_share":
+                    return i18n("Kept: used by a later share");
+                case "other_source":
+                    return i18n("Kept: other knowledge depends on it");
+                case "gone":
+                    return i18n(
+                        "No longer present in the Organization Almanac",
+                    );
+            }
+        },
+    };
+}
 
 export function ShareAdditionsGroupCard({
     group,
@@ -28,28 +83,7 @@ export function ShareAdditionsGroupCard({
     const [data, setData] = useState(group);
     const [busy, setBusy] = useState(false);
     const [result, setResult] = useState<ShareUndoResult | null>(null);
-    const reason = (value: KeptReason) =>
-        value === "changed"
-            ? i18n("Kept: edited or confirmed since sharing")
-            : value === "merged"
-              ? i18n("Kept: involved in a merge")
-              : value === "later_share"
-                ? i18n("Kept: used by a later share")
-                : value === "other_source"
-                  ? i18n("Kept: other knowledge depends on it")
-                  : i18n("No longer present in the Organization Almanac");
-    const kind = (addition: ShareAddition) =>
-        addition.kind === "person"
-            ? i18n("Person")
-            : addition.kind === "entity"
-              ? i18n("Thing")
-              : addition.kind === "fact"
-                ? i18n("Fact")
-                : addition.kind === "correction"
-                  ? i18n("Correction")
-                  : addition.kind === "alias"
-                    ? i18n("Alias")
-                    : i18n("E-mail");
+    const names = useAdditionNames();
     async function act(action: "undo" | "delete", additionId?: string) {
         if (busy) return;
         setBusy(true);
@@ -170,8 +204,8 @@ export function ShareAdditionsGroupCard({
                             className="flex flex-wrap items-center gap-2 text-sm"
                         >
                             <span>
-                                {kind(addition)}:{" "}
-                                {addition.label ?? i18n("No longer present")}
+                                {names.kind(addition.kind)}:{" "}
+                                {names.label(addition)}
                             </span>
                             {href && (
                                 <Link
@@ -187,7 +221,7 @@ export function ShareAdditionsGroupCard({
                                 </span>
                             ) : addition.keptReason ? (
                                 <span className="text-xs text-muted-foreground">
-                                    {reason(addition.keptReason)}
+                                    {names.reason(addition.keptReason)}
                                 </span>
                             ) : (
                                 <Button

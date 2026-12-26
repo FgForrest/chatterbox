@@ -11,7 +11,7 @@
  * it out (`forgetProposedNamesInTx`).
  */
 
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or, type SQL } from "drizzle-orm";
 import type { db } from "@/db";
 import {
     almanacDuplicateDismissals,
@@ -1021,21 +1021,45 @@ export async function severalCurrentNaming(
     dropped: readonly string[],
 ): Promise<string[]> {
     const key = nodeKey({ personId });
+    return severalCurrentWhere(
+        executor,
+        ownerId,
+        or(
+            eq(knowledgeFacts.subjectKey, key),
+            eq(knowledgeFacts.objectKey, key),
+        ),
+        dropped,
+    );
+}
+
+/** As `severalCurrentNaming`, of the values beside the facts `dropped`. */
+export async function severalCurrentAround(
+    executor: Executor,
+    ownerId: string,
+    dropped: readonly string[],
+): Promise<string[]> {
+    if (dropped.length === 0) return [];
+    return severalCurrentWhere(
+        executor,
+        ownerId,
+        inArray(knowledgeFacts.id, [...dropped]),
+        dropped,
+    );
+}
+
+async function severalCurrentWhere(
+    executor: Executor,
+    ownerId: string,
+    condition: SQL | undefined,
+    dropped: readonly string[],
+): Promise<string[]> {
     const naming = await executor
         .select({
             subjectKey: knowledgeFacts.subjectKey,
             relationKey: knowledgeFacts.relationKey,
         })
         .from(knowledgeFacts)
-        .where(
-            and(
-                eq(knowledgeFacts.userId, ownerId),
-                or(
-                    eq(knowledgeFacts.subjectKey, key),
-                    eq(knowledgeFacts.objectKey, key),
-                ),
-            ),
-        );
+        .where(and(eq(knowledgeFacts.userId, ownerId), condition));
     const groups = [
         ...new Map(naming.map((row) => [groupOf(row), row])).values(),
     ];

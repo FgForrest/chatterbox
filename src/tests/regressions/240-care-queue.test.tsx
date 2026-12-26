@@ -222,6 +222,7 @@ function addition(id: string, label: string): ShareAddition {
         personId: id,
         entityId: null,
         label,
+        relation: null,
         removedAt: null,
         keptReason: null,
     };

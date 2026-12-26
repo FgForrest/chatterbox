@@ -1,12 +1,12 @@
 ---
 title: An agent's Almanac proposal belongs to the person it works for, for the Organization's Almanac or their own
 date: 2026-12-23
-updated: 2026-12-23 23:00
+updated: 2026-12-23 23:45
 status: accepted
 kind: feature
 issues: []
-prs: [612, 613, 614, 615]
-areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/change-proposal-people.ts, src/lib/knowledge/change-proposal-names.ts, src/lib/knowledge/change-proposal-erasure.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
+prs: [612, 613, 614, 615, 616]
+areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/change-proposal-people.ts, src/lib/knowledge/change-proposal-names.ts, src/lib/knowledge/change-proposal-erasure.ts, src/lib/knowledge/change-proposal-creations.ts, src/lib/knowledge/change-proposal-reshape.ts, src/lib/knowledge/change-proposal-organization.ts, src/lib/knowledge/share-review.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
 superseded-by: []
 relates: []
@@ -29,6 +29,9 @@ counts as entered by hand.
 
 Proposals also delete people, turn a record that was never a person into a thing, set e-mails, add
 and remove nicknames and misheard forms, and take back corrections in transcripts.
+
+Finally, they create relations, types and things, change what a relation relates, allow a rejected
+name again, and take back what a share added.
 
 ## Why
 
@@ -108,6 +111,18 @@ people who are not curators.
 - **Rejected because:** the record could then never be corrected, and nobody could be told why. The
   Organization's owner decided for the curator.
 
+### A relation's new shape: changed in place (chosen)
+
+- **Pros:** the relation keeps its key, so facts, members' adoptions, suggestions and earlier wordings
+  need no move, and the name stays free for it.
+- **Cons:** its earlier shape is not kept anywhere.
+
+### A relation's new shape: a new relation, with the facts moved to it (declined)
+
+- **Pros:** the old one could stay until every fact had moved.
+- **Cons:** two relations of one name cannot exist, and everything that points at the key must follow.
+- **Rejected because:** it does the work of a merge to end where the in-place change starts.
+
 ## Decision
 
 **Chosen: the author alone until a change is applied, and members under the same permission.** The Organization's owner decided it. The
@@ -143,8 +158,10 @@ shared queue would win if proposals ever carried no free text.
 - Overlaps are refused when proposing: two changes about one fact or one value, or one about a record
   or relation that another merges or deletes.
 - `list_almanac_care` gives recording titles and quotes only with `transcripts:read`, for recordings
-  the caller may read over MCP. Additions by shares are left out: Care does not list them since
-  `2026-11-18-remove-per-share-review-from-care`.
+  the caller may read over MCP. What shares added comes only when `share_additions` is asked for, for
+  two weeks after the share, and never in the overview or a badge. Care does not list it since
+  `2026-11-18-remove-per-share-review-from-care`, and that stands: an agent needs the ids to take a
+  bad share back, not a queue to work through.
 - Lists go through `visibleTo` (the query) and `asSeenBy` (the changes): of another curator's
   proposal only applied changes remain. Declined and stale ones stay with the author, since nobody
   chose to publish them. A page of the MCP list may hold fewer proposals than its limit.
@@ -176,6 +193,20 @@ shared queue would win if proposals ever carried no free text.
 - A nickname is stored by text and record. The words of a correction are not stored: they are read
   when shown, and only while its recording is one the reader may open.
 
+- What a proposal creates has no key until it is applied, so nothing else in the proposal can use it.
+  People are not created: a proposal would hold a name with no id for erasure to find it by.
+- Creating a thing under a rejected name is refused. By hand it lifts the rejection; an agent has to
+  propose `allow_rejected` first, so that the curator decides about it knowingly.
+- `reshape_relation` splits facts as a conversion does: the owner's must be named, members' go or
+  become earlier values, and only a constant sentence says so. Its fingerprint holds the owner's
+  misfits, and for each subject with several values what stays, so that swapping the one that stays
+  makes it stale. One of several values always has to stay.
+- `undo_share_additions` uses the plan of the folder's own undo (`planUndo`), which also makes its
+  fingerprint: one addition that came into use makes the whole change stale, since a partial result
+  has no place in an outcome, and one that went out of use under the
+  last locks does too, since nobody was shown it. Unlike the folder's undo it refuses people with an account.
+- Allowing names and undoing shares are the Organization's only, since a member's Almanac has neither.
+
 ## Verification
 
 - `src/tests/knowledge/change-proposals.integration.test.ts`: another curator sees, reads facts of
@@ -192,6 +223,9 @@ shared queue would win if proposals ever carried no free text.
   quotes only with transcript access.
 - The same file, "people, names and corrections": what moves and goes of everyone's, what is counted,
   accounts refused, stale cases, erasure of titles and reasons.
+- `src/tests/knowledge/change-proposals-vocabulary.integration.test.ts`: what is created and refused,
+  facts a new shape drops with members' never mentioned, allowing a name, undoing a share in whole and
+  in part. `src/tests/almanac/vocabulary-change.test.tsx`: the cards.
 
 ## Consequences & open follow-ups
 
