@@ -20,6 +20,7 @@ import { RecordingProposalList } from "@/components/almanac/recording-proposal-l
 import type {
     FolderChangeView,
     ItemChangeView,
+    SpeakerChangeView,
 } from "@/lib/recordings/change-proposals";
 
 type Change = Partial<Omit<ItemChangeView, "recording">> & {
@@ -427,5 +428,126 @@ describe("private folders an agent proposes to arrange", () => {
         ).toBeTruthy();
         expect(screen.getByText("Rename the folder to Acme Ltd.")).toBeTruthy();
         expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    });
+});
+
+describe("speakers an agent proposes to name", () => {
+    const named = (
+        index: number,
+        {
+            recording,
+            ...change
+        }: Partial<Omit<SpeakerChangeView, "recording">> & {
+            recording?: Partial<SpeakerChangeView["recording"]>;
+        } = {},
+    ): SpeakerChangeView => ({
+        index,
+        op: "name_speaker",
+        reason: null,
+        state: "open",
+        staleReason: null,
+        decidedAt: null,
+        decidedVia: null,
+        folder: null,
+        speaker: { label: "speaker_0", name: null, markedUnknown: false },
+        person: { name: "Jitka Dvořáková", isNew: false },
+        quote: { text: "Tady Jitka", label: "speaker_1", startMs: 65_000 },
+        waitsToBeShared: false,
+        ...change,
+        recording: {
+            id: "rec",
+            title: "Offer",
+            titledByPerson: false,
+            inOrganization: false,
+            sharedWithPeople: false,
+            recordedAt: "2026-12-20T10:00:00.000Z",
+            durationMs: 61_000,
+            ...recording,
+        },
+    });
+    function showSpeakers(...changes: SpeakerChangeView[]) {
+        render(
+            <RecordingProposalList
+                proposals={[
+                    {
+                        id: "proposal",
+                        title: "Name the speakers",
+                        clientId: null,
+                        createdAt: "2026-12-26T10:00:00.000Z",
+                        openChanges: changes.length,
+                        changes,
+                    },
+                ]}
+            />,
+        );
+    }
+
+    it("shows the words a name rests on and plays them", () => {
+        showSpeakers(named(0));
+        expect(
+            screen.getByRole("heading", { level: 4, name: "Who is speaking" }),
+        ).toBeTruthy();
+        expect(screen.getByLabelText(/Speaker 0.*Jitka/)).toBeTruthy();
+        expect(screen.getByText("Tady Jitka")).toBeTruthy();
+        expect(
+            screen
+                .getByRole("link", { name: /play from/ })
+                .getAttribute("href"),
+        ).toContain("playFrom=65000");
+        expect(ticked()).toEqual([true]);
+    });
+
+    it("ticks no name that replaces an answer, that others see or that may share", () => {
+        showSpeakers(
+            named(0, {
+                speaker: {
+                    label: "speaker_0",
+                    name: "Petr Malý",
+                    markedUnknown: false,
+                },
+            }),
+            named(1, {
+                speaker: {
+                    label: "speaker_0",
+                    name: null,
+                    markedUnknown: true,
+                },
+            }),
+            named(2, {
+                recording: { inOrganization: true },
+                person: { name: "Jitka Dvořáková", isNew: true },
+            }),
+            named(3, { recording: { sharedWithPeople: true } }),
+            named(4, { waitsToBeShared: true }),
+            named(5, { person: { name: null, isNew: false } }),
+        );
+        expect(ticked()).toEqual(Array(6).fill(false));
+        for (const text of [
+            /already confirmed Petr Malý/,
+            /nobody knows them/,
+            /added to the Organization's Almanac/,
+            /People you share it with will see the name/,
+            /may let everyone there open it/,
+            /no longer in the Almanac/,
+        ]) {
+            expect(screen.getByText(text)).toBeTruthy();
+        }
+    });
+
+    it("says why a name was not applied", () => {
+        showSpeakers(
+            named(0, {
+                state: "stale",
+                staleReason: "gone",
+                person: { name: null, isNew: false },
+                quote: null,
+            }),
+        );
+        expect(
+            screen.getByText(
+                "Not applied: the recording, its transcript or the person was deleted.",
+            ),
+        ).toBeTruthy();
+        expect(screen.queryByRole("checkbox")).toBeNull();
     });
 });

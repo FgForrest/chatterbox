@@ -31,7 +31,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (jen lidem, nikdy servisnímu účtu) |
-| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (jen lidem, nikdy servisnímu účtu) |
+| `recordings:organize` | `list_recording_care`, `list_recording_speakers` (jen spolu s `transcripts:read`), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -323,7 +323,8 @@ S oprávněním `recordings:organize` může AI klient projít nahrávky, které
 | Nástroj | Co řekne |
 | --- | --- |
 | `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované), nebo nahrávky jednoho druhu (`kind`) či přímo v jedné soukromé složce (`folder`) po 50 na stránku. |
-| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. `rename_folder`, `move_folder` (s celým obsahem) a `delete_folder` uspořádají soukromé složky. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
+| `list_recording_speakers` | Pro jednu nahrávku: verzi jejího přepisu a každého mluvčího s tím, jak ho nazývá `get_transcript`, co o něm člověk odpověděl (`open`, `named`, `unknown`), kdy promluví poprvé a jak dlouho mluví. Vyžaduje i `transcripts:read`. |
+| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. `name_speaker` řekne, kdo je mluvčí. `rename_folder`, `move_folder` (s celým obsahem) a `delete_folder` uspořádají soukromé složky. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
 | `list_recording_proposals` | Co bylo navrženo a jak každá změna dopadla: `open`, `applied`, `declined` nebo `stale` (neprovedeno, s důvodem). |
 | `decide_recording_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
 
@@ -354,8 +355,22 @@ místě má jiná složka, se odmítne. Přesun složky do exportované složky 
 mění, co export kopíruje, a `effects` to uvádí. Na to, co se do složky zařadí později,
 platí nastavení zpracování z nového místa, pokud nemá vlastní.
 
+`name_speaker` uvede někoho z Almanachu, nebo novou osobu jménem a příjmením, a musí
+citovat, co v přepisu zaznělo a prozrazuje, kdo to je (8 až 300 znaků z jedné
+promluvy). Citát, který nikdo neřekl, se odmítne. Člověk vidí citát, kdo ho říká, a odkaz
+na to místo. Klient potřebuje k navržení i rozhodnutí takové změny `transcripts:read`;
+bez něj nástroje vynechají, kdo je uveden, i citát. V nahrávce sdílené s Organizací
+lze uvést jen lidi z jejího Almanachu a nová osoba přibude tam. Jméno se nezapíše,
+když od návrhu vznikl nový přepis nebo o mluvčím někdo odpověděl. `effects` uvádí, že
+jméno nahradí odpověď člověka, že ho uvidí ostatní a že nahrávka čeká na sdílení, dokud
+nebudou pojmenovaní mluvčí: pojmenování posledního ji může nasdílet.
+
+Citát se ukládá zašifrovaný. Zmizí i se jménem při smazání nahrávky nebo jejího přepisu
+a při střihu zvuku. Když se z Almanachu smaže osoba, zmizí z návrhů také její jméno, citáty
+o ní a důvody, které ji jmenují. Navržené názvy nahrávek zůstávají.
+
 Nástroje nikdy nezahrnují nahrávky sdílené někým jiným, poštu ani schůzky.
-Neumějí nahrávku smazat, zkrátit její zvuk ani změnit, kdo ji vidí, proto odmítnou
+Neumějí nahrávku smazat, zkrátit její zvuk ani ji sdílet, proto odmítnou
 zařazení do složky sdílené s lidmi a cokoli se složkami Organizace. Sdílenou složku lze přejmenovat a lidé, se kterými je sdílená, mohou nový název vidět. Při smazání nahrávky se z návrhů
 odstraní její navržený název, název složky i důvody, a stejně tak při smazání
 přepisu nebo střihu zvuku. Návrhy nese vlastní úplná záloha daného člověka v

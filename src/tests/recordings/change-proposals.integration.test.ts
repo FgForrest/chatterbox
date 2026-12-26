@@ -1520,6 +1520,40 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
             ).toMatchObject({ startsExport: true, endsExport: false });
         });
 
+        it("renames and moves a folder shared meanwhile, and says others see its name", async () => {
+            const id = await propose(
+                renameTo(archive, "Past"),
+                moveInto(archive, clients),
+            );
+            await shareFolder(archive);
+            const [view] = await listRecordingProposals(ALICE);
+            expect(view?.changes.map(isHarmlessRecordingChange)).toEqual([
+                false,
+                true,
+            ]);
+            expect(await decide(id, "apply", [0, 1])).toEqual([
+                "applied",
+                "applied",
+            ]);
+            expect(await tree()).toEqual(["/Clients", "Clients/Past"]);
+        });
+
+        it("applies one of two proposals that change a folder at the same time", async () => {
+            const first = await propose(renameTo(archive, "Past"));
+            const second = await propose(renameTo(archive, "Older"));
+            const outcomes = await Promise.all([decide(first), decide(second)]);
+            expect(outcomes.flat().sort()).toEqual([
+                "applied",
+                "stale:changed",
+            ]);
+            expect(await tree()).toEqual(
+                [
+                    outcomes[0]?.[0] === "applied" ? "/Past" : "/Older",
+                    "/Clients",
+                ].sort(),
+            );
+        });
+
         it("is proposed and applied over MCP, a deletion only with consent to it", async () => {
             const caller = {
                 ...userCaller(

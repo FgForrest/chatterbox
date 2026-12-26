@@ -108,7 +108,7 @@ Při provedení se každá změna znovu ověří. Pokud se mezitím změnilo to,
 
 ### Vaše nahrávky a složky: návrhy Vašeho agenta
 
-AI klient může také projít Vaše vlastní nahrávky a navrhnout, kam je zařadit, jak je pojmenovat a jak uspořádat Vaše soukromé složky (viz [Péče o nahrávky](../self-hosting/mcp#looking-after-recordings)). Požádejte ho třeba, aby zařadil, co není v žádné složce, nebo spojil dvě složky do jedné. Smazat může jen složku, ve které nic není a kterou nic nepoužívá. Návrhy čekají v **Kontrola → Vaše nahrávky a složky: návrhy Vašeho agenta**, seskupené podle složky, do které nahrávky míří, a vidíte je jen Vy. Rozhodnout můžete i v konverzaci: klient Vám řekne, co která změna udělá, a provede to, s čím souhlasíte.
+AI klient může také projít Vaše vlastní nahrávky a navrhnout, kam je zařadit, jak je pojmenovat a jak uspořádat Vaše soukromé složky (viz [Péče o nahrávky](../self-hosting/mcp#looking-after-recordings)). Požádejte ho třeba, aby zařadil, co není v žádné složce, nebo spojil dvě složky do jedné. Smazat může jen složku, ve které nic není a kterou nic nepoužívá. Umí také říct, kdo je v nahrávce mluvčím, pokud to z něčeho řečeného vyplývá: uvidíte citát, kdo ho říká, a odkaz, kterým si to místo přehrajete. Návrhy čekají v **Kontrola → Vaše nahrávky a složky: návrhy Vašeho agenta**, seskupené podle složky, do které nahrávky míří, a vidíte je jen Vy. Rozhodnout můžete i v konverzaci: klient Vám řekne, co která změna udělá, a provede to, s čím souhlasíte.
 
 Než zvolíte **Provést vybrané**, podívejte se, co je u změny uvedeno:
 
@@ -118,8 +118,9 @@ Než zvolíte **Provést vybrané**, podívejte se, co je u změny uvedeno:
 - **Smazat složku**: na začátku není nikdy vybrané a e-mailová adresa složky přestane natrvalo fungovat. Pokud stejný návrh ze složky nejdřív něco přesouvá, proveďte nejdřív to.
 - **Složka se exportuje**: přejmenováním nebo přesunem takové složky se změní i její kopie mimo aplikaci, proto změna není na začátku vybraná. Stejně tak přejmenování složky, kterou sdílíte, protože nový název mohou vidět ostatní.
 - Nový název není na začátku vybraný, když jste ten současný zadali sami nebo když název nahrávky vidí Organizace či lidé, se kterými ji sdílíte.
+- Jméno mluvčího není na začátku vybrané, když nahrazuje odpověď člověka, když ho uvidí ostatní nebo když nahrávka čeká na sdílení.
 
-Pokud jste nahrávku mezitím přejmenovali, nový název nedostane. Pokud jste ji zařadili jinam nebo jste složku s někým sdíleli, nezařadí se ani nepřesune. U změny je pak uvedeno proč. Agent takto nemůže nahrávku smazat, změnit její zvuk ani to, kdo ji může otevřít.
+Pokud jste nahrávku mezitím přejmenovali, nový název nedostane. Pokud jste ji zařadili jinam nebo jste složku s někým sdíleli, nezařadí se ani nepřesune. U změny je pak uvedeno proč. Mluvčí se nepojmenuje, pokud jste o něm mezitím odpověděli nebo vznikl nový přepis. Agent takto nemůže nahrávku smazat, změnit její zvuk ani ji sdílet. Jedna výjimka je označená a nikdy není předem vybraná: nahrávka, která už čeká na sdílení s Organizací, dokud nebudou pojmenovaní mluvčí, se po pojmenování posledního může nasdílet.
 
 ### Vaše vlastní záznamy, které má i Organizace
 

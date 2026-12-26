@@ -128,6 +128,7 @@ describe("the MCP tool registry", () => {
         );
         expect(care.map((tool) => tool.name)).toEqual([
             "list_recording_care",
+            "list_recording_speakers",
             "propose_recording_changes",
             "list_recording_proposals",
             "decide_recording_changes",

@@ -33,6 +33,7 @@ import { deletePersonInTx } from "@/lib/knowledge/people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { type ShareRow, shareRowsInTx } from "@/lib/knowledge/share-provenance";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import { forgetPeopleInRecordingProposalsInTx } from "@/lib/recordings/change-proposal-erasure";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = Pick<typeof db, "select" | "execute">;
@@ -797,13 +798,11 @@ export async function undoShareAdditionsInTx(
     );
     const { removable, reasons } = await planUndo(tx, scope, event, selected);
     // Before their nicknames and facts go, by which it finds what proposals say of them.
-    await forgetProposedNamesInTx(
-        tx,
-        null,
-        [...removable.values()].flatMap((row) =>
-            row.kind === "person" ? [row.targetId] : [],
-        ),
+    const forgotten = [...removable.values()].flatMap((row) =>
+        row.kind === "person" ? [row.targetId] : [],
     );
+    await forgetProposedNamesInTx(tx, null, forgotten);
+    await forgetPeopleInRecordingProposalsInTx(tx, null, forgotten);
     const scopes = new Set([scope]);
     for (const kind of [
         "alias",

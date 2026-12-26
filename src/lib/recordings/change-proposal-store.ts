@@ -12,6 +12,7 @@ import {
     encryptJsonField,
     encryptText,
 } from "@/lib/encryption/fields";
+import { MAX_SPEAKER_LABEL_LENGTH } from "@/lib/knowledge/speaker-label-rules";
 import { MAX_RECORDING_TITLE_LENGTH } from "@/lib/recordings/filename";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -26,6 +27,7 @@ export const RECORDING_CHANGE_OPS = [
     "file",
     "move",
     "rename",
+    "name_speaker",
     "rename_folder",
     "move_folder",
     "delete_folder",
@@ -33,8 +35,13 @@ export const RECORDING_CHANGE_OPS = [
 export type RecordingChangeOp = (typeof RECORDING_CHANGE_OPS)[number];
 
 /** What a proposal is called once what it says of a recording had to go. */
-const FORGOTTEN = "…";
+export const FORGOTTEN = "…";
 const FORMAT_VERSION = 1;
+/** Longest quote a name of a speaker rests on; shorter ones than the least say too little. */
+export const MAX_SPEAKER_QUOTE = 300;
+export const MIN_SPEAKER_QUOTE = 8;
+/** Longer than any name of a person the app takes. */
+const MAX_PERSON_NAME = 500;
 /** Longer than any folder name the app takes. */
 const MAX_FOLDER_NAME = 200;
 
@@ -67,6 +74,25 @@ const changeSchema = z.discriminatedUnion("op", [
         recording: idSchema,
         // "" when forgotten.
         title: z.string().max(MAX_RECORDING_TITLE_LENGTH),
+        reason: reasonSchema,
+    }),
+    z.object({
+        op: z.literal("name_speaker"),
+        recording: idSchema,
+        // The version of the transcript the label belongs to.
+        transcript: idSchema,
+        revision: z.number().int().min(0),
+        label: z.string().max(MAX_SPEAKER_LABEL_LENGTH),
+        person: z.union([
+            z.object({ id: idSchema }),
+            // Found or made once the change is applied, then `made`; "" when forgotten.
+            z.object({
+                name: z.string().max(MAX_PERSON_NAME),
+                made: idSchema.optional(),
+            }),
+        ]),
+        // What is said that tells who it is; "" when forgotten.
+        quote: z.string().max(MAX_SPEAKER_QUOTE),
         reason: reasonSchema,
     }),
     z.object({
@@ -106,6 +132,17 @@ const storedChangeSchema = z.object({
     change: changeSchema,
     /** Of a rename: the hash of the title it was proposed for. */
     titleHash: z.string().max(64).optional(),
+    /** Of a named speaker: what a person had answered about them; absent when nothing. */
+    answered: z
+        .object({ person: idSchema.nullable(), unknown: z.boolean() })
+        .optional(),
+    /** Of a named speaker: who says the quote, and about when. */
+    quoted: z
+        .object({
+            label: z.string().max(MAX_SPEAKER_LABEL_LENGTH),
+            ms: z.number().int().min(0).nullable(),
+        })
+        .optional(),
     /** Of a change to a folder: what it was called and where it was then. */
     was: z
         .object({ name: z.string().max(MAX_FOLDER_NAME), parent: idSchema })
@@ -204,10 +241,11 @@ export function outcomeNow(
 
 /**
  * Take what the owner's proposals say of a recording out of them, decided
- * ones included: the proposed title, the hash of its present one, the name of a folder to be made for it,
- * the reason, and the proposal's own title and the reasons of its changes to
- * folders, which may speak of it. An open
- * change that then says nothing, or whose recording is gone, is stale.
+ * ones included: the proposed title, the hash of its present one, the
+ * name of a folder to be made for it, who its speakers are said to be and the
+ * words that tell it, the reason, and the proposal's own title and the reasons
+ * of its changes to folders, which may speak of it. An open change that then
+ * says nothing, or whose recording is gone, is stale.
  *
  * Under the recording's lock, which proposing and applying take before a
  * proposal's row.
@@ -246,6 +284,12 @@ export async function forgetRecordingInProposalsInTx(
             change.reason = null;
             if (change.op === "rename") {
                 change.title = "";
+                says = false;
+            } else if (change.op === "name_speaker") {
+                change.person = { name: "" };
+                change.quote = "";
+                delete stored.answered;
+                delete stored.quoted;
                 says = false;
             } else if (!("id" in change.folder)) {
                 change.folder.name = "";

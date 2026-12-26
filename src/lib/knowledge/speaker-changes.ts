@@ -70,6 +70,14 @@ export interface SpeakerChangeArgs extends TranscriptVersion {
      * organization account does.
      */
     actsForOrganization?: boolean;
+    /**
+     * Runs under the locks of the change, before anything is written, with
+     * the account whose Almanac it writes to; what it throws leaves everything
+     * as it was. Only on a `name`, whose person it may say.
+     */
+    guard?: (tx: Tx, scopeUserId: string) => Promise<SpeakerAnswer>;
+    /** Runs after a name is written, in the same transaction. */
+    named?: (tx: Tx, personId: string) => Promise<void>;
 }
 
 /**
@@ -89,6 +97,7 @@ export async function changeTranscriptSpeaker(
         if (args.answer.kind === "entity") await lockOrgPeople(tx);
         else await lockOrgPeopleShared(tx);
         const result = await changeTranscriptSpeakerInTx(tx, args);
+        if (result) await args.named?.(tx, result);
         if (args.answer.kind === "entity") return result;
         const [transcript] = await tx
             .select({ recordingId: transcriptions.recordingId })
@@ -144,11 +153,12 @@ export async function changeTranscriptSpeakerInTx(
 export async function answerSpeakerInTx(
     tx: Tx,
     {
-        answer,
+        answer: asked,
         actorUserId,
         orgUserId,
         actsForOrganization,
         proposalSource,
+        guard,
         ...version
     }: SpeakerChangeArgs,
     scopes: Set<string>,
@@ -163,6 +173,7 @@ export async function answerSpeakerInTx(
         actsForOrganization,
     });
     if (refusal) throw writerRefusalError(refusal);
+    const answer = (await guard?.(tx, scopeUserId)) ?? asked;
     if (answer.kind === "entity") {
         await createSuggestedEntityInTx(
             tx,

@@ -57,6 +57,7 @@ import {
     scopesNamingInTx,
 } from "@/lib/knowledge/scope-generation";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
+import { forgetPeopleInRecordingProposalsInTx } from "@/lib/recordings/change-proposal-erasure";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
 export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
@@ -1034,6 +1035,13 @@ export async function deletePersonInTx(
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    if (!becameThing) {
+        await forgetPeopleInRecordingProposalsInTx(
+            tx,
+            row.ownerRole === "org" ? null : row.userId,
+            doomed.map((person) => person.id),
+        );
+    }
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });

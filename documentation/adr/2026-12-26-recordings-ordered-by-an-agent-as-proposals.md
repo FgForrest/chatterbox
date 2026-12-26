@@ -1,12 +1,12 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-27 00:10
+updated: 2026-12-27 00:40
 status: superseded
 kind: feature
 issues: []
 prs: [617, 618, 619, 621]
-areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/folders/private-folder-use.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
+areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/speaker-proposals.ts, src/lib/recordings/change-proposal-erasure.ts, src/lib/mcp/tools/recording-speakers.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/folders/private-folder-use.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: []
 superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
 relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
@@ -79,6 +79,17 @@ functions take.
   what counts; a new reference to `recording_folders` belongs in it. A proposal may empty a folder
   and delete it, so deletions are applied last whatever their index. Renaming a shared folder is
   allowed and marked, as with a shared recording.
+- **Naming a speaker** must quote what is said that tells who it is, and the server refuses a quote
+  that is not in the transcript. It proves the words exist, not that they mean what the agent says, so
+  the person sees them with a link to the moment. Only a person's answer counts as a name to replace;
+  a guess of the app does not. A new person is made when the change is applied, and found by name
+  first; its id is kept in every change of the proposal with that name, so fifty recordings do not
+  make fifty people.
+- **The quote is stored**, although suggested speakers keep only a time and read the words from the
+  transcript: a person has to judge the words the agent chose, and a time alone does not hold them. It is encrypted and
+  goes with the transcript, as a proposed title does.
+- **A name may let a waiting recording be shared** with the Organization, because the share gate waits for the
+  speakers. The person asked for that share before. The change says so and never starts selected.
 - **Where it is confirmed:** by whose the thing is, not by the kind of work. **Review** holds what is
   the viewer's own; **Organization care** holds what is the Organization's. A new screen for
   confirming something follows the same rule.
@@ -97,6 +108,12 @@ functions take.
   folder has is refused by the unique index, not by the guard.
 - A folder change is compared with what it decides, the name or the parent, not with the folder's
   `version`: a proposal may rename and move the same folder.
+- For a speaker: the Organization's people (shared), recording, transcript, then the proposal's row.
+  Deleting a person takes the people's lock exclusively and the recordings naming them, then the
+  proposals (`forgetPeopleInRecordingProposalsInTx`): of everyone for a person of the Organization, of the owner
+  for a private one. It removes the name, the quote and reasons that name them. Proposed titles stay, as titles do.
+- What a proposal says of a speaker comes from a transcript, so a caller needs `transcripts:read` for it, also
+  to read or decide a change made earlier.
 - A guard uses only its `tx`. It checks again that the folder is the person's own, below the root and
   shared with nobody; inviting someone to a folder waits for the same folder row.
 - A new folder is found or made before the filing, in its own transaction, by name under the tree's
@@ -113,7 +130,7 @@ functions take.
 `src/tests/recordings/change-proposals.integration.test.ts` (PostgreSQL): concurrent apply and
 decline, a folder shared while a change is applied, changes out of date, a failure in the middle of
 several changes, the limit under concurrent proposals, what deleting, erasing and retention remove,
-and a backup round trip. `src/tests/regressions/327-recording-cut.integration.test.ts` covers a cut. `src/tests/almanac/recording-proposal-list.test.tsx` covers the
+and a backup round trip. `src/tests/recordings/speaker-proposals.integration.test.ts` does the same for speakers. `src/tests/regressions/327-recording-cut.integration.test.ts` covers a cut. `src/tests/almanac/recording-proposal-list.test.tsx` covers the
 screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
 
 ## Consequences & open follow-ups
@@ -126,7 +143,7 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
   folder puts it where the recording is by then; deleting the folder in the app still drops it.
 - An interrupted recording or a video still being uploaded does not hold a folder; when it ends after
   the folder went, the recording arrives in no folder, as after a deletion in the app.
-- Not done yet: naming speakers, and moves into the Organization's folders.
+- Not done yet: moves into the Organization's folders. An agent cannot propose that nobody knows a speaker, or to clear an answer.
 
 - As in the app, a rename moves the recording's files before the title is written. When the change
   is then refused, the files carry the proposed title until the storage reconciliation job, queued
@@ -148,4 +165,4 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
 - **2026-12-23**: scope agreed with the maintainer.
 - **2026-12-26**: Review and Organization care split by whose the work is (#617), overview merged
   (#618), proposals implemented (#619).
-- **2026-12-27**: private folders added (#621).
+- **2026-12-27**: private folders added (#621), naming speakers added.

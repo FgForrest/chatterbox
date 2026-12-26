@@ -85,6 +85,50 @@ export function namesInFull(text: string, names: readonly string[]): boolean {
     });
 }
 
+/**
+ * What people are called, nicknames included, and by whom. `owners` are the
+ * accounts whose people they are: what those call them, everyone who has a
+ * proposal about them reads.
+ */
+export async function namesOfPeopleInTx(
+    tx: Tx,
+    personIds: readonly string[],
+): Promise<{
+    given: { userId: string; name: string }[];
+    owners: ReadonlySet<string>;
+}> {
+    const ids = [...personIds];
+    const known = await tx
+        .select({
+            name: people.displayName,
+            userId: people.userId,
+            mergedIntoId: people.mergedIntoId,
+        })
+        .from(people)
+        .where(inArray(people.id, ids));
+    const nicknames = await tx
+        .select({
+            name: knowledgeAliases.text,
+            userId: knowledgeAliases.userId,
+        })
+        .from(knowledgeAliases)
+        .where(
+            and(
+                inArray(knowledgeAliases.personId, ids),
+                eq(knowledgeAliases.kind, "alias"),
+            ),
+        );
+    return {
+        given: [...known, ...nicknames].map((row) => ({
+            userId: row.userId,
+            name: decryptText(row.name),
+        })),
+        owners: new Set(
+            known.flatMap((row) => (row.mergedIntoId ? [] : [row.userId])),
+        ),
+    };
+}
+
 /** Take what a change says of the erased, and its reason, out of it. */
 function forget(entry: StoredEntry, erased: ReadonlySet<string>): void {
     const { change } = entry;
@@ -153,35 +197,7 @@ export async function forgetProposedNamesInTx(
         ...facts.map((row) => row.id),
         ...corrections.map((row) => row.id),
     ]);
-    const known = await tx
-        .select({
-            name: people.displayName,
-            userId: people.userId,
-            mergedIntoId: people.mergedIntoId,
-        })
-        .from(people)
-        .where(inArray(people.id, ids));
-    const nicknames = await tx
-        .select({
-            name: knowledgeAliases.text,
-            userId: knowledgeAliases.userId,
-        })
-        .from(knowledgeAliases)
-        .where(
-            and(
-                inArray(knowledgeAliases.personId, ids),
-                eq(knowledgeAliases.kind, "alias"),
-            ),
-        );
-    const given = [...known, ...nicknames].map((row) => ({
-        userId: row.userId,
-        name: decryptText(row.name),
-    }));
-
-    // Whose person it is: everyone who has a proposal about them reads what that Almanac calls them.
-    const owners = new Set(
-        known.flatMap((row) => (row.mergedIntoId ? [] : [row.userId])),
-    );
+    const { given, owners } = await namesOfPeopleInTx(tx, ids);
 
     for (const row of rows) {
         const stored = decryptJsonField(row.changes) as {
