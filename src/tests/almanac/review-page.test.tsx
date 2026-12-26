@@ -40,6 +40,14 @@ vi.mock("@/lib/org/config", () => ({
 vi.mock("@/lib/knowledge/change-proposals", () => ({
     listChangeProposals: vi.fn(async () => []),
 }));
+vi.mock("@/lib/recordings/change-proposals", () => ({
+    listRecordingProposals: vi.fn(async () => []),
+}));
+vi.mock("@/components/almanac/recording-proposal-list", () => ({
+    RecordingProposalList: ({ proposals }: { proposals: { id: string }[] }) => (
+        <p>{`recordings ${proposals.map(({ id }) => id).join()}`}</p>
+    ),
+}));
 vi.mock("@/components/almanac/change-proposal-list", () => ({
     ChangeProposalList: ({
         proposals,
@@ -83,6 +91,10 @@ import {
 } from "@/lib/knowledge/organization-twins";
 import { reviewQueue } from "@/lib/learn/pending";
 import { isOrgAccount } from "@/lib/org/config";
+import {
+    listRecordingProposals,
+    type RecordingProposalView,
+} from "@/lib/recordings/change-proposals";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
 
 const reviewPage = (search: { proposal?: string } = {}) =>
@@ -136,6 +148,20 @@ describe("Waiting for review links", () => {
         expect(listChangeProposals).toHaveBeenCalledWith("user-1", "personal");
         expect(screen.getByText("proposals p-open own p-open")).toBeTruthy();
         expect(screen.getByText("proposals p-done own p-open")).toBeTruthy();
+        expect(screen.queryByText("Nothing waits for your review.")).toBeNull();
+    });
+
+    it("shows what the agent proposed for the person's recordings, decided ones apart", async () => {
+        vi.mocked(listRecordingProposals).mockResolvedValueOnce([
+            { id: "r-open", openChanges: 1 } as RecordingProposalView,
+            { id: "r-done", openChanges: 0 } as RecordingProposalView,
+        ]);
+
+        render(await reviewPage());
+
+        expect(listRecordingProposals).toHaveBeenCalledWith("user-1");
+        expect(screen.getByText("recordings r-open")).toBeTruthy();
+        expect(screen.getByText("recordings r-done")).toBeTruthy();
         expect(screen.queryByText("Nothing waits for your review.")).toBeNull();
     });
 

@@ -46,6 +46,7 @@ import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import type { PlaudClient } from "@/lib/plaud/client";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import { sidecarKey } from "@/lib/recordings/storage-files";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
@@ -484,6 +485,9 @@ export async function eraseLocalArtifact(
                     );
                 await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
                 await purgeItemLearnSeenSourcesInTx(tx, userId, recordingId);
+                await forgetRecordingInProposalsInTx(tx, userId, recordingId, {
+                    deleted: false,
+                });
                 await touchRecording(tx, recordingId, userId, now);
                 await tx
                     .update(chatterItems)

@@ -9,7 +9,7 @@ prs: [612, 613, 614, 615, 616]
 areas: [src/lib/knowledge/change-proposals.ts, src/lib/knowledge/change-proposal-statements.ts, src/lib/knowledge/change-proposal-people.ts, src/lib/knowledge/change-proposal-names.ts, src/lib/knowledge/change-proposal-erasure.ts, src/lib/knowledge/change-proposal-creations.ts, src/lib/knowledge/change-proposal-reshape.ts, src/lib/knowledge/change-proposal-organization.ts, src/lib/knowledge/share-review.ts, src/lib/knowledge/care-summary.ts, src/lib/mcp/tools/almanac-care.ts, src/lib/mcp/tools/curation.ts, src/components/almanac/change-proposal-list.tsx, src/lib/knowledge/restore-care.ts]
 supersedes: [2026-12-21-almanac-changes-proposed-over-mcp]
 superseded-by: []
-relates: []
+relates: [2026-12-26-recordings-ordered-by-an-agent-as-proposals]
 ---
 
 # An agent's Almanac proposal belongs to the person it works for, for the Organization's Almanac or their own
@@ -251,6 +251,8 @@ shared queue would win if proposals ever carried no free text.
 - [2026-12-21-almanac-changes-proposed-over-mcp](2026-12-21-almanac-changes-proposed-over-mcp.md):
   supersedes who sees and decides a proposal, what its cap and the badge count, and what starts
   selected. The rest of that record holds.
+- [Recordings ordered by an agent](2026-12-26-recordings-ordered-by-an-agent-as-proposals.md): the same
+  rule of proposing and confirming, for a person's own recordings.
 
 ## Timeline
 

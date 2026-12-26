@@ -29,7 +29,7 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (to people, never to a service account) |
-| `recordings:organize` | `list_recording_care` (to people, never to a service account) |
+| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -271,8 +271,8 @@ relations and types that are the person's own, curator or not:
 
 Conflicts and duplicates are looked for in the Organization's Almanac only.
 
-The person decides each change under **Almanac → Review → Proposed by your
-agent**. Nobody else sees such a proposal, curators included. A deleted
+The person decides each change under **Almanac → Review → Your Almanac,
+proposed by your agent**. Nobody else sees such a proposal, curators included. A deleted
 thing's name is not remembered, so Learn may suggest it again. What belongs to
 the Organization is refused here, and at most 20 proposals wait at once. The
 person's own full backup carries the proposals in
@@ -281,11 +281,13 @@ person's own full backup carries the proposals in
 ## Looking after recordings
 
 With `recordings:organize` a person's AI client can look over the recordings
-that person owns:
+that person owns, and propose how to order them:
 
 | Tool | What it says |
 | --- | --- |
 | `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported), or the recordings of one `kind` or directly in one private `folder`, 50 per page. |
+| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
+| `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
 
 The reasons are `unfiled` (in no folder), `no_transcript` (the audio is there, but
 there is no transcript and none is being made right now), `awaiting_review` (what Learn
@@ -293,8 +295,22 @@ found, or proposed tasks), `empty` (under 10 seconds, or next to nothing was sai
 and `possible_duplicate` (the same audio, or two recordings that ran at the same
 time; an upload that carries no date of its own is compared by its audio only).
 
-The tool only reads. It never covers recordings shared by others, mail or
-meetings, and it cannot delete a recording, cut its audio or change who sees it.
+The person decides each change under **Almanac → Review → Your recordings,
+proposed by your agent**, and nobody else sees the proposal. The app says there
+what else a change does: that filing a new recording may start its processing,
+that a folder is exported, that a new folder will be made, or that the
+Organization or people it is shared with will see a new title. A change is
+checked again when it is applied. A new title is not given to a recording renamed
+meanwhile. A recording is not filed or moved when it is elsewhere by now, or when
+the folder is shared. At most 20 proposals wait at once.
+
+The tools never cover recordings shared by others, mail or meetings. They cannot
+delete a recording, cut its audio or change who sees it, so folders shared with
+people and the Organization's folders are refused. When a recording is deleted,
+its proposed title, folder name and reasons are removed from the proposals, and
+so are they when its transcript is erased or its audio cut. The person's own full
+backup carries the proposals in `knowledge/care-decisions.json`, and a restore
+brings them back as history.
 
 ## Meeting agendas
 

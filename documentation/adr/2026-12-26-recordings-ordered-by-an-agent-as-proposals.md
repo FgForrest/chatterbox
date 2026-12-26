@@ -1,0 +1,128 @@
+---
+title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
+date: 2026-12-26
+updated: 2026-12-26 21:15
+status: accepted
+kind: feature
+issues: []
+prs: [617, 618]
+areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
+supersedes: []
+superseded-by: []
+relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
+---
+
+# An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
+
+A person's AI client can look over the recordings the person owns and propose to file, move or
+rename them. Nothing changes until the person applies a change under **Review**. The permission is
+`recordings:organize`; it implies no other one.
+
+## Why
+
+Recordings pile up unfiled and under generated titles, and an agent can read enough to sort them.
+But filing is not only a label here. It may start the processing of a recording, copy it out through
+a folder export, or open it to the people a folder is shared with. An agent also reads transcripts
+and mail, which other people wrote, so a write it may make on its own is a write such a text can ask
+for.
+
+## Options considered
+
+### Proposals in a table of their own, applied through the existing functions with a guard (chosen)
+
+`recording_change_proposals` holds a person's proposals. Applying calls `addRecordingToFolder`,
+`moveRecordingBetweenFolders` or `renameRecording` with a `guard`, which runs under the locks those
+functions take.
+
+- **Pros:** the rules of filing (locks, redundant placements, exports, processing) stay in one place.
+  The change and its outcome commit together, so neither exists without the other.
+- **Cons:** three functions of the app carry a parameter only proposals use.
+
+### Rows of `almanac_change_proposals` (declined)
+
+- **Pros:** no new table; one list and one engine.
+- **Cons:** that table is keyed by whose Almanac it is, and its scopes, erasure, badge and backup
+  follow from that. Every query over it would have to tell the two kinds apart.
+- **Rejected because:** one forgotten filter would count or restore a recording's change as an
+  Almanac's.
+
+### Claim the change, call the function, record the outcome (declined)
+
+- **Pros:** the existing functions stay as they are.
+- **Cons:** three transactions. After a crash in between, nobody knows whether a claimed change was
+  made.
+- **Rejected because:** recovering would mean guessing from where the recording is now.
+
+### Let the agent file on its own and offer an undo (declined)
+
+- **Rejected because:** an export that ran, or processing that was paid for, cannot be undone.
+
+## Decision
+
+**Chosen: a table of its own and a guard.**
+
+- **Whose:** only recordings the person owns, and only their own private tree. The Organization's
+  folders and folders shared with people are refused, because filing there changes who can open a
+  recording. Moving recordings into the Organization may come later, marked and never preselected.
+- **Never offered:** deleting recordings, cutting audio, changing access. The tool names what looks
+  empty or recorded twice, and the person decides in the app.
+- **Renaming a shared recording is allowed**, as its owner may do so in the app. The change says that
+  the Organization, or people it is shared with, will see the title, and it does not start selected.
+- **Where it is confirmed:** by whose the thing is, not by the kind of work. **Review** holds what is
+  the viewer's own; **Organization care** holds what is the Organization's. A new screen for
+  confirming something follows the same rule.
+
+## Key technical details
+
+- **Lock order:** folder, recording, then the proposal's row, and only then a knowledge scope. Deleting or erasing a recording
+  takes the recording's lock and then the proposals about it. Proposing takes a shared lock on the
+  recordings, after the person's own row in `users`, which keeps the limit of waiting proposals exact
+  and follows the order of deleting an account. Never call a filing function from a transaction that already holds a proposal's row.
+- A guard uses only its `tx`. It checks again that the folder is the person's own, below the root and
+  shared with nobody; inviting someone to a folder waits for the same folder row.
+- A new folder is found or made before the filing, in its own transaction, by name under the tree's
+  lock (`createFolder` with `reuse`). When the filing is then refused, an empty folder may stay.
+- `recording_ids` is not encrypted, so that deleting a recording finds what is said of it without
+  decrypting every proposal. `forgetRecordingInProposalsInTx` removes proposed titles, folder names,
+  reasons and the proposal's own title, also from decided changes. Call it wherever a recording's
+  transcript goes.
+- Adding an export configuration takes no lock the guard could wait for. That is fine: an export
+  added later copies what is already in the folder anyway.
+
+## Verification
+
+`src/tests/recordings/change-proposals.integration.test.ts` (PostgreSQL): concurrent apply and
+decline, a folder shared while a change is applied, changes out of date, a failure in the middle of
+several changes, the limit under concurrent proposals, what deleting, erasing and retention remove,
+and a backup round trip. `src/tests/regressions/327-recording-cut.integration.test.ts` covers a cut. `src/tests/almanac/recording-proposal-list.test.tsx` covers the
+screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
+
+## Consequences & open follow-ups
+
+- An administrator adds the role `recordings:organize` in the identity provider; without it nothing
+  changes.
+- An upload without a date of its own is dated by its upload, so the overview compares such
+  recordings by their audio only.
+- Not done yet: renaming, moving and deleting private folders, naming speakers, and moves into the
+  Organization's folders.
+
+- As in the app, a rename moves the recording's files before the title is written. When the change
+  is then refused, the files carry the proposed title until the storage reconciliation job, queued
+  at once, names them after the kept one.
+- A restore takes at most 10,000 proposals per request and an export has no such limit; with 20
+  waiting at once, reaching it by hand is not expected.
+- Transcribing again does not remove what a proposal says: the person replaced the words, they did
+  not erase them, and the summary and the title made from the old transcript stay too.
+- Proposal ids are kept by a restore, so an archive restored into another account of the same
+  installation brings back no proposal that is still in the first one, as with the Almanac's.
+
+## Related work
+
+- [An agent's Almanac proposal belongs to the person it works for](2026-12-23-almanac-proposals-belong-to-their-curator.md):
+  the same rule of proposing and confirming, for the Almanac.
+
+## Timeline
+
+- **2026-12-23**: scope agreed with the maintainer.
+- **2026-12-26**: Review and Organization care split by whose the work is (#617), overview merged
+  (#618), proposals implemented.

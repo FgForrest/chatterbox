@@ -61,7 +61,8 @@ export const GRANT_DESCRIPTIONS: Readonly<Record<Grant, string>> = {
     "mail:read": "MCP: read mail",
     "knowledge:curate":
         "MCP: propose changes to one's own knowledge, and as a curator to the Organization's",
-    "recordings:organize": "MCP: look over one's own recordings and folders",
+    "recordings:organize":
+        "MCP: look over one's own recordings and folders and propose how to order them",
 };
 
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);

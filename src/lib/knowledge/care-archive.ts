@@ -9,6 +9,10 @@ import {
     proposalArchiveSchema,
 } from "@/lib/knowledge/change-proposals";
 import { rejectedNameOf } from "@/lib/knowledge/rejected-things";
+import {
+    collectRecordingProposals,
+    recordingProposalArchiveSchema,
+} from "@/lib/recordings/change-proposals";
 
 /** Maximum UTF-8 restore request size, including an independently retryable archive chunk and ID map. */
 export const CARE_RESTORE_MAX_BYTES = 32 * 1024 * 1024;
@@ -57,20 +61,28 @@ export const careArchiveSchema = z.object({
         .optional(),
     /** Agents' change proposals, as history; absent in archives made before them. */
     proposals: z.array(proposalArchiveSchema).max(10000).optional(),
+    /** In a member's own backup: agents' proposals for their recordings, as history. */
+    recordingProposals: z
+        .array(recordingProposalArchiveSchema)
+        .max(10000)
+        .optional(),
 });
 export type CareArchive = z.infer<typeof careArchiveSchema>;
 
 /**
  * Organization decisions are portable; share undo fingerprints are
  * deliberately not archived. A member's archive carries the proposals for
- * their own Almanac, if any: the rest is Care's.
+ * their own Almanac and recordings, if any: the rest is Care's.
  */
 export async function collectCareArchive(
     scope: ArchiveScope,
 ): Promise<CareArchive | null> {
     if (scope.kind === "personal") {
-        const proposals = await collectProposalArchive(scope.userId);
-        if (proposals.length === 0) return null;
+        const [proposals, recordingProposals] = await Promise.all([
+            collectProposalArchive(scope.userId),
+            collectRecordingProposals(scope.userId),
+        ]);
+        if (proposals.length + recordingProposals.length === 0) return null;
         return {
             version: 1,
             provenance: "not-included",
@@ -78,6 +90,7 @@ export async function collectCareArchive(
             duplicates: [],
             problems: [],
             proposals,
+            ...(recordingProposals.length > 0 ? { recordingProposals } : {}),
         };
     }
     const [rows, proposals] = await Promise.all([

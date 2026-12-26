@@ -1,0 +1,496 @@
+"use client";
+
+import { ArrowRight } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useExtracted, useFormatter } from "next-intl";
+import { useEffect, useId, useRef, useState } from "react";
+import { toast } from "sonner";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
+import { Button } from "@/components/ui/button";
+import { getApiErrorMessage } from "@/lib/api-errors";
+import { formatDurationMs } from "@/lib/format-duration";
+import { itemDetailHref } from "@/lib/item-detail";
+import type { RecordingChangeOutcome } from "@/lib/recordings/change-proposal-store";
+import type {
+    RecordingChangeView,
+    RecordingProposalView,
+} from "@/lib/recordings/change-proposals";
+
+/** Whether a change is ticked at first: not what copies a recording out, replaces a person's own title or one others see. */
+function preselected(change: RecordingChangeView): boolean {
+    if (change.recording.title === null) return false;
+    return change.op === "rename"
+        ? !change.recording.titledByPerson &&
+              !change.recording.inOrganization &&
+              !change.recording.sharedWithPeople
+        : change.folder?.path != null && !change.folder.exported;
+}
+
+/** What a person's agent proposed for their own recordings, for them to apply or decline change by change. */
+export function RecordingProposalList({
+    proposals,
+    focus,
+}: {
+    proposals: RecordingProposalView[];
+    focus?: string | null;
+}) {
+    return (
+        <div className="space-y-4">
+            {proposals.map((proposal) => (
+                <ProposalCard
+                    key={proposal.id}
+                    proposal={proposal}
+                    focused={proposal.id === focus}
+                />
+            ))}
+        </div>
+    );
+}
+
+interface ChangeGroup {
+    key: string;
+    folder: RecordingChangeView["folder"];
+    changes: RecordingChangeView[];
+}
+
+/** By the folder things go to, renames last. */
+function groupsOf(changes: readonly RecordingChangeView[]): ChangeGroup[] {
+    const groups = new Map<string, ChangeGroup>();
+    for (const change of changes) {
+        const key = change.folder
+            ? `folder ${change.folder.id ?? change.folder.path?.join("/").toLocaleLowerCase()}`
+            : "rename";
+        const group = groups.get(key) ?? {
+            key,
+            folder: change.folder,
+            changes: [],
+        };
+        group.changes.push(change);
+        groups.set(key, group);
+    }
+    return [...groups.values()].sort(
+        (a, b) => Number(a.folder === null) - Number(b.folder === null),
+    );
+}
+
+function ProposalCard({
+    proposal: initial,
+    focused,
+}: {
+    proposal: RecordingProposalView;
+    focused: boolean;
+}) {
+    const i18n = useExtracted();
+    const format = useFormatter();
+    const router = useRouter();
+    const [proposal, setProposal] = useState(initial);
+    const [selected, setSelected] = useState<Set<number>>(
+        () =>
+            new Set(
+                initial.changes
+                    .filter(
+                        (change) =>
+                            change.state === "open" && preselected(change),
+                    )
+                    .map((change) => change.index),
+            ),
+    );
+    const shown = useRef(initial);
+    useEffect(() => {
+        const before = new Map(
+            shown.current.changes.map((change) => [change.index, change]),
+        );
+        shown.current = initial;
+        setProposal(initial);
+        // Shared or exported since: not to be applied without a fresh look.
+        const riskier = initial.changes.filter((change) => {
+            const earlier = before.get(change.index);
+            return earlier && preselected(earlier) && !preselected(change);
+        });
+        setSelected((current) => {
+            const next = new Set(current);
+            for (const { index } of riskier) next.delete(index);
+            return next;
+        });
+    }, [initial]);
+    const open = proposal.changes.filter((change) => change.state === "open");
+    const [busy, setBusy] = useState(false);
+    const card = useRef<HTMLElement>(null);
+    useEffect(() => {
+        if (focused) card.current?.scrollIntoView({ block: "start" });
+    }, [focused]);
+    const chosen = open.filter((change) => selected.has(change.index));
+
+    function toggle(indexes: readonly number[], on: boolean) {
+        setSelected((current) => {
+            const next = new Set(current);
+            for (const index of indexes) {
+                if (on) next.add(index);
+                else next.delete(index);
+            }
+            return next;
+        });
+    }
+
+    async function decide(decision: "apply" | "decline") {
+        if (chosen.length === 0 || busy) return;
+        const failed = i18n(
+            "Could not decide these changes. Reload and try again.",
+        );
+        setBusy(true);
+        try {
+            const response = await fetch(
+                `/api/recordings/change-proposals/${encodeURIComponent(proposal.id)}`,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        decision,
+                        changes: chosen.map((change) => change.index),
+                    }),
+                },
+            );
+            if (!response.ok) {
+                throw new Error(await getApiErrorMessage(response, failed));
+            }
+            const { decided } = (await response.json()) as {
+                decided: { index: number; outcome: RecordingChangeOutcome }[];
+            };
+            const outcomes = new Map(
+                decided.map(({ index, outcome }) => [index, outcome]),
+            );
+            setProposal((current) => ({
+                ...current,
+                changes: current.changes.map((change) => {
+                    const outcome = outcomes.get(change.index);
+                    return outcome
+                        ? {
+                              ...change,
+                              state: outcome.state,
+                              staleReason: outcome.reason ?? null,
+                              decidedAt: outcome.at,
+                          }
+                        : change;
+                }),
+            }));
+            const count = (state: RecordingChangeOutcome["state"]) =>
+                decided.filter(({ outcome }) => outcome.state === state).length;
+            const applied = count("applied");
+            const declined = count("declined");
+            const stale = count("stale");
+            if (applied > 0) {
+                toast.success(
+                    i18n(
+                        "{count, plural, one {# change applied} other {# changes applied}}.",
+                        { count: applied },
+                    ),
+                );
+            }
+            if (declined > 0) {
+                toast.success(
+                    i18n(
+                        "{count, plural, one {# change declined} other {# changes declined}}.",
+                        { count: declined },
+                    ),
+                );
+            }
+            if (stale > 0) {
+                toast.warning(
+                    i18n(
+                        "{count, plural, one {# change was out of date and not applied} other {# changes were out of date and not applied}}.",
+                        { count: stale },
+                    ),
+                );
+            }
+        } catch (error) {
+            toast.error(
+                error instanceof Error && error.message
+                    ? error.message
+                    : failed,
+            );
+        } finally {
+            setBusy(false);
+            // Changes decided before a failure show as decided.
+            announceLearnReviewsChanged();
+            router.refresh();
+        }
+    }
+
+    const date = format.dateTime(new Date(proposal.createdAt), {
+        dateStyle: "medium",
+        timeStyle: "short",
+    });
+    return (
+        <article
+            ref={card}
+            id={`proposal-${proposal.id}`}
+            className={`space-y-4 rounded-lg border bg-card p-4 ${focused ? "ring-2 ring-primary/40" : ""}`}
+        >
+            <header className="space-y-1">
+                <h3 className="text-sm font-semibold">{proposal.title}</h3>
+                <p className="text-xs text-muted-foreground">
+                    {proposal.clientId
+                        ? i18n("Proposed by your agent ({client}), {date}", {
+                              client: proposal.clientId,
+                              date,
+                          })
+                        : i18n("Proposed by your agent, {date}", { date })}
+                </p>
+            </header>
+            {groupsOf(proposal.changes).map((group) => (
+                <Group
+                    key={group.key}
+                    group={group}
+                    proposalId={proposal.id}
+                    selected={selected}
+                    onToggle={toggle}
+                />
+            ))}
+            {open.length > 0 && (
+                <footer className="flex flex-wrap gap-2 border-t pt-3">
+                    <Button
+                        size="sm"
+                        disabled={busy || chosen.length === 0}
+                        onClick={() => void decide("apply")}
+                    >
+                        {i18n("Apply selected ({count, number})", {
+                            count: chosen.length,
+                        })}
+                    </Button>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy || chosen.length === 0}
+                        onClick={() => void decide("decline")}
+                    >
+                        {i18n("Decline selected ({count, number})", {
+                            count: chosen.length,
+                        })}
+                    </Button>
+                    {chosen.length < open.length && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() =>
+                                toggle(
+                                    open.map((change) => change.index),
+                                    true,
+                                )
+                            }
+                        >
+                            {i18n("Select all ({count, number})", {
+                                count: open.length,
+                            })}
+                        </Button>
+                    )}
+                </footer>
+            )}
+        </article>
+    );
+}
+
+function Group({
+    group: { folder, changes },
+    proposalId,
+    selected,
+    onToggle,
+}: {
+    group: ChangeGroup;
+    proposalId: string;
+    selected: ReadonlySet<number>;
+    onToggle: (indexes: readonly number[], on: boolean) => void;
+}) {
+    const i18n = useExtracted();
+    const groupId = useId();
+    const open = changes.filter((change) => change.state === "open");
+    function title(): string {
+        if (!folder) return i18n("Rename");
+        return folder.path
+            ? i18n("Into {folder}", { folder: folder.path.join(" / ") })
+            : i18n("Into a folder that no longer exists");
+    }
+    const notes = folder
+        ? [
+              folder.isNew && i18n("The folder will be created."),
+              folder.exported &&
+                  i18n("Recordings in this folder are exported from the app."),
+          ].filter((note) => note !== false)
+        : [];
+    return (
+        <section className="space-y-2">
+            <div id={groupId}>
+                <h4 className="text-xs font-medium text-muted-foreground">
+                    {title()}
+                </h4>
+                {open.length > 0 && notes.length > 0 && (
+                    <p className="text-xs">{notes.join(" ")}</p>
+                )}
+            </div>
+            <ul className="divide-y rounded-md border">
+                {changes.map((change) => (
+                    <ChangeRow
+                        key={change.index}
+                        inputId={`recording-change-${proposalId}-${change.index}`}
+                        describedBy={groupId}
+                        change={change}
+                        checked={selected.has(change.index)}
+                        onToggle={(on) => onToggle([change.index], on)}
+                    />
+                ))}
+            </ul>
+        </section>
+    );
+}
+
+function ChangeRow({
+    inputId,
+    describedBy,
+    change,
+    checked,
+    onToggle,
+}: {
+    inputId: string;
+    /** The heading that says where the change leads. */
+    describedBy: string;
+    change: RecordingChangeView;
+    checked: boolean;
+    onToggle: (on: boolean) => void;
+}) {
+    const i18n = useExtracted();
+    const format = useFormatter();
+    const { recording } = change;
+    const open = change.state === "open";
+    const title = recording.title ?? i18n("A deleted recording");
+    const facts = [
+        recording.recordedAt &&
+            format.dateTime(new Date(recording.recordedAt), {
+                dateStyle: "medium",
+                timeStyle: "short",
+            }),
+        recording.durationMs !== null && formatDurationMs(recording.durationMs),
+        change.op === "move" &&
+            change.from &&
+            (open
+                ? i18n("now in {folder}", { folder: change.from.join(" / ") })
+                : i18n("from {folder}", { folder: change.from.join(" / ") })),
+    ].filter(Boolean);
+    const notes = open
+        ? [
+              change.startsProcessing &&
+                  i18n("Filing it may start its processing."),
+              change.op === "rename" &&
+                  recording.titledByPerson &&
+                  i18n("You wrote the present title."),
+              change.op === "rename" &&
+                  recording.inOrganization &&
+                  i18n("The Organization will see the new title."),
+              change.op === "rename" &&
+                  recording.sharedWithPeople &&
+                  i18n("People you share it with will see the new title."),
+          ].filter((note) => note !== false)
+        : [];
+
+    function decision(): string {
+        const date = change.decidedAt
+            ? format.dateTime(new Date(change.decidedAt), {
+                  dateStyle: "medium",
+              })
+            : "";
+        if (change.state === "applied")
+            return i18n("Applied, {date}", { date });
+        if (change.state === "declined") {
+            return i18n("Declined, {date}", { date });
+        }
+        switch (change.staleReason) {
+            case "restored":
+                return i18n(
+                    "Not applied: it came back from a backup undecided.",
+                );
+            case "conflict":
+                return i18n(
+                    "Not applied: the folder was deleted or shared, or the recording cannot be changed now.",
+                );
+            case "gone":
+                return i18n(
+                    "Not applied: the recording or its transcript was deleted.",
+                );
+            default:
+                return i18n(
+                    "Not applied: the recording was moved or renamed since the proposal.",
+                );
+        }
+    }
+
+    return (
+        <li className="flex gap-3 px-3 py-2 text-sm">
+            {open ? (
+                <input
+                    id={inputId}
+                    type="checkbox"
+                    className="mt-1 size-4 shrink-0 accent-primary"
+                    aria-describedby={`${describedBy} ${inputId}-facts`}
+                    checked={checked}
+                    onChange={(event) => onToggle(event.target.checked)}
+                />
+            ) : (
+                <span className="mt-1 size-4 shrink-0" />
+            )}
+            <div className="min-w-0 flex-1 space-y-0.5">
+                <label
+                    htmlFor={open ? inputId : undefined}
+                    className="flex flex-wrap items-center gap-x-1.5 break-words"
+                >
+                    <span className={change.newTitle ? "" : "font-medium"}>
+                        {title}
+                    </span>
+                    {change.newTitle && open && (
+                        <>
+                            <ArrowRight
+                                className="size-3.5 shrink-0 text-muted-foreground"
+                                aria-label={i18n("becomes")}
+                            />
+                            <span className="font-medium">
+                                {change.newTitle}
+                            </span>
+                        </>
+                    )}
+                </label>
+                <div id={`${inputId}-facts`}>
+                    <p className="text-xs text-muted-foreground">
+                        {facts.join(", ")}
+                        {recording.title !== null && (
+                            <>
+                                {facts.length > 0 && ", "}
+                                <Link
+                                    href={itemDetailHref(recording.id, {
+                                        view: "private",
+                                    })}
+                                    className="text-primary hover:underline"
+                                >
+                                    {i18n("open")}
+                                </Link>
+                            </>
+                        )}
+                    </p>
+                    {notes.length > 0 && (
+                        <p className="text-xs">{notes.join(" ")}</p>
+                    )}
+                    {change.reason && (
+                        <p className="text-xs">
+                            {i18n("Agent's reason: {reason}", {
+                                reason: change.reason,
+                            })}
+                        </p>
+                    )}
+                    {!open && (
+                        <p className="text-xs text-muted-foreground">
+                            {decision()}
+                        </p>
+                    )}
+                </div>
+            </div>
+        </li>
+    );
+}

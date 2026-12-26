@@ -31,6 +31,7 @@ import {
     plaudConnections,
     processingProfileRevisions,
     processingProfiles,
+    recordingChangeProposals,
     recordingFolderAssignments,
     recordingFolders,
     recordings,
@@ -188,6 +189,10 @@ import { requireMeetingAccess } from "@/lib/meetings/access";
 import { getMeeting } from "@/lib/meetings/service";
 import { agendaSuggestionsJobHandler } from "@/lib/meetings/suggestions-job";
 import { gatherFacts } from "@/lib/pipeline/facts";
+import {
+    readChanges,
+    storedChanges,
+} from "@/lib/recordings/change-proposal-store";
 import { requestRecordingCut } from "@/lib/recordings/cut";
 import {
     commitRecordingCut,
@@ -1297,6 +1302,38 @@ describe.skipIf(!adminUrl)("recording cut routes and transaction", () => {
                 personId: "person",
                 evidenceStartMs: null,
             });
+    });
+    it("takes what an agent proposed from the uncut words out of proposals", async () => {
+        await database.db.insert(recordingChangeProposals).values({
+            id: "proposal",
+            userId: "owner",
+            title: encryptText("Tidy"),
+            changes: storedChanges([
+                {
+                    change: {
+                        op: "rename",
+                        recording: "recording",
+                        title: "Opening private words",
+                        reason: "Said at the start",
+                    },
+                },
+            ]),
+            recordingIds: ["recording"],
+            openChanges: 1,
+        });
+        await commit(await queued());
+        const [row] = await database.db.select().from(recordingChangeProposals);
+        expect(row).toMatchObject({ openChanges: 0 });
+        expect(readChanges(row?.changes)).toEqual([
+            {
+                change: {
+                    op: "rename",
+                    recording: "recording",
+                    title: "",
+                    reason: null,
+                },
+            },
+        ]);
     });
     it("does not commit after a transcript revision changes", async () => {
         const job = await queued();

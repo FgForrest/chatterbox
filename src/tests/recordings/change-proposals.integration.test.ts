@@ -1,0 +1,971 @@
+/**
+ * Changes an agent proposes for a person's own recordings, against a real
+ * PostgreSQL: that nothing moves before the person applies it, that a change
+ * and its outcome come together or not at all, what is refused, and that a
+ * deleted recording leaves nothing of itself in a proposal.
+ *
+ * Skipped unless `TEST_DATABASE_URL` points at a PostgreSQL the harness may
+ * create scratch databases on.
+ */
+
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import {
+    afterAll,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+} from "vitest";
+import {
+    chatterItems,
+    folderExportConfigurations,
+    folderShares,
+    itemProcessing,
+    itemShares,
+    recordingChangeProposals,
+    recordingFolderAssignments,
+    recordingFolders,
+    recordings,
+    users,
+} from "@/db/schema";
+import {
+    createMigratedTestDatabase,
+    getTestDatabaseUrl,
+    type TestPostgresDatabase,
+} from "@/tests/integration/postgres";
+
+const { dbProxy, dbRef, enqueueReconciliation, mockEnv, session } = vi.hoisted(
+    () => {
+        const ref: { current: Record<PropertyKey, unknown> | null } = {
+            current: null,
+        };
+        return {
+            session: { userId: "user-alice" },
+            enqueueReconciliation: vi.fn(async () => {}),
+            dbRef: ref,
+            dbProxy: new Proxy(
+                {},
+                {
+                    get: (_target, key) => {
+                        const value = ref.current?.[key];
+                        return typeof value === "function"
+                            ? value.bind(ref.current)
+                            : value;
+                    },
+                },
+            ),
+            mockEnv: {
+                SELF_HOST_MODE: "shared",
+                APP_URL: "https://chatterbox.example.test",
+                ORG_ACCOUNT_EMAIL: "org@example.test",
+                ORG_ACCOUNT_PASSWORD: "organization-password",
+                ENCRYPTION_KEY:
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret-00",
+                DATABASE_URL: "postgres://unused",
+            },
+        };
+    },
+);
+
+vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
+vi.mock("@/lib/env", () => ({ env: mockEnv }));
+vi.mock("@/lib/auth-server", () => ({
+    requireApiSession: vi.fn(async () => ({
+        user: { id: session.userId, email: "alice@example.test" },
+    })),
+}));
+vi.mock("@/lib/folder-exports/jobs", () => ({
+    enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/storage/factory", () => ({
+    createMediaStorage: () => ({ deleteFile: vi.fn(async () => {}) }),
+}));
+vi.mock("@/lib/recordings/reconcile-storage", () => ({
+    // Stores the file's new name in the row, as the real one does.
+    reconcileRecordingStorage: vi.fn(
+        async (input: { id: string; title: string; storagePath: string }) => {
+            await testDb()
+                .update(recordings)
+                .set({ storageFilename: input.title })
+                .where(eq(recordings.id, input.id));
+            return {
+                storagePath: input.storagePath,
+                storageFilename: input.title,
+                changed: true,
+            };
+        },
+    ),
+}));
+vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({
+    enqueueStorageReconciliationJob: enqueueReconciliation,
+}));
+
+import { GET as pendingReviews } from "@/app/api/learn/pending/route";
+import { DELETE } from "@/app/api/recordings/[id]/route";
+import { deleteTranscriptsForRecording } from "@/db/queries/retention";
+import {
+    decryptJsonField,
+    decryptText,
+    encryptText,
+} from "@/lib/encryption/fields";
+import { AppError } from "@/lib/errors";
+import {
+    addRecordingToFolder,
+    createFolder,
+    ensureRootFolders,
+    moveRecordingBetweenFolders,
+    renameFolder,
+} from "@/lib/folders/folders";
+import {
+    careArchiveSchema,
+    collectCareArchive,
+} from "@/lib/knowledge/care-archive";
+import { restoreMemberProposals } from "@/lib/knowledge/restore-care";
+import { RECORDING_PROPOSAL_TOOLS } from "@/lib/mcp/tools/recording-proposals";
+import { ensureOrgAccount } from "@/lib/org/account";
+import type { RecordingChange } from "@/lib/recordings/change-proposal-store";
+import {
+    decideRecordingChanges,
+    listRecordingProposals,
+    MAX_OPEN_RECORDING_PROPOSALS,
+    openRecordingChangeCount,
+    proposeRecordingChanges,
+} from "@/lib/recordings/change-proposals";
+import { eraseLocalArtifact } from "@/lib/recordings/erase";
+import { reconcileRecordingStorage } from "@/lib/recordings/reconcile-storage";
+import { renameRecording } from "@/lib/recordings/rename";
+import {
+    insertRecording,
+    insertTranscript,
+    shareRecording,
+    userCaller,
+} from "@/tests/mcp/fixtures";
+
+const testDatabaseUrl = getTestDatabaseUrl();
+const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
+
+/** The database behind the mocks. */
+function testDb(): TestPostgresDatabase["db"] {
+    return dbRef.current as unknown as TestPostgresDatabase["db"];
+}
+
+const ALICE = "user-alice";
+const BOB = "user-bob";
+
+describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
+    let testDatabase: TestPostgresDatabase;
+    let orgUserId: string;
+    let root: string;
+    let clients: string;
+    let archive: string;
+    const db = () => testDatabase.db;
+
+    async function rootOf(userId: string): Promise<string> {
+        const [row] = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(
+                and(
+                    eq(recordingFolders.userId, userId),
+                    isNull(recordingFolders.parentId),
+                ),
+            );
+        if (!row) throw new Error("no root");
+        return row.id;
+    }
+    async function folder(name: string, parentId = root, userId = ALICE) {
+        return (await createFolder({ userId, parentId, name })).id;
+    }
+    async function record(id: string, title = `Recording ${id}`) {
+        await insertRecording(db(), { id, userId: ALICE, title });
+    }
+    async function propose(...changes: RecordingChange[]): Promise<string> {
+        const { id } = await proposeRecordingChanges({
+            userId: ALICE,
+            clientId: "test-client",
+            title: "Tidy the week",
+            changes,
+        });
+        return id;
+    }
+    const file = (recording: string, to = clients): RecordingChange => ({
+        op: "file",
+        recording,
+        folder: { id: to },
+        reason: "It is about a client",
+    });
+    const fileNew = (recording: string, name: string): RecordingChange => ({
+        op: "file",
+        recording,
+        folder: { parent: root, name },
+        reason: null,
+    });
+    const move = (
+        recording: string,
+        from = clients,
+        to = archive,
+    ): RecordingChange => ({
+        op: "move",
+        recording,
+        from,
+        folder: { id: to },
+        reason: null,
+    });
+    const rename = (recording: string, title: string): RecordingChange => ({
+        op: "rename",
+        recording,
+        title,
+        reason: "What was said",
+    });
+    async function decide(
+        id: string,
+        decision: "apply" | "decline" = "apply",
+        indexes = [0],
+    ) {
+        const decided = await decideRecordingChanges(
+            ALICE,
+            id,
+            decision,
+            indexes,
+        );
+        return decided.map(({ outcome }) =>
+            outcome.reason
+                ? `${outcome.state}:${outcome.reason}`
+                : outcome.state,
+        );
+    }
+    async function foldersOf(recording: string): Promise<string[]> {
+        const rows = await db()
+            .select({ id: recordingFolderAssignments.folderId })
+            .from(recordingFolderAssignments)
+            .where(eq(recordingFolderAssignments.itemId, recording));
+        return rows.map((row) => row.id);
+    }
+    async function titleOf(recording: string): Promise<string> {
+        const [row] = await db()
+            .select({ title: chatterItems.title })
+            .from(chatterItems)
+            .where(eq(chatterItems.id, recording));
+        return decryptText(row?.title ?? "");
+    }
+    async function issues(promise: Promise<unknown>): Promise<string[]> {
+        const error = await promise.then(
+            () => null,
+            (thrown: unknown) => thrown,
+        );
+        if (!(error instanceof AppError)) throw new Error("not refused");
+        const { issues } = error.details as { issues: { reason: string }[] };
+        return issues.map((issue) => issue.reason);
+    }
+    async function shareFolder(folderId: string, state = "pending" as const) {
+        await db()
+            .insert(folderShares)
+            .values({ folderId, userId: ALICE, receiverUserId: BOB, state });
+    }
+    async function storedText(): Promise<string> {
+        const rows = await db().select().from(recordingChangeProposals);
+        return JSON.stringify(
+            rows.map((row) => [
+                decryptText(row.title),
+                decryptJsonField(row.changes),
+                row.outcomes && decryptJsonField(row.outcomes),
+            ]),
+        );
+    }
+
+    beforeAll(async () => {
+        testDatabase = await createMigratedTestDatabase(
+            testDatabaseUrl ?? "",
+            "recording_proposals",
+        );
+        dbRef.current = testDatabase.db as unknown as Record<
+            PropertyKey,
+            unknown
+        >;
+    }, 120_000);
+    afterAll(async () => {
+        dbRef.current = null;
+        await testDatabase?.dispose();
+    }, 30_000);
+    beforeEach(async () => {
+        enqueueReconciliation.mockClear();
+        await db().delete(users);
+        await db()
+            .insert(users)
+            .values([
+                { id: ALICE, email: "alice@example.test" },
+                { id: BOB, email: "bob@example.test" },
+            ]);
+        const org = await ensureOrgAccount();
+        if (!org) throw new Error("no organization account");
+        orgUserId = org;
+        await ensureRootFolders(ALICE);
+        await ensureRootFolders(BOB);
+        root = await rootOf(ALICE);
+        clients = await folder("Clients");
+        archive = await folder("Archive");
+    });
+
+    it("changes nothing until it is applied, then files, moves and renames", async () => {
+        await record("a");
+        await record("b");
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "b",
+            folderId: clients,
+        });
+        const id = await propose(
+            file("a"),
+            move("b"),
+            rename("b", "  Offer to the\u0007 client "),
+        );
+        expect(await foldersOf("a")).toEqual([]);
+        expect(await titleOf("b")).toBe("Recording b");
+        expect(await openRecordingChangeCount(ALICE)).toBe(3);
+
+        expect(await decide(id, "apply", [0, 1, 2])).toEqual([
+            "applied",
+            "applied",
+            "applied",
+        ]);
+        expect(await foldersOf("a")).toEqual([clients]);
+        expect(await foldersOf("b")).toEqual([archive]);
+        expect(await titleOf("b")).toBe("Offer to the client");
+        expect(await openRecordingChangeCount(ALICE)).toBe(0);
+        expect(enqueueReconciliation).not.toHaveBeenCalled();
+    });
+
+    it("tells what the app shows: old and new names, places, exports and processing", async () => {
+        await record("a", "Meeting 1");
+        await db()
+            .insert(itemProcessing)
+            .values({
+                itemId: "a",
+                userId: ALICE,
+                view: "private",
+                phases: {
+                    categorize: { state: "waiting", reason: "needs_folder" },
+                } as never,
+            })
+            .onConflictDoNothing();
+        await db().insert(folderExportConfigurations).values({
+            userId: ALICE,
+            folderId: clients,
+            provider: "filesystem",
+            exportAudio: true,
+            exportTranscript: false,
+            exportSummary: false,
+        });
+        await propose(
+            {
+                op: "file",
+                recording: "a",
+                folder: { parent: clients, name: "Acme" },
+                reason: null,
+            },
+            rename("a", "Acme kick-off"),
+        );
+        const [view] = await listRecordingProposals(ALICE);
+        expect(view?.changes).toMatchObject([
+            {
+                op: "file",
+                recording: { title: "Meeting 1" },
+                folder: {
+                    id: null,
+                    path: ["Clients", "Acme"],
+                    isNew: true,
+                    exported: true,
+                },
+                startsProcessing: true,
+                state: "open",
+            },
+            { op: "rename", newTitle: "Acme kick-off", folder: null },
+        ]);
+    });
+
+    it("asks the pipeline to go on once a recording is filed", async () => {
+        await record("a");
+        await db()
+            .insert(itemProcessing)
+            .values({ itemId: "a", userId: ALICE, view: "private" })
+            .onConflictDoNothing();
+        await decide(await propose(file("a")));
+        const [row] = await db()
+            .select()
+            .from(itemProcessing)
+            .where(eq(itemProcessing.itemId, "a"));
+        expect(row?.requestedGeneration).toBeGreaterThan(0);
+    });
+
+    it("makes one new folder for all that go there, and takes one that is there", async () => {
+        for (const id of ["a", "b", "c"]) await record(id);
+        const id = await propose(
+            fileNew("a", "Acme"),
+            fileNew("b", "acme"),
+            fileNew("c", "CLIENTS"),
+        );
+        await decide(id, "apply", [0, 1, 2]);
+        const own = await db()
+            .select({ id: recordingFolders.id })
+            .from(recordingFolders)
+            .where(
+                and(
+                    eq(recordingFolders.userId, ALICE),
+                    isNotNull(recordingFolders.parentId),
+                ),
+            );
+        expect(own).toHaveLength(3);
+        expect(await foldersOf("a")).toEqual(await foldersOf("b"));
+        expect(await foldersOf("c")).toEqual([clients]);
+    });
+
+    it("refuses what is not the person's own, or would change who sees it", async () => {
+        await record("a");
+        await record("filed");
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "filed",
+            folderId: clients,
+        });
+        await insertRecording(db(), { id: "bobs", userId: BOB });
+        const bobsFolder = await folder("His", await rootOf(BOB), BOB);
+        const shared = await folder("Shared");
+        await shareFolder(shared);
+        expect(
+            await issues(
+                propose(
+                    file("bobs"),
+                    file("a", bobsFolder),
+                    file("a", await rootOf(orgUserId)),
+                    file("a", root),
+                    file("a", shared),
+                    fileNew("a", "shared"),
+                    file("filed"),
+                    move("a"),
+                    move("filed", clients, clients),
+                    rename("filed", "Recording filed"),
+                    rename("filed", "\u0007"),
+                ),
+            ),
+        ).toEqual([
+            "recording_not_found",
+            "folder_not_found",
+            "folder_not_found",
+            "claimed_twice",
+            "root_folder",
+            "claimed_twice",
+            "shared_folder",
+            "claimed_twice",
+            "shared_folder",
+            "claimed_twice",
+            "already_filed",
+            "not_in_folder",
+            "claimed_twice",
+            "already_there",
+            "claimed_twice",
+            "same_title",
+            "invalid_name",
+            "claimed_twice",
+        ]);
+        expect(await db().select().from(recordingChangeProposals)).toEqual([]);
+        await expect(
+            proposeRecordingChanges({
+                userId: orgUserId,
+                clientId: null,
+                title: "x",
+                changes: [file("a")],
+            }),
+        ).rejects.toMatchObject({ statusCode: 403 });
+    });
+
+    it("takes a proposal from a client over MCP, and tells it what became of it", async () => {
+        await record("a");
+        const [proposeTool, listTool] = RECORDING_PROPOSAL_TOOLS;
+        const touched: string[] = [];
+        const context = {
+            caller: userCaller(
+                ALICE,
+                "alice@example.test",
+                ["recordings:organize"],
+                orgUserId,
+            ),
+            touched,
+        };
+        const proposed = await proposeTool?.run(context, {
+            title: "Tidy the week",
+            changes: [
+                {
+                    op: "file",
+                    recording_id: "a",
+                    folder: { parent_id: clients, new_folder: "Acme" },
+                },
+                { op: "rename", recording_id: "a", title: "Kick-off" },
+            ],
+        });
+        const id = String(proposed?.id);
+        expect(proposed).toEqual({
+            id,
+            url: `https://chatterbox.example.test/almanac/review?proposal=${id}`,
+            changes: 2,
+        });
+        expect(touched).toContain("a");
+        await decide(id, "decline", [1]);
+        await decide(id);
+        expect(
+            await listTool?.run(context, { state: "decided" }),
+        ).toMatchObject({
+            proposals: [
+                {
+                    id,
+                    changes: [
+                        {
+                            op: "file",
+                            folder: ["Clients", "Acme"],
+                            state: "applied",
+                        },
+                        { op: "rename", state: "declined" },
+                    ],
+                },
+            ],
+            next_cursor: null,
+        });
+        await expect(
+            proposeTool?.run(context, {
+                title: "Again",
+                changes: [
+                    {
+                        op: "file",
+                        recording_id: "a",
+                        folder: { folder_id: archive },
+                    },
+                ],
+            }),
+        ).rejects.toMatchObject({
+            outcome: "invalid",
+            details: { issues: [{ change: 0, reason: "already_filed" }] },
+        });
+    });
+
+    it("limits how many proposals wait", async () => {
+        await record("a");
+        for (let n = 0; n < MAX_OPEN_RECORDING_PROPOSALS; n++) {
+            await propose(file("a"));
+        }
+        await expect(propose(file("a"))).rejects.toMatchObject({
+            statusCode: 409,
+        });
+    });
+
+    it("is nobody else's to read or decide", async () => {
+        await record("a");
+        const id = await propose(file("a"));
+        expect(await listRecordingProposals(BOB)).toEqual([]);
+        expect(await openRecordingChangeCount(BOB)).toBe(0);
+        await expect(
+            decideRecordingChanges(BOB, id, "apply", [0]),
+        ).rejects.toMatchObject({ statusCode: 404 });
+        expect(await foldersOf("a")).toEqual([]);
+    });
+
+    it("decides a change once, whoever comes first", async () => {
+        for (const round of [1, 2, 3, 4]) {
+            const recording = `race-${round}`;
+            await record(recording);
+            const id = await propose(file(recording));
+            const [first, second, third] = await Promise.all([
+                decide(id, "apply"),
+                decide(id, "decline"),
+                decide(id, "apply"),
+            ]);
+            expect(second).toEqual(first);
+            expect(third).toEqual(first);
+            expect(await foldersOf(recording)).toEqual(
+                first?.[0] === "applied" ? [clients] : [],
+            );
+        }
+    });
+
+    it("does not apply what is out of date", async () => {
+        for (const id of ["a", "b", "c"]) await record(id);
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "b",
+            folderId: clients,
+        });
+        const id = await propose(
+            file("a"),
+            move("b"),
+            rename("c", "Agent's title"),
+        );
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "a",
+            folderId: archive,
+        });
+        const third = await folder("Third");
+        await moveRecordingBetweenFolders({
+            userId: ALICE,
+            recordingId: "b",
+            fromFolderId: clients,
+            toFolderId: third,
+        });
+        await renameRecording({
+            recordingId: "c",
+            ownerUserId: ALICE,
+            actorUserId: ALICE,
+            title: "Mine",
+        });
+        expect(await decide(id, "apply", [0, 1, 2])).toEqual([
+            "stale:changed",
+            "stale:changed",
+            "stale:changed",
+        ]);
+        expect(await foldersOf("a")).toEqual([archive]);
+        expect(await foldersOf("b")).toEqual([third]);
+        expect(await titleOf("c")).toBe("Mine");
+    });
+
+    it("takes a corrected capital letter for another title", async () => {
+        await record("a", "acme offer");
+        const id = await propose(rename("a", "Offer"));
+        await renameRecording({
+            recordingId: "a",
+            ownerUserId: ALICE,
+            actorUserId: ALICE,
+            title: "Acme offer",
+        });
+        expect(await decide(id)).toEqual(["stale:changed"]);
+        expect(await titleOf("a")).toBe("Acme offer");
+    });
+
+    it("does not call a move applied when its folder took the new one's name", async () => {
+        await record("a");
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "a",
+            folderId: clients,
+        });
+        const id = await propose({
+            op: "move",
+            recording: "a",
+            from: clients,
+            folder: { parent: root, name: "Acme" },
+            reason: null,
+        });
+        await renameFolder({
+            userId: ALICE,
+            folderId: clients,
+            name: "Acme",
+        });
+        expect(await decide(id)).toEqual(["stale:changed"]);
+        expect(await openRecordingChangeCount(ALICE)).toBe(0);
+        expect(await foldersOf("a")).toEqual([clients]);
+    });
+
+    it("says when particular people would see a new title", async () => {
+        const ids = ["direct", "filed", "restricted", "org", "own"];
+        for (const id of ids) await record(id);
+        await db().insert(itemShares).values({
+            userId: ALICE,
+            receiverUserId: BOB,
+            itemId: "direct",
+            state: "pending",
+        });
+        const proposal = await propose(
+            ...ids.map((id) => rename(id, `New ${id}`)),
+        );
+        for (const [id, to] of [
+            ["filed", clients],
+            ["own", archive],
+        ] as const) {
+            await addRecordingToFolder({
+                userId: ALICE,
+                recordingId: id,
+                folderId: to,
+            });
+        }
+        await shareFolder(clients);
+        await shareRecording(db(), "org", orgUserId);
+        const [orgRoot] = await db()
+            .select()
+            .from(recordingFolders)
+            .where(
+                and(
+                    eq(recordingFolders.userId, orgUserId),
+                    isNull(recordingFolders.parentId),
+                ),
+            );
+        await db()
+            .insert(recordingFolders)
+            .values({
+                id: "secret",
+                userId: orgUserId,
+                parentId: orgRoot?.id,
+                name: encryptText("Restricted"),
+                nameHash: "restricted",
+                kind: "custom",
+                restrictedAt: new Date(),
+            });
+        await db().insert(recordingFolderAssignments).values({
+            userId: ALICE,
+            itemId: "restricted",
+            folderId: "secret",
+        });
+        const [view] = await listRecordingProposals(ALICE);
+        expect(view?.id).toBe(proposal);
+        expect(
+            view?.changes.map(({ recording }) => [
+                recording.id,
+                recording.inOrganization,
+                recording.sharedWithPeople,
+            ]),
+        ).toEqual([
+            ["direct", false, true],
+            ["filed", false, true],
+            ["restricted", false, true],
+            ["org", true, false],
+            ["own", false, false],
+        ]);
+    });
+
+    it("keeps the limit when proposals come at once", async () => {
+        await record("a");
+        for (let at = 1; at < MAX_OPEN_RECORDING_PROPOSALS; at++) {
+            await propose(rename("a", `Title ${at}`));
+        }
+        const results = await Promise.allSettled(
+            [1, 2, 3, 4].map((at) => propose(rename("a", `Last ${at}`))),
+        );
+        expect(
+            results.filter(({ status }) => status === "fulfilled"),
+        ).toHaveLength(1);
+        expect(await openRecordingChangeCount(ALICE)).toBe(
+            MAX_OPEN_RECORDING_PROPOSALS,
+        );
+    });
+
+    it("leaves a change open when the app fails, and applies it when asked again", async () => {
+        for (const id of ["a", "b", "c"]) await record(id);
+        const id = await propose(file("a"), rename("b", "New b"), file("c"));
+        vi.mocked(reconcileRecordingStorage).mockRejectedValueOnce(
+            new Error("disk"),
+        );
+        await expect(decide(id, "apply", [0, 1, 2])).rejects.toMatchObject({
+            statusCode: 500,
+        });
+        expect(await openRecordingChangeCount(ALICE)).toBe(2);
+        expect(await foldersOf("a")).toEqual([clients]);
+        expect(await titleOf("b")).toBe("Recording b");
+        expect(enqueueReconciliation).toHaveBeenCalledWith({
+            userId: ALICE,
+            recordingId: "b",
+        });
+        expect(await decide(id, "apply", [0, 1, 2])).toEqual([
+            "applied",
+            "applied",
+            "applied",
+        ]);
+        expect(await titleOf("b")).toBe("New b");
+    });
+
+    it("does not file into a folder shared or deleted since", async () => {
+        for (const id of ["a", "b", "c"]) await record(id);
+        await addRecordingToFolder({
+            userId: ALICE,
+            recordingId: "c",
+            folderId: archive,
+        });
+        const gone = await folder("Gone");
+        const id = await propose(
+            file("a"),
+            file("b", gone),
+            move("c", archive, clients),
+        );
+        await shareFolder(clients);
+        await db()
+            .delete(recordingFolders)
+            .where(eq(recordingFolders.id, gone));
+        expect(await decide(id, "apply", [0, 1, 2])).toEqual([
+            "stale:conflict",
+            "stale:conflict",
+            "stale:conflict",
+        ]);
+        expect(await foldersOf("a")).toEqual([]);
+        expect(await foldersOf("c")).toEqual([archive]);
+    });
+
+    it("rechecks under the lock: a folder shared while the change is applied stays without it", async () => {
+        await record("a");
+        const id = await propose(file("a"));
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let locked = () => {};
+        const ready = new Promise<void>((resolve) => {
+            locked = resolve;
+        });
+        const sharing = db().transaction(async (tx) => {
+            await tx
+                .select({ id: recordingFolders.id })
+                .from(recordingFolders)
+                .where(eq(recordingFolders.id, clients))
+                .for("update");
+            await tx.insert(folderShares).values({
+                folderId: clients,
+                userId: ALICE,
+                receiverUserId: BOB,
+                state: "pending",
+            });
+            locked();
+            await held;
+        });
+        await ready;
+        const applying = decide(id);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        await sharing;
+        expect(await applying).toEqual(["stale:conflict"]);
+        expect(await foldersOf("a")).toEqual([]);
+    });
+
+    it("renames a recording shared meanwhile for its owner, and puts files back when a rename is not applied", async () => {
+        await record("a");
+        const id = await propose(rename("a", "New"), file("a"));
+        await shareRecording(db(), "a", orgUserId);
+        const [view] = await listRecordingProposals(ALICE);
+        expect(view?.changes[0]?.recording.inOrganization).toBe(true);
+        expect(await decide(id)).toEqual(["applied"]);
+
+        await expect(
+            renameRecording({
+                recordingId: "a",
+                ownerUserId: ALICE,
+                actorUserId: ALICE,
+                title: "Other",
+                guard: async () => {
+                    throw new Error("stop");
+                },
+            }),
+        ).rejects.toThrow("stop");
+        expect(await titleOf("a")).toBe("New");
+        expect(enqueueReconciliation).toHaveBeenCalledWith({
+            userId: ALICE,
+            recordingId: "a",
+        });
+    });
+
+    it("forgets a deleted recording, in decided changes too", async () => {
+        for (const id of ["a", "b"]) await record(id);
+        const id = await propose(
+            rename("a", "Secret words"),
+            { ...fileNew("a", "Secret folder"), reason: "Secret reason" },
+            file("b"),
+        );
+        await decide(id, "decline", [0]);
+        const request = new Request("https://x.test/api/recordings/a", {
+            method: "DELETE",
+        });
+        const response = await DELETE(request, {
+            params: Promise.resolve({ id: "a" }),
+        });
+        expect(response.status).toBe(200);
+        const text = await storedText();
+        expect(text).not.toContain("Secret");
+        expect(text).not.toContain("Tidy the week");
+        expect(text).not.toContain("titleHash");
+        const [view] = await listRecordingProposals(ALICE);
+        expect(
+            view?.changes.map((change) => [change.state, change.staleReason]),
+        ).toEqual([
+            ["declined", null],
+            ["stale", "gone"],
+            ["open", null],
+        ]);
+        expect(view?.openChanges).toBe(1);
+        expect(view?.changes[2]?.reason).toBe("It is about a client");
+        await expect(propose(file("a"))).rejects.toThrow();
+    });
+
+    it("forgets the words of an erased transcript, and still files the recording", async () => {
+        await record("a");
+        await insertTranscript(db(), "a", ALICE, { text: "Secret" });
+        const id = await propose(rename("a", "Secret words"), {
+            ...file("a"),
+            reason: "Secret reason",
+        });
+        await eraseLocalArtifact(ALICE, "a", "transcript");
+        expect(await storedText()).not.toContain("Secret");
+        expect(await decide(id, "apply", [0, 1])).toEqual([
+            "stale:gone",
+            "applied",
+        ]);
+    });
+
+    it("forgets the words of a transcript removed by age", async () => {
+        await record("a");
+        await insertTranscript(db(), "a", ALICE, { text: "Secret" });
+        await propose(rename("a", "Secret words"));
+        await deleteTranscriptsForRecording(
+            "a",
+            ALICE,
+            { isOrg: false, orgUserId },
+            new Date(),
+        );
+        expect(await storedText()).not.toContain("Secret");
+        expect(await openRecordingChangeCount(ALICE)).toBe(0);
+    });
+
+    it("counts waiting changes in the badge of the Almanac", async () => {
+        await record("a");
+        const id = await propose(rename("a", "New"), file("a"));
+        const badge = async () =>
+            (
+                await pendingReviews(
+                    new Request("https://x.test/api/learn/pending"),
+                )
+            ).json();
+        expect(await badge()).toEqual({ count: 2 });
+        await decide(id, "decline", [0]);
+        expect(await badge()).toEqual({ count: 1 });
+    });
+
+    it("comes back from a backup as history, on the ids given there", async () => {
+        await record("a");
+        await record("b");
+        const id = await propose(file("a"), rename("b", "New"));
+        await decide(id, "decline", [1]);
+        const collected = await collectCareArchive({
+            kind: "personal",
+            userId: ALICE,
+        } as never);
+        const parsed = careArchiveSchema.parse(
+            JSON.parse(JSON.stringify(collected)),
+        );
+        await db().delete(recordingChangeProposals);
+        await db().delete(recordings).where(eq(recordings.id, "a"));
+        await record("a2", "Restored");
+        expect(
+            await restoreMemberProposals(ALICE, parsed, { a: "a2" }),
+        ).toEqual({ proposals: 0, recordingProposals: 1 });
+        const [view] = await listRecordingProposals(ALICE);
+        expect(view).toMatchObject({
+            title: "Tidy the week",
+            openChanges: 0,
+            changes: [
+                {
+                    recording: { id: "a2", title: "Restored" },
+                    state: "stale",
+                    staleReason: "restored",
+                },
+                { state: "declined" },
+            ],
+        });
+        expect(await restoreMemberProposals(ALICE, parsed)).toMatchObject({
+            recordingProposals: 0,
+        });
+    });
+});

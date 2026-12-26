@@ -4,6 +4,7 @@ import { getExtracted } from "next-intl/server";
 import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { ChangedFacts } from "@/components/almanac/changed-facts";
 import { OrganizationTwins } from "@/components/almanac/organization-twins";
+import { RecordingProposalList } from "@/components/almanac/recording-proposal-list";
 import { db } from "@/db";
 import { chatterItems } from "@/db/schema";
 import { requireAuth } from "@/lib/auth-server";
@@ -13,6 +14,7 @@ import { ownChangedFacts } from "@/lib/knowledge/evidence-review";
 import { organizationTwins } from "@/lib/knowledge/organization-twins";
 import { reviewQueue } from "@/lib/learn/pending";
 import { getOrgUserId, isOrgAccount } from "@/lib/org/config";
+import { listRecordingProposals } from "@/lib/recordings/change-proposals";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 import { taskViewer } from "@/lib/tasks/access";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
@@ -29,7 +31,7 @@ export default async function ReviewQueuePage({
     const focus = typeof proposal === "string" ? proposal : null;
     const i18n = await getExtracted();
     const orgUserId = await getOrgUserId();
-    const [rows, changed, twins, proposals] = await Promise.all([
+    const [rows, changed, twins, proposals, order] = await Promise.all([
         reviewQueue(session.user.id),
         ownChangedFacts(session.user.id),
         organizationTwins(session.user.id),
@@ -38,6 +40,7 @@ export default async function ReviewQueuePage({
                 ? []
                 : listChangeProposals(session.user.id, "personal"),
         ),
+        listRecordingProposals(session.user.id),
     ]);
     const openProposals = proposals.filter(
         (proposal) => proposal.openChanges > 0,
@@ -45,6 +48,8 @@ export default async function ReviewQueuePage({
     const decidedProposals = proposals.filter(
         (proposal) => proposal.openChanges === 0,
     );
+    const openOrder = order.filter((proposal) => proposal.openChanges > 0);
+    const decidedOrder = order.filter((proposal) => proposal.openChanges === 0);
     const taskRows = await recordingsAwaitingTaskReview(
         await taskViewer({ id: session.user.id, email: session.user.email }),
     );
@@ -73,7 +78,8 @@ export default async function ReviewQueuePage({
         taskRows.length === 0 &&
         changed.facts.length === 0 &&
         twins.twins.length === 0 &&
-        openProposals.length === 0;
+        openProposals.length === 0 &&
+        openOrder.length === 0;
 
     return (
         <div className="mx-auto max-w-3xl space-y-8">
@@ -118,10 +124,45 @@ export default async function ReviewQueuePage({
                     </ul>
                 )}
             </section>
+            {order.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n("Your recordings, proposed by your agent")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "Where to file your recordings and what to call them. Only you see this, and nothing changes until you apply it.",
+                        )}
+                    </p>
+                    <RecordingProposalList
+                        proposals={openOrder}
+                        focus={focus}
+                    />
+                    {decidedOrder.length > 0 && (
+                        <details
+                            open={decidedOrder.some(
+                                (proposal) => proposal.id === focus,
+                            )}
+                        >
+                            <summary className="cursor-pointer text-sm text-muted-foreground">
+                                {i18n("Decided earlier ({count, number})", {
+                                    count: decidedOrder.length,
+                                })}
+                            </summary>
+                            <div className="mt-3">
+                                <RecordingProposalList
+                                    proposals={decidedOrder}
+                                    focus={focus}
+                                />
+                            </div>
+                        </details>
+                    )}
+                </section>
+            )}
             {proposals.length > 0 && (
                 <section className="space-y-3">
                     <h2 className="text-lg font-semibold">
-                        {i18n("Proposed by your agent")}
+                        {i18n("Your Almanac, proposed by your agent")}
                     </h2>
                     <p className="text-sm text-muted-foreground">
                         {i18n(

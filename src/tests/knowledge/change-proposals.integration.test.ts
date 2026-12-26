@@ -5013,7 +5013,10 @@ describeWithDatabase(
                             body: { archive },
                         },
                     ),
-                ).toEqual({ status: 200, body: { proposals: 1 } });
+                ).toEqual({
+                    status: 200,
+                    body: { proposals: 1, recordingProposals: 0 },
+                });
                 expect(await listChangeProposals(CURATOR)).toEqual([]);
                 expect(await own(CURATOR)).toMatchObject({
                     openChanges: 0,

@@ -31,7 +31,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
-| `recordings:organize` | `list_recording_care` (jen lidem, nikdy servisnímu účtu) |
+| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -276,8 +276,8 @@ jen danému člověku, ať je kurátorem, nebo ne:
 
 Rozpory a duplicity se hledají jen v Almanachu Organizace.
 
-O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Navrhl Váš
-agent**. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
+O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Váš Almanach:
+návrhy Vašeho agenta**. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
 Klepna nezapamatuje, takže ho Učení může navrhnout znovu. Co patří Organizaci,
 se tu odmítne, a najednou čeká nejvýše 20 návrhů. Návrhy nese i vlastní úplná
 záloha daného člověka v `knowledge/care-decisions.json`; obnova je vrátí jako
@@ -288,11 +288,13 @@ historii.
 ## Péče o nahrávky
 
 S oprávněním `recordings:organize` může AI klient projít nahrávky, které danému
-člověku patří:
+člověku patří, a navrhnout, jak je uspořádat:
 
 | Nástroj | Co řekne |
 | --- | --- |
 | `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované), nebo nahrávky jednoho druhu (`kind`) či přímo v jedné soukromé složce (`folder`) po 50 na stránku. |
+| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
+| `list_recording_proposals` | Co bylo navrženo a jak každá změna dopadla: `open`, `applied`, `declined` nebo `stale` (neprovedeno, s důvodem). |
 
 Důvody jsou `unfiled` (není v žádné složce), `no_transcript` (zvuk existuje, ale
 přepis chybí a právě se nevytváří), `awaiting_review` (poznatky z Učení nebo
@@ -300,8 +302,20 @@ navržené úkoly), `empty` (kratší než 10 sekund, nebo v ní téměř nic ne
 `possible_duplicate` (stejný zvuk, nebo dvě nahrávky ze stejného času; soubor nahraný
 bez vlastního data se porovnává jen podle zvuku).
 
-Nástroj pouze čte. Nikdy nezahrnuje nahrávky sdílené někým jiným, poštu ani
-schůzky a neumí nahrávku smazat, zkrátit její zvuk ani změnit, kdo ji vidí.
+O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Vaše nahrávky:
+návrhy Vašeho agenta** a nikdo jiný návrh nevidí. Aplikace tam uvádí, co dalšího
+změna způsobí: že se zařazením nové nahrávky může spustit její zpracování, že se
+složka exportuje, že se vytvoří nová složka nebo že nový název uvidí Organizace
+či lidé, se kterými je nahrávka sdílená. Při provedení se změna znovu ověří.
+Nahrávka, kterou mezitím někdo přejmenoval, nový název nedostane. Zařazení a
+přesun se neprovedou, když je nahrávka mezitím jinde nebo je složka sdílená. Najednou čeká nejvýše 20 návrhů.
+
+Nástroje nikdy nezahrnují nahrávky sdílené někým jiným, poštu ani schůzky.
+Neumějí nahrávku smazat, zkrátit její zvuk ani změnit, kdo ji vidí, proto složky
+sdílené s lidmi a složky Organizace odmítnou. Při smazání nahrávky se z návrhů
+odstraní její navržený název, název složky i důvody, a stejně tak při smazání
+přepisu nebo střihu zvuku. Návrhy nese vlastní úplná záloha daného člověka v
+`knowledge/care-decisions.json`; obnova je vrátí jako historii.
 
 <span id="meeting-agendas" />
 

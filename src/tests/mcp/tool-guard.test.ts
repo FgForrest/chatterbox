@@ -8,9 +8,12 @@ import { MCP_PERMISSIONS } from "@/lib/authz/catalog";
 import type { McpCaller } from "@/lib/mcp/caller";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
 
-const CURATION_WRITE_TOOLS = new Set(["propose_almanac_changes"]);
+const PROPOSAL_TOOLS = new Set([
+    "propose_almanac_changes",
+    "propose_recording_changes",
+]);
 const WRITE_TOOLS = new Set([
-    ...CURATION_WRITE_TOOLS,
+    ...PROPOSAL_TOOLS,
     "update_task",
     "create_task",
     "follow_task",
@@ -67,8 +70,7 @@ describe("the MCP tool registry", () => {
     it.each(
         ALL_TOOLS.filter(
             (tool) =>
-                WRITE_TOOLS.has(tool.name) &&
-                !CURATION_WRITE_TOOLS.has(tool.name),
+                WRITE_TOOLS.has(tool.name) && !PROPOSAL_TOOLS.has(tool.name),
         ).map((tool) => [tool.name, tool] as const),
     )("%s writes only with tasks:write", (name, tool) => {
         expect(tool.anyOf).toEqual(["tasks:write"]);
@@ -114,9 +116,14 @@ describe("the MCP tool registry", () => {
         const care = ALL_TOOLS.filter((tool) =>
             tool.anyOf.includes("recordings:organize"),
         );
-        expect(care.map((tool) => tool.name)).toEqual(["list_recording_care"]);
+        expect(care.map((tool) => tool.name)).toEqual([
+            "list_recording_care",
+            "propose_recording_changes",
+            "list_recording_proposals",
+        ]);
         for (const tool of care) {
             expect(tool.anyOf).toEqual(["recordings:organize"]);
+            expect(tool.annotations.destructiveHint).toBe(false);
             expect(tool.available?.(everything)).toBe(true);
             expect(
                 tool.available?.({
