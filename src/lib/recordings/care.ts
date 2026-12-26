@@ -5,6 +5,7 @@ import {
     inArray,
     isNotNull,
     isNull,
+    or,
     type SQL,
     sql,
 } from "drizzle-orm";
@@ -25,9 +26,9 @@ import { recordingsNeedingReview } from "@/lib/learn/pending";
 import { getOrgUserId } from "@/lib/org/config";
 import { sharedFolderIds } from "@/lib/sharing/folder-shares";
 import { sharedRecordingCondition } from "@/lib/sharing/shared";
-import { recordingJobSubject } from "@/lib/sharing/view";
 import type { TaskViewer } from "@/lib/tasks/access";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
+import { parseSpeakerTurns } from "@/lib/transcription/diarization";
 import { TRANSCRIPTION_JOB_KIND } from "@/lib/transcription/transcription-job";
 
 /** What a person's own recordings are looked over for. */
@@ -44,9 +45,9 @@ export type RecordingCareKind = (typeof RECORDING_CARE_KINDS)[number];
 export const EMPTY_BELOW_MS = 10_000;
 /** A transcript of at most this many characters says next to nothing. */
 export const EMPTY_TEXT_CHARS = 40;
-/** The longest `encryptText` of {@link EMPTY_TEXT_CHARS} characters, at 4 bytes each: prefix, IV and tag (69), then hex. */
-const EMPTY_CIPHERTEXT_LENGTH = 69 + EMPTY_TEXT_CHARS * 4 * 2;
-/** Recordings one is compared with at most, so wrong lengths cannot make every pair one. */
+/** Room for so little speech with its speaker labels, 600 bytes, as `encryptText` stores it: prefix, IV and tag (69), then hex. */
+const SHORT_CIPHERTEXT_LENGTH = 69 + 600 * 2;
+/** Others named for one recording at most. */
 const MAX_TWINS = 10;
 
 /** A recording that may be the same as another one, and why. */
@@ -72,6 +73,7 @@ interface OwnRecording {
     durationMs: number;
     /** When it reached the app. */
     addedAt: Date;
+    downloadedAt: Date | null;
     md5: string;
     audioReaped: boolean;
     transcriptReaped: boolean;
@@ -93,6 +95,7 @@ function ownRecordings(userId: string): Promise<OwnRecording[]> {
             recordedAt: chatterItems.occurredAt,
             durationMs: recordings.duration,
             addedAt: recordings.createdAt,
+            downloadedAt: recordings.downloadedAt,
             md5: recordings.fileMd5,
             audioReaped: sql<boolean>`${recordings.audioReapedAt} is not null`,
             transcriptReaped: sql<boolean>`${chatterItems.contentReapedAt} is not null`,
@@ -131,7 +134,7 @@ async function transcripts(
             // `octet_length` knows a stored size without reading the text, which `length` would.
             text: sql<
                 string | null
-            >`case when octet_length(${transcriptions.text}) <= ${EMPTY_CIPHERTEXT_LENGTH} then ${transcriptions.text} end`,
+            >`case when octet_length(${transcriptions.text}) <= ${SHORT_CIPHERTEXT_LENGTH} then ${transcriptions.text} end`,
         })
         .from(transcriptions)
         .where(eq(transcriptions.userId, userId));
@@ -140,7 +143,7 @@ async function transcripts(
     for (const { id, text } of rows) {
         if (
             text === null ||
-            decryptText(text).trim().length > EMPTY_TEXT_CHARS
+            spokenLength(decryptText(text)) > EMPTY_TEXT_CHARS
         ) {
             blank.delete(id);
         }
@@ -148,30 +151,48 @@ async function transcripts(
     return { transcribed, blank };
 }
 
+/** Characters said, without the speaker labels of a dialog. */
+function spokenLength(text: string): number {
+    const turns = parseSpeakerTurns(text) ?? [{ text }];
+    return turns.reduce((total, turn) => total + turn.text.trim().length, 0);
+}
+
+/** The user's own recordings a transcription runs for, whoever started it: of a shared one it may be a curator. */
 async function beingTranscribed(userId: string): Promise<Set<string>> {
     const rows = await db
-        .select({ subject: asyncJobs.subjectId })
+        .select({ id: recordings.id })
         .from(asyncJobs)
+        .innerJoin(
+            recordings,
+            or(
+                eq(asyncJobs.subjectId, recordings.id),
+                eq(asyncJobs.subjectId, sql`'org:' || ${recordings.id}`),
+            ),
+        )
         .where(
             and(
-                eq(asyncJobs.userId, userId),
+                eq(recordings.userId, userId),
                 eq(asyncJobs.kind, TRANSCRIPTION_JOB_KIND),
                 inArray(asyncJobs.status, ["pending", "processing"]),
             ),
         );
-    return new Set(rows.flatMap(({ subject }) => subject ?? []));
+    return new Set(rows.map(({ id }) => id));
 }
 
 /**
- * An upload whose own date is unknown is dated by when it was uploaded: it
- * would have been added before it could have been recorded.
+ * An upload whose own date is unknown is dated by when it was uploaded: the
+ * two times are one, and it was added before it could have been recorded.
  */
 function datedByUpload({
     recordedAt,
     addedAt,
+    downloadedAt,
     durationMs,
-}: Pick<OwnRecording, "recordedAt" | "addedAt" | "durationMs">): boolean {
-    return addedAt.getTime() - recordedAt.getTime() < durationMs / 2;
+}: Omit<OwnRecording, "audioReaped" | "transcriptReaped">): boolean {
+    return (
+        downloadedAt?.getTime() === recordedAt.getTime() ||
+        addedAt.getTime() - recordedAt.getTime() < durationMs / 2
+    );
 }
 
 /**
@@ -180,30 +201,26 @@ function datedByUpload({
  * one meeting). Uploads of an unknown date are compared by audio only.
  */
 export function recordingTwins(
-    own: readonly Pick<
-        OwnRecording,
-        "id" | "recordedAt" | "addedAt" | "durationMs" | "md5"
-    >[],
+    own: readonly Omit<OwnRecording, "audioReaped" | "transcriptReaped">[],
 ): Map<string, RecordingTwin[]> {
     const twins = new Map<string, RecordingTwin[]>();
-    const paired = new Set<string>();
-    const pair = (a: string, b: string, because: RecordingTwin["because"]) => {
-        const key = a < b ? `${a} ${b}` : `${b} ${a}`;
-        if (paired.has(key)) return;
-        const ofA = twins.get(a) ?? [];
-        const ofB = twins.get(b) ?? [];
-        if (ofA.length >= MAX_TWINS || ofB.length >= MAX_TWINS) return;
-        paired.add(key);
-        twins.set(a, [...ofA, { id: b, because }]);
-        twins.set(b, [...ofB, { id: a, because }]);
+    const add = (id: string, twin: RecordingTwin) => {
+        const known = twins.get(id) ?? [];
+        if (known.length >= MAX_TWINS) return;
+        if (known.some((other) => other.id === twin.id)) return;
+        twins.set(id, [...known, twin]);
     };
 
-    const byAudio = new Map<string, string>();
+    const byAudio = new Map<string, string[]>();
     for (const { id, md5 } of own) {
-        if (!md5) continue;
-        const first = byAudio.get(md5);
-        if (first === undefined) byAudio.set(md5, id);
-        else pair(first, id, "same_audio");
+        if (md5) byAudio.set(md5, [...(byAudio.get(md5) ?? []), id]);
+    }
+    for (const copies of byAudio.values()) {
+        for (const id of copies) {
+            for (const other of copies.slice(0, MAX_TWINS + 1)) {
+                if (other !== id) add(id, { id: other, because: "same_audio" });
+            }
+        }
     }
 
     const oldestFirst = [...own]
@@ -221,7 +238,8 @@ export function recordingTwins(
             const shared =
                 Math.min(end, otherStart + other.durationMs) - otherStart;
             if (shared * 2 >= Math.max(one.durationMs, other.durationMs)) {
-                pair(one.id, other.id, "same_time");
+                add(one.id, { id: other.id, because: "same_time" });
+                add(other.id, { id: one.id, because: "same_time" });
             }
         }
     }
@@ -250,15 +268,12 @@ export async function recordingCare(
         const review: RecordingCareItem["review"] = [];
         if (learn.has(id)) review.push("learn");
         if (taskReview.has(id)) review.push("tasks");
-        const transcribing =
-            running.has(recordingJobSubject(id, "private")) ||
-            running.has(recordingJobSubject(id, "org"));
         const found: Record<RecordingCareKind, boolean> = {
             unfiled: !filed.has(id),
             // Without its audio there is nothing left to transcribe.
             no_transcript:
                 !transcribed.has(id) &&
-                !transcribing &&
+                !running.has(id) &&
                 !recording.audioReaped &&
                 !recording.transcriptReaped,
             awaiting_review: review.length > 0,

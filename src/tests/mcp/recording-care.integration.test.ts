@@ -250,19 +250,27 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
         for (const [index, id] of [
             "missing",
             "running",
+            "curators",
             "no-audio",
             "reaped",
         ].entries()) {
             await tidy(id, 9 + index);
         }
         await db().delete(transcriptions);
-        await db().insert(asyncJobs).values({
-            userId: ALICE,
-            kind: "transcription",
-            subjectId: "running",
-            payload: {},
-            status: "pending",
-        });
+        await db()
+            .insert(asyncJobs)
+            .values(
+                [
+                    { userId: ALICE, subjectId: "running" },
+                    // Of a shared recording, started by somebody else.
+                    { userId: BOB, subjectId: "org:curators" },
+                ].map((job) => ({
+                    ...job,
+                    kind: "transcription",
+                    payload: {},
+                    status: "pending" as const,
+                })),
+            );
         await db()
             .update(recordings)
             .set({ audioReapedAt: new Date() })
@@ -287,6 +295,12 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
             // The longest that still counts, in letters of two bytes.
             ["limit", 13, "ř".repeat(40)],
             ["over", 14, "ř".repeat(41)],
+            [
+                "greeting",
+                15,
+                "speaker_0: Ahoj.\nspeaker_1: Ahoj.\nspeaker_0: Haló?",
+            ],
+            ["dialog", 16, `speaker_0: ${SPOKEN}\nspeaker_1: Ano.`],
         ] as const) {
             await insertRecording(db(), {
                 id,
@@ -296,6 +310,7 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
             await insertTranscript(db(), id, ALICE, { text });
         }
         expect(await idsOf("empty")).toEqual([
+            "greeting",
             "limit",
             "silent",
             "hello",
@@ -346,11 +361,41 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
         });
     });
 
+    it("finds every copy of one audio, however many, and names ten others at most", async () => {
+        for (let index = 0; index < 14; index++) {
+            await insertRecording(db(), {
+                id: `copy-${index}`,
+                userId: ALICE,
+                startTime: new Date(Date.UTC(2026, 8, 1, index)),
+            });
+        }
+        await db()
+            .update(recordings)
+            .set({ fileMd5: "b".repeat(32) });
+        const { recordings: copies } = await care({
+            kind: "possible_duplicate",
+        });
+        expect(copies).toHaveLength(14);
+        for (const { id, same_as } of copies) {
+            expect(same_as).toHaveLength(10);
+            expect(same_as.map((twin) => twin.id)).not.toContain(id);
+        }
+    });
+
     it("does not pair uploads that only carry the time of their upload", async () => {
         const now = new Date();
         for (const id of ["upload-1", "upload-2"]) {
             await insertRecording(db(), { id, userId: ALICE, startTime: now });
         }
+        expect(await idsOf("possible_duplicate")).toEqual([]);
+
+        // The same when storing the file took longer than it plays.
+        const earlier = new Date(now.getTime() - 60 * 60_000);
+        await db()
+            .update(chatterItems)
+            .set({ occurredAt: earlier })
+            .where(eq(chatterItems.userId, ALICE));
+        await db().update(recordings).set({ downloadedAt: earlier });
         expect(await idsOf("possible_duplicate")).toEqual([]);
     });
 
