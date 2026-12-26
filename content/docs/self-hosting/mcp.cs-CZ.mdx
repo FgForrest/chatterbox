@@ -160,7 +160,7 @@ Organizace, se přes MCP nepřipojuje.
 | `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
 | `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
 
-O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče →
+O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče o Organizaci →
 Návrhy od agenta**, změnu po změně. Nikdo jiný ho do té doby nevidí; ostatní
 kurátoři uvidí každou změnu, až se provede. Sloučení a smazání nejsou na
 začátku vybraná. Každá změna se při provedení znovu ověří:
@@ -177,11 +177,11 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   vrátí i s fakty.
 - Sloučení typů věcí přesune věci všech účtů do cílového typu a spojí stejně
   pojmenované věci téhož účtu.
-- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči, a to až pro deset
+- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči o Organizaci, a to až pro deset
   záznamů do jednoho: další jména, fakta, nahrávky a poznámky přejdou na
   ponechaný záznam. Kde vztah drží jednu hodnotu a záznamy jich uvádějí víc,
   musí návrh určit, který fakt zůstane. Přejdou i úkoly přiřazené slučovaným
-  lidem a s nimi přístup k přímo zadaným úkolům; Péče to řekne dřív, než
+  lidem a s nimi přístup k přímo zadaným úkolům; Péče o Organizaci to řekne dřív, než
   kurátor sloučení provede.
 - Odmítnutí věci ji smaže stejně jako **Smazat** na její stránce, s fakty,
   poznámkami, přezdívkami a opravami všech, které se jí týkají. Klepna si
@@ -189,9 +189,9 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   Učení ji pro Organizaci znovu nenavrhne a sdílení ji nepřidá. Věci, které si
   členové vedou jen pro sebe, zůstanou. Neprovede se, pokud věci od návrhu
   přibyl fakt; věc s více než 500 fakty nelze takto odmítnout. Kurátor ji může
-  v Péči znovu povolit.
+  v Péči o Organizaci znovu povolit.
 - Přidaný nebo opravený fakt platí jako zapsaný ručně tím, kdo změnu provede.
-  Neopírá se o žádnou nahrávku ani e-mail a Péče i Kontrola to uvádějí. Fakta o
+  Neopírá se o žádnou nahrávku ani e-mail a Péče o Organizaci i Kontrola to uvádějí. Fakta o
   zdraví, rodině, povaze nebo výkonu lidí se odmítnou jako všude jinde.
 - U vztahu s jedinou hodnotou se z dosavadní hodnoty stane dřívější, když
   přibude nová. Když se platná hodnota smaže, začne znovu platit ta předchozí.
@@ -225,7 +225,7 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   na někoho nebo něco jiného, se smažou. Pokud se rozpor od návrhu změnil,
   nestane se nic.
 - Přiřazení nebo vytvoření navrženého vztahu na něj převede i vlastní vztahy
-  členů s tímto názvem, stejně jako rozhodnutí v Kontrole.
+  členů s tímto názvem, stejně jako rozhodnutí v Péči o Organizaci.
 - V jednom návrhu nemohou být dvě změny o témž faktu ani změna záznamu nebo
   vztahu, který jiná jeho změna slučuje nebo maže.
 - Co návrh vytvoří, dostane klíč nebo ID až po provedení (`into` v
@@ -251,7 +251,7 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
 
 Návrh počítá a ukazuje jen to, co patří Organizaci: soukromá fakta členů se
 nikdy nepočítají ani nejmenují. Najednou čeká nejvýše 20 návrhů. Úplná záloha
-Organizace nese návrhy spolu s ostatními rozhodnutími Péče; obnova je vrátí
+Organizace nese návrhy spolu s ostatními rozhodnutími Péče o Organizaci; obnova je vrátí
 jako historii a změna, o které se před zálohou nerozhodlo, se vrátí jako
 zastaralá.
 

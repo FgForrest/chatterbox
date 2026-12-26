@@ -5,7 +5,14 @@ import { requireAuth } from "@/lib/auth-server";
 import { canOpenCare } from "@/lib/knowledge/care-access";
 import { listChangeProposals } from "@/lib/knowledge/change-proposals";
 import { listDuplicateCandidates } from "@/lib/knowledge/duplicates";
+import { organizationChangedFacts } from "@/lib/knowledge/evidence-review";
+import { groupPhrases } from "@/lib/knowledge/phrase-groups";
 import { listRejectedThings } from "@/lib/knowledge/rejected-things";
+import {
+    listVocabularyProposals,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
+import { getVocabularyLabels } from "@/lib/knowledge/vocabulary-labels-server";
 
 export const dynamic = "force-dynamic";
 
@@ -16,18 +23,49 @@ export default async function CarePage({
 }) {
     const session = await requireAuth();
     if (!(await canOpenCare(session.user.id))) notFound();
-    const [initial, proposals, rejected, i18n, { proposal }] =
-        await Promise.all([
-            listDuplicateCandidates(session.user.id, { kind: "person" }),
-            listChangeProposals(session.user.id),
-            listRejectedThings(session.user.id),
-            getExtracted(),
-            searchParams,
-        ]);
+    const [
+        initial,
+        proposals,
+        rejected,
+        phrases,
+        vocabulary,
+        changedFacts,
+        labels,
+        i18n,
+        { proposal },
+    ] = await Promise.all([
+        listDuplicateCandidates(session.user.id, { kind: "person" }),
+        listChangeProposals(session.user.id),
+        listRejectedThings(session.user.id),
+        listVocabularyProposals(session.user.id),
+        // What a suggestion may become: the Organization's and the core's.
+        vocabularyVisibleTo(session.user.id, { sharedOnly: true }),
+        organizationChangedFacts(session.user.id),
+        getVocabularyLabels(),
+        getExtracted(),
+        searchParams,
+    ]);
+    const entityTypes = [
+        { key: "person", label: labels.entityType("person") },
+        ...vocabulary.entityTypes
+            .filter((type) => type.key !== "person" && !type.adoptedAsKey)
+            .map((type) => ({
+                key: type.key,
+                label: labels.entityType(type.key, type.label),
+            })),
+    ];
+    const relationTypes = vocabulary.relationTypes
+        .filter((type) => !type.adoptedAsKey)
+        .map((type) => ({
+            key: type.key,
+            label: labels.relation(type.key, type.label),
+        }));
     return (
         <section className="space-y-4">
             <div>
-                <h1 className="text-xl font-semibold">{i18n("Care")}</h1>
+                <h1 className="text-xl font-semibold">
+                    {i18n("Organization care")}
+                </h1>
                 <p className="text-sm text-muted-foreground">
                     {i18n(
                         "Keep the Organization Almanac in order. Every suggestion shows why it is here.",
@@ -39,6 +77,13 @@ export default async function CarePage({
                 sessionKey={session.user.id}
                 proposals={proposals}
                 rejected={rejected}
+                suggestions={{
+                    phrases,
+                    groups: groupPhrases(phrases),
+                    entityTypes,
+                    relationTypes,
+                }}
+                changedFacts={changedFacts}
                 focusProposal={typeof proposal === "string" ? proposal : null}
             />
         </section>

@@ -36,7 +36,7 @@ export function FolderShareFix({
     }, [eventId, retry]);
     return error ? (
         <div role="alert">
-            {i18n("Could not load Care")}
+            {i18n("Could not load Organization care")}
             <Button
                 variant="outline"
                 onClick={() => setRetry((value) => value + 1)}

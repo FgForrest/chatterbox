@@ -83,7 +83,7 @@ import {
     shareRowsInTx,
 } from "@/lib/knowledge/share-provenance";
 import { undoShareAdditions } from "@/lib/knowledge/share-review";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import { proposePhrase, seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     createMigratedTestDatabase,
@@ -1682,6 +1682,8 @@ withDatabase("Care queue with Organization provenance", () => {
         }
         const { subject } = await conflict();
         expect(await careCount("curator")).toBe(2);
+        await proposePhrase("member", "mentors");
+        expect(await careCount("curator")).toBe(3);
         await db()
             .update(almanacShareEvents)
             .set({ reviewedAt: new Date(), reviewedByUserId: "curator" })

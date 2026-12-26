@@ -5,7 +5,7 @@ description: The people and things Chatterbox knows, their nicknames and facts.
 
 The Almanac is what Chatterbox knows about the people and things your recordings talk about: who someone is, what they work on, what a project is called and what it is often misheard as. Transcription, Learn, summaries and tasks all use it.
 
-It has **People**, **Things**, **Vocabulary** and **Review** tabs. Organization curators also see **Care**.
+It has **People**, **Things**, **Vocabulary** and **Review** tabs. Organization curators also see **Organization care**.
 
 ## People
 
@@ -73,7 +73,7 @@ When you merge one relation into another, each fact moved keeps the old relation
 
 ![What waits for review](images/almanac-review.png)
 
-**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. Curators also see relations suggested by members. The badge on **Almanac** counts these item reviews, the facts to check below and the changes your agent proposed. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
+**Review** collects [Learn](learn.md) runs and proposed tasks from recordings and mail you own, in the private and Organization views. What concerns the Organization waits for its curators under **Organization care** instead. The badge on **Almanac** counts these item reviews, the facts to check below and the changes your agent proposed. Task changes routed to you because only you may apply them wait under **Tasks → Proposals for you**, with their own navigation badge. See [Routed proposals](summaries-and-tasks.md#routed-proposals).
 
 **Facts to check** lists facts whose source changed after someone confirmed them: the recording was transcribed again and other words stand there now, or another person was named as the speaker. Such a fact is not shown or used anywhere until you decide. A fact that another recording still supports, or that someone entered by hand, stays as it is and does not appear here.
 
@@ -82,7 +82,7 @@ Each fact shows the words it was confirmed from, the words there now, and a link
 - **Keep** accepts the current words as the fact's source, and the fact is shown again. It is offered only while something is said there and, for what people say about themselves, while the speaker is a person in the fact.
 - **Drop** removes that source, and the fact with it when no other source is left.
 
-When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings in a separate list, which the badge does not count.
+When the fact is true of the person who speaks there now, drop it and add it on that person's page. The list shows the 50 newest; more follow as you decide. Curators see Organization facts from other people's recordings under [Organization care](#care-sharing-and-other-problems).
 
 ### Changes your agent proposed
 
@@ -103,11 +103,13 @@ Once the Organization has the same person or thing as you, your own record is me
 
 People named by one word and your own people with an email are not listed, and neither are things of different types. You can merge a record yourself from its page with **Merge into…**; two things must have the same type.
 
-## Care: agent proposals
+<span id="care-agent-proposals" />
+
+## Organization care: agent proposals
 
 For changes to your own Almanac, see [Changes your agent proposed](#changes-your-agent-proposed).
 
-A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. It can also add, correct or delete facts, settle conflicting facts and corrections, decide the relations members suggested, delete people, turn a record that was never a person into a thing, set e-mails, add and remove other names, and take back corrections in transcripts. And it can create relations, types and things that are missing, change what a relation relates or whether it keeps one value, allow a rejected name again, and take back what sharing a recording or mail added. Ask it what needs tidying: it reads the same lists you see in Care and Review. The client only proposes. Proposals wait under **Almanac → Care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
+A curator can ask their AI client, connected over [MCP](../self-hosting/mcp#proposing-changes), to tidy the Organization's Almanac. It can propose to merge, delete, keep or rename relations, to merge, keep or rename types of things, to merge people or things recorded twice, to mark a pair as not duplicates, to correct a person's name or a thing's name, description or type, and to reject things that do not belong there. It can also add, correct or delete facts, settle conflicting facts and corrections, decide the relations members suggested, delete people, turn a record that was never a person into a thing, set e-mails, add and remove other names, and take back corrections in transcripts. And it can create relations, types and things that are missing, change what a relation relates or whether it keeps one value, allow a rejected name again, and take back what sharing a recording or mail added. Ask it what needs tidying: it reads the same lists you see there. The client only proposes. Proposals wait under **Almanac → Organization care → Agent proposals**, which appears once there is a proposal and opens first while changes wait. Only you see what your client proposed, because it may repeat what it read in your private recordings. Other curators see a change, with its reason and the proposal's title, once you apply it; they can neither see nor decide the rest.
 
 Each proposal lists its changes by kind, with the agent's reason and what the change does to the Organization's facts. **Show the facts** lists them with the recordings and mail they come from, as far as you can open those. Small corrections (new names, descriptions, what stays) and new relations, types and things start selected. Merges, deletions, and changes to facts, conflicts and suggested relations do not: select those you want, or **Select all**, then choose **Apply selected** or **Decline selected**. Deleting a relation deletes its facts, members' facts included, so applying it asks first.
 
@@ -135,13 +137,15 @@ Someone with an account in Chatterbox is not deleted, turned into a thing or giv
 
 Your decision as a curator also applies to what members keep for themselves about the Organization's people and things: it moves along where it fits and is deleted where it does not. The change says that this may happen, but never what or whose.
 
-**Almanac → Care → Rejected things** lists rejected things. **Allow again** lets Learn and sharing bring one back; it does not restore what was deleted. Renaming one of the Organization's things to that name by hand allows it too. An agent can propose to allow the name, but not a thing of that name before you have.
+**Almanac → Organization care → Rejected things** lists rejected things. **Allow again** lets Learn and sharing bring one back; it does not restore what was deleted. Renaming one of the Organization's things to that name by hand allows it too. An agent can propose to allow the name, but not a thing of that name before you have.
 
-## Care: possible duplicates
+<span id="care-possible-duplicates" />
 
-Organization curators use **Almanac → Care → Possible duplicates** to find the same person or thing recorded twice. The queue covers Organization records only. Each pair shows a high, medium or low match and the reasons: similar names, nicknames, Czech surname forms, heard-as forms or legal company suffixes. Contrary evidence appears in amber, such as two confirmed speakers in the same transcription or different email domains. Missing email is information, not a problem to fix.
+## Organization care: possible duplicates
 
-A one-word name or a lowercase login that matches a surname can suggest a person when just one full name matches. For things of the same type, Care can match a capital-letter abbreviation to the initials of every word in another name or spot two neighboring letters written in reverse order.
+Organization curators use **Almanac → Organization care → Possible duplicates** to find the same person or thing recorded twice. The queue covers Organization records only. Each pair shows a high, medium or low match and the reasons: similar names, nicknames, Czech surname forms, heard-as forms or legal company suffixes. Contrary evidence appears in amber, such as two confirmed speakers in the same transcription or different email domains. Missing email is information, not a problem to fix.
+
+A one-word name or a lowercase login that matches a surname can suggest a person when just one full name matches. For things of the same type, Organization care can match a capital-letter abbreviation to the initials of every word in another name or spot two neighboring letters written in reverse order.
 
 **Merge…** opens both records side by side. The proposed survivor has a primary email, then more evidence. You can change it, choose the name, and choose which value stays for each conflicting single-valued fact. Both records' emails, nicknames, heard-as forms and facts are kept; the other name becomes a nickname. Replaced fact values retain their evidence in history. Speakers, tasks and links move to the survivor; the other record redirects to it. For things with different types, the survivor's type stays; facts that would not fit that type must be corrected first.
 
@@ -151,10 +155,12 @@ Scans check the newest 2,000 live records per kind and their closest matches. Du
 
 <span id="care-sharing-and-other-problems" />
 
-## Care: other problems
+## Organization care: other problems
 
-The **Care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways, thin records and changes agents proposed. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
+The **Organization care** badge counts open duplicate pairs, conflicting facts, corrections pointing two ways, thin records, suggested relations, facts to check and changes agents proposed. Scans are cached for up to five minutes and checked against changes to the Organization Almanac. Other problem scans check at most 2,000 newest records of each kind, 32,000 current facts and 16,000 heard-as forms. Problems outside these bounds may be absent. Thin detection checks a bounded sample and skips records with more than 64 uses.
 
+- **Suggested relations** lists the relations members suggested, with how many suggested each. Point one at a relation the Organization has, create it, or decline it. It appears once there is a suggestion.
+- **Facts to check** lists Organization facts from other people's recordings whose source changed, with the same choices as [your own](#review). The owner of the recording can decide too. It appears while a fact waits.
 - **Conflicting facts** finds two current values of a relation that allows one value. Choose **Keep** next to the correct value. The others move to history with their evidence. **Dismiss** remembers this exact problem for the Organization.
 - **Corrections pointing two ways** finds a heard-as form targeting different Organization records. Keep the correct target to remove corrections to the others, or dismiss.
 - **Thin records** have exactly one item mention, no facts in either direction and no use or edit in 120 days. **Delete** keeps the record if deletion could touch private knowledge or another source. Records with private dependencies, assigned tasks or merge history are excluded; **Keep** dismisses the problem. Missing e-mail is never a problem type.
@@ -167,7 +173,7 @@ Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8
 
 Open a folder on the dashboard and choose **Knowledge** (the book) in the icon row below its name; click it again to return to the item. Everyone who can see an owned or Organization folder can read its knowledge. It covers items in that folder and all its subfolders, without counting parent folders. People come from confirmed speakers, corrections and fact evidence; things from corrections and evidence. Corrections show heard-as forms used in those items and their use counts. Facts show supported evidence with the item and date, including mail.
 
-Curators also see open-problem flags on Organization records, corrections and facts. Expand a flag to apply the same fixes as in Care, directly in the folder. Records and facts a share added in the last 14 days carry a neutral line in the folder’s **Knowledge** panel (for example, **Added by 1 share**); they do not count as problems. Expand it to choose **Delete addition** or **Undo all additions from this share**. Other viewers keep the read-only view.
+Curators also see open-problem flags on Organization records, corrections and facts. Expand a flag to apply the same fixes as in Organization care, directly in the folder. Records and facts a share added in the last 14 days carry a neutral line in the folder’s **Knowledge** panel (for example, **Added by 1 share**); they do not count as problems. Expand it to choose **Delete addition** or **Undo all additions from this share**. Other viewers keep the read-only view.
 
 **What the models receive** reuses the processing pipeline:
 

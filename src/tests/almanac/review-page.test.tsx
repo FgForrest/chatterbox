@@ -11,16 +11,13 @@ vi.mock("next-intl/server", () => ({
         createTranslator({ locale: "en", messages: messagesForLocale("en") }),
     ),
 }));
-vi.mock("@/components/people/suggested-relations", () => ({
-    SuggestedRelations: () => null,
-}));
 vi.mock("@/components/almanac/changed-facts", () => ({
     ChangedFacts: ({ facts, more }: ChangedFacts) => (
         <p>{`${facts.map((fact) => fact.evidenceId).join()} +${more}`}</p>
     ),
 }));
 vi.mock("@/lib/knowledge/evidence-review", () => ({
-    changedFactsFor: vi.fn(),
+    ownChangedFacts: vi.fn(),
 }));
 vi.mock("@/components/almanac/organization-twins", () => ({
     OrganizationTwins: ({ twins, more }: Twins) => (
@@ -33,14 +30,6 @@ vi.mock("@/lib/knowledge/organization-twins", () => ({
 vi.mock("@/lib/auth-server", () => ({
     requireAuth: vi.fn(async () => ({
         user: { id: "user-1", email: "person@example.test" },
-    })),
-}));
-vi.mock("@/lib/knowledge/phrase-groups", () => ({ groupPhrases: vi.fn() }));
-vi.mock("@/lib/knowledge/vocabulary", () => ({
-    listVocabularyProposals: vi.fn(async () => []),
-    vocabularyVisibleTo: vi.fn(async () => ({
-        entityTypes: [],
-        relationTypes: [],
     })),
 }));
 vi.mock("@/lib/learn/pending", () => ({ reviewQueue: vi.fn() }));
@@ -64,7 +53,6 @@ vi.mock("@/components/almanac/change-proposal-list", () => ({
         <p>{`proposals ${proposals.map(({ id }) => id).join()} ${personal ? "own" : "org"} ${focus}`}</p>
     ),
 }));
-vi.mock("@/lib/authz/curator", () => ({ userCuratesOrganizationNow: vi.fn() }));
 vi.mock("@/db", () => ({
     db: {
         select: () => ({
@@ -80,7 +68,6 @@ vi.mock("@/lib/tasks/tasks", () => ({
 }));
 
 import ReviewQueuePage from "@/app/(app)/almanac/review/page";
-import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import {
     listChangeProposals,
     type ProposalView,
@@ -88,7 +75,7 @@ import {
 import {
     type ChangedFact,
     type ChangedFacts,
-    changedFactsFor,
+    ownChangedFacts,
 } from "@/lib/knowledge/evidence-review";
 import {
     type OrganizationTwin,
@@ -110,12 +97,8 @@ const changed = (evidenceId: string, more = 0): ChangedFacts => ({
 
 describe("Waiting for review links", () => {
     beforeEach(() => {
-        vi.mocked(changedFactsFor).mockResolvedValue({
-            own: NONE,
-            organization: NONE,
-        });
+        vi.mocked(ownChangedFacts).mockResolvedValue(NONE);
         vi.mocked(organizationTwins).mockResolvedValue({ twins: [], more: 0 });
-        vi.mocked(userCuratesOrganizationNow).mockResolvedValue(false);
         vi.mocked(reviewQueue).mockResolvedValue([]);
         vi.mocked(recordingsAwaitingTaskReview).mockResolvedValue([]);
     });
@@ -183,7 +166,6 @@ describe("Waiting for review links", () => {
     });
 
     it("deep-links both Organization review sections to their items", async () => {
-        vi.mocked(userCuratesOrganizationNow).mockResolvedValue(true);
         vi.mocked(reviewQueue).mockResolvedValue([
             {
                 id: "mail-1",
@@ -215,7 +197,6 @@ describe("Waiting for review links", () => {
         ]);
     });
     it("keeps a curator's private reviews and task links alongside shared ones", async () => {
-        vi.mocked(userCuratesOrganizationNow).mockResolvedValue(true);
         vi.mocked(reviewQueue).mockResolvedValue([
             {
                 id: "shared",
@@ -255,11 +236,8 @@ describe("Waiting for review links", () => {
         expect(reviewQueue).toHaveBeenCalledExactlyOnceWith("user-1");
     });
 
-    it("lists changed facts, the Organization's from others apart", async () => {
-        vi.mocked(changedFactsFor).mockResolvedValue({
-            own: changed("mine", 3),
-            organization: changed("theirs"),
-        });
+    it("lists changed facts on the viewer's own recordings, and nothing of the Organization's care", async () => {
+        vi.mocked(ownChangedFacts).mockResolvedValue(changed("mine", 3));
         render(await reviewPage());
         const section = (name: string) =>
             within(
@@ -269,9 +247,13 @@ describe("Waiting for review links", () => {
             );
         expect(section("Facts to check").getByText("mine +3")).toBeTruthy();
         expect(
-            section("Organization facts to check").getByText("theirs +0"),
+            screen.getByText(
+                "What waits for you: your own recordings, mail and Almanac.",
+            ),
         ).toBeTruthy();
-        expect(changedFactsFor).toHaveBeenCalledExactlyOnceWith("user-1");
+        expect(screen.queryByText("Organization facts to check")).toBeNull();
+        expect(screen.queryByText("Relations members suggested")).toBeNull();
+        expect(ownChangedFacts).toHaveBeenCalledExactlyOnceWith("user-1");
     });
 
     it("says nothing waits only when nothing of the viewer's own does", async () => {
@@ -281,26 +263,12 @@ describe("Waiting for review links", () => {
         expect(screen.queryByText(/to check/)).toBeNull();
         cleanup();
 
-        vi.mocked(changedFactsFor).mockResolvedValue({
-            own: NONE,
-            organization: changed("theirs"),
-        });
-        render(await reviewPage());
-        expect(screen.getByText(nothing)).toBeTruthy();
-        cleanup();
-
-        vi.mocked(changedFactsFor).mockResolvedValue({
-            own: changed("mine"),
-            organization: NONE,
-        });
+        vi.mocked(ownChangedFacts).mockResolvedValue(changed("mine"));
         render(await reviewPage());
         expect(screen.queryByText(nothing)).toBeNull();
         cleanup();
 
-        vi.mocked(changedFactsFor).mockResolvedValue({
-            own: NONE,
-            organization: NONE,
-        });
+        vi.mocked(ownChangedFacts).mockResolvedValue(NONE);
         vi.mocked(recordingsAwaitingTaskReview).mockResolvedValue([
             {
                 recordingId: "rec-1",

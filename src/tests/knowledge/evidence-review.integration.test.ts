@@ -96,6 +96,7 @@ import {
     changedFactsFor,
     dropChangedFact,
     keepChangedFact,
+    organizationChangedFactCount,
 } from "@/lib/knowledge/evidence-review";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
@@ -830,6 +831,8 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
                 }),
             ]);
             expect(await changedFactCount(orgUserId)).toBe(0);
+            expect(await organizationChangedFactCount(orgUserId)).toBe(1);
+            expect(await organizationChangedFactCount(OWNER)).toBe(0);
 
             await dropChangedFact(
                 orgUserId,

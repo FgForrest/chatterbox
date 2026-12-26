@@ -180,7 +180,20 @@ function onOthersRecordings(viewerUserId: string, orgUserId: string) {
  * once, as it is listed and decided.
  */
 export async function changedFactCount(viewerUserId: string): Promise<number> {
+    return countWaiting(onOwnRecordings(viewerUserId, await getOrgUserId()));
+}
+
+/** How many changed Organization facts on others' recordings wait for its curators, `curatorUserId` being one. */
+export async function organizationChangedFactCount(
+    curatorUserId: string,
+): Promise<number> {
     const orgUserId = await getOrgUserId();
+    return orgUserId
+        ? countWaiting(onOthersRecordings(curatorUserId, orgUserId))
+        : 0;
+}
+
+async function countWaiting(audience: SQL | undefined): Promise<number> {
     const [row] = await db
         .select({
             count: sql<number>`count(distinct (${knowledgeFactEvidence.transcriptionId}, ${knowledgeFactEvidence.startMs}, ${knowledgeFactEvidence.endMs}, ${knowledgeFacts.subjectKey}, ${knowledgeFacts.relationKey}, ${knowledgeFacts.objectKey}))::int`,
@@ -194,7 +207,7 @@ export async function changedFactCount(viewerUserId: string): Promise<number> {
             chatterItems,
             eq(chatterItems.id, knowledgeFactEvidence.itemId),
         )
-        .where(waiting(onOwnRecordings(viewerUserId, orgUserId)));
+        .where(waiting(audience));
     return row?.count ?? 0;
 }
 
@@ -207,24 +220,41 @@ export async function changedFactsFor(viewerUserId: string): Promise<{
     own: ChangedFacts;
     organization: ChangedFacts;
 }> {
-    const orgUserId = await getOrgUserId();
-    const curates =
-        orgUserId !== null && (await userCuratesOrganizationNow(viewerUserId));
     const [own, organization] = await Promise.all([
-        changedFacts(
-            viewerUserId,
-            orgUserId,
-            onOwnRecordings(viewerUserId, orgUserId),
-        ),
-        curates
-            ? changedFacts(
-                  viewerUserId,
-                  orgUserId,
-                  onOthersRecordings(viewerUserId, orgUserId),
-              )
-            : { facts: [], more: 0 },
+        ownChangedFacts(viewerUserId),
+        organizationChangedFacts(viewerUserId),
     ]);
     return { own, organization };
+}
+
+/** The changed facts on the viewer's own recordings, newest recording first. */
+export async function ownChangedFacts(
+    viewerUserId: string,
+): Promise<ChangedFacts> {
+    const orgUserId = await getOrgUserId();
+    return changedFacts(
+        viewerUserId,
+        orgUserId,
+        onOwnRecordings(viewerUserId, orgUserId),
+    );
+}
+
+/** The Organization's changed facts on others' recordings, for a curator; none for anyone else. */
+export async function organizationChangedFacts(
+    viewerUserId: string,
+): Promise<ChangedFacts> {
+    const orgUserId = await getOrgUserId();
+    if (
+        orgUserId === null ||
+        !(await userCuratesOrganizationNow(viewerUserId))
+    ) {
+        return { facts: [], more: 0 };
+    }
+    return changedFacts(
+        viewerUserId,
+        orgUserId,
+        onOthersRecordings(viewerUserId, orgUserId),
+    );
 }
 
 /** The same on a transcript for evidence of one fact from the same words. */

@@ -23,9 +23,18 @@ interface TypeChoice {
     label: string;
 }
 
+/** What {@link SuggestedRelations} shows. */
+export interface SuggestedRelationsProps {
+    phrases: SuggestedPhrase[];
+    /** Phrase ids, alike ones together (`groupPhrases`). */
+    groups: string[][];
+    entityTypes: TypeChoice[];
+    relationTypes: TypeChoice[];
+}
+
 /**
- * The relation phrases members suggested, for the organization account to
- * decide (Phase 6): alike ones grouped, each made an Organization
+ * The relation phrases members suggested, for a curator to
+ * decide: alike ones grouped, each made an Organization
  * relation, pointed at one the Organization or the core has, or declined.
  */
 export function SuggestedRelations({
@@ -33,13 +42,7 @@ export function SuggestedRelations({
     groups,
     entityTypes,
     relationTypes,
-}: {
-    phrases: SuggestedPhrase[];
-    /** Phrase ids, alike ones together (`groupPhrases`). */
-    groups: string[][];
-    entityTypes: TypeChoice[];
-    relationTypes: TypeChoice[];
-}) {
+}: SuggestedRelationsProps) {
     const i18n = useExtracted();
     const byId = new Map(phrases.map((phrase) => [phrase.id, phrase]));
     if (phrases.length === 0) {

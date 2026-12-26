@@ -18,9 +18,10 @@ function tabOf(pathname: string): Tab {
 }
 
 /**
- * The Almanac's sections. Review counts what waits for the viewer (Learn's
- * reviews, proposed tasks and changed facts), as the Almanac's badge in the
- * app nav does.
+ * The Almanac's sections. Review holds what is the viewer's own (Learn's
+ * reviews, proposed tasks, changed facts and their agent's proposals) and
+ * counts it as the Almanac's badge in the app nav does; Care holds the
+ * Organization's, for its curators.
  */
 export function AlmanacTabs({
     canCurate = false,
@@ -47,7 +48,7 @@ export function AlmanacTabs({
                   {
                       key: "care" as const,
                       href: "/almanac/care",
-                      label: i18n("Care"),
+                      label: i18n("Organization care"),
                   },
               ]
             : []),

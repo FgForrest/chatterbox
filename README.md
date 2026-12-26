@@ -77,7 +77,7 @@ This repository builds on Riffado with features for people who work with their r
 
 - **The Almanac.** The people and things your recordings and mail mention (clients, projects, products, terms, places) with nicknames and facts. Import a list to start. Each folder shows the knowledge it feeds to transcription and Learn.
 - **Learn.** Reads a transcript or a mail against the Almanac and proposes speaker names, corrections of misheard names, new people and things, and facts, in the reviewer's language. Nothing changes until you review it. Corrections sit beside the original text and can always be undone; summaries, search and exports read the corrected text. Optionally automatic, with a second pass that fixes other misheard words.
-- **Curator tools.** A **Care** queue finds possible duplicates, conflicting facts, corrections pointing two ways and thin records in the Organization Almanac, and lists what each share added, so a curator can review it or undo it.
+- **Curator tools.** A **Organization care** queue finds possible duplicates, conflicting facts, corrections pointing two ways and thin records in the Organization Almanac, and lists what each share added, so a curator can review it or undo it.
 
 **For teams**
 

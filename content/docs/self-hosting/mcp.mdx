@@ -155,7 +155,7 @@ curator there, does not connect over MCP.
 | `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). |
 | `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
 
-The curator whose client sent a proposal decides it under **Almanac → Care →
+The curator whose client sent a proposal decides it under **Almanac → Organization care →
 Agent proposals**, change by change. Nobody else sees it until then; other
 curators see each change once it is applied. Merges and deletions are not
 selected at first. Each change is checked again when applied: if
@@ -171,11 +171,11 @@ since the proposal, it is not applied and is marked out of date.
   adopted gets that relation back with their facts.
 - Merging types of things moves every account's things to the type merged into
   and joins an account's things of the same name.
-- Merging people or things works as **Merge…** in Care does, up to ten records
+- Merging people or things works as **Merge…** in Organization care does, up to ten records
   into one: other names, facts, recordings and notes move to the record that
   stays. Where a relation keeps one value and the records state several, the
   proposal has to say which fact stays. Tasks assigned to merged people move
-  too, and with them the access to tasks assigned directly; Care says so before
+  too, and with them the access to tasks assigned directly; Organization care says so before
   a curator applies the merge.
 - Rejecting a thing deletes it as **Delete** on its page does, with everyone's
   facts, notes, nicknames and corrections about it. Its name, and the names of
@@ -183,9 +183,9 @@ since the proposal, it is not applied and is marked out of date.
   suggest the thing for the Organization again and sharing does not add it.
   Things members keep for themselves stay. Not applied if the thing gained a
   fact since the proposal; one with over 500 facts is refused. A curator can
-  allow it again in Care.
+  allow it again in Organization care.
 - A fact added or corrected counts as entered by hand by the person who applies
-  it. No recording or mail is quoted for it, and Care and Review say so. Facts
+  it. No recording or mail is quoted for it, and Organization care and Review say so. Facts
   about health, family, personality or performance are refused, as everywhere.
 - On a relation that keeps one value, a new fact makes the current one an earlier
   value, and deleting the current one makes the value before it current again.
@@ -221,7 +221,7 @@ since the proposal, it is not applied and is marked out of date.
   point at someone or something else are deleted. If the conflict changed since
   the proposal, nothing happens.
 - Mapping or creating a suggested relation also turns members' own relations of
-  that name into it, as deciding it in Review does.
+  that name into it, as deciding it in Organization care does.
 - One proposal cannot hold two changes about the same fact, nor a change about a
   record or relation that another of its changes merges or deletes.
 - What a proposal creates has a key or id only once it is applied
@@ -247,7 +247,7 @@ since the proposal, it is not applied and is marked out of date.
 
 What a proposal counts and shows is the Organization's own: members' private
 facts are never counted or named. At most 20 proposals wait at once. The
-Organization's full backup carries proposals with the other Care decisions; a
+Organization's full backup carries proposals with the other Organization care decisions; a
 restore brings them back as history, and a change nobody decided before the
 backup comes back out of date.
 
