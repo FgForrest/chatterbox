@@ -5,7 +5,7 @@ updated: 2026-12-27 00:10
 status: superseded
 kind: feature
 issues: []
-prs: [617, 618, 619]
+prs: [617, 618, 619, 621]
 areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/folders/private-folder-use.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: []
 superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
@@ -148,3 +148,4 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
 - **2026-12-23**: scope agreed with the maintainer.
 - **2026-12-26**: Review and Organization care split by whose the work is (#617), overview merged
   (#618), proposals implemented (#619).
+- **2026-12-27**: private folders added (#621).
