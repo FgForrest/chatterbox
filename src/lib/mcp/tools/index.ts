@@ -3,6 +3,7 @@ import { CURATION_TOOLS } from "@/lib/mcp/tools/curation";
 import { KNOWLEDGE_TOOLS } from "@/lib/mcp/tools/knowledge";
 import { MAIL_TOOLS } from "@/lib/mcp/tools/mail";
 import { MEETING_TOOLS } from "@/lib/mcp/tools/meetings";
+import { RECORDING_CARE_TOOLS } from "@/lib/mcp/tools/recording-care";
 import { RECORDING_TOOLS } from "@/lib/mcp/tools/recordings";
 import { getScreenshot } from "@/lib/mcp/tools/screenshots";
 import { SUMMARY_TOOLS } from "@/lib/mcp/tools/summaries";
@@ -14,6 +15,7 @@ export const ALL_TOOLS: readonly McpToolDef[] = [
     ...KNOWLEDGE_TOOLS,
     ...CURATION_TOOLS,
     ...RECORDING_TOOLS,
+    ...RECORDING_CARE_TOOLS,
     ...TRANSCRIPT_TOOLS,
     getScreenshot,
     ...SUMMARY_TOOLS,

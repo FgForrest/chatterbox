@@ -18,7 +18,7 @@ Server čte obsah a spravuje úkoly i programy schůzek podle stejných oprávn�
 
 ## Co server poskytuje
 
-Sedm oprávnění zpřístupňuje sedm oblastí. Volající vidí pouze povolené
+Osm oprávnění zpřístupňuje osm oblastí. Volající vidí pouze povolené
 nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 403 `insufficient_scope`; neznámý název vrátí "Unknown tool".
 
@@ -31,6 +31,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals` (jen lidem, nikdy servisnímu účtu) |
+| `recordings:organize` | `list_recording_care` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -71,7 +72,8 @@ Oprávnění se kombinují a některá pole vyžadují dvě:
   (`transcripts:read`, `summaries:read` nebo `tasks:read`), a e-maily jen s
   `mail:read`.
 - `tasks:write` zahrnuje `tasks:read` a `knowledge:curate` zahrnuje
-  `knowledge:read`.
+  `knowledge:read`. `recordings:organize` nezahrnuje nic, ale samo ukazuje
+  názvy, data a složky vlastních nahrávek daného člověka.
 
 Oprávnění nikdy nerozšiřuje rozsah již viděných dat: běžná pravidla aplikace Klepna
 vybírají řádky (viz [Co volající vidí](#what-callers-see)). Výjimkou je
@@ -281,6 +283,26 @@ se tu odmítne, a najednou čeká nejvýše 20 návrhů. Návrhy nese i vlastní
 záloha daného člověka v `knowledge/care-decisions.json`; obnova je vrátí jako
 historii.
 
+<span id="looking-after-recordings" />
+
+## Péče o nahrávky
+
+S oprávněním `recordings:organize` může AI klient projít nahrávky, které danému
+člověku patří:
+
+| Nástroj | Co řekne |
+| --- | --- |
+| `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované), nebo nahrávky jednoho druhu (`kind`) či přímo v jedné soukromé složce (`folder`) po 50 na stránku. |
+
+Důvody jsou `unfiled` (není v žádné složce), `no_transcript` (zvuk existuje, ale
+přepis nevznikl ani se nevytváří), `awaiting_review` (poznatky z Učení nebo
+navržené úkoly), `empty` (kratší než 10 sekund, nebo v ní téměř nic nezaznělo) a
+`possible_duplicate` (stejný zvuk, nebo dvě nahrávky ze stejného času; soubor nahraný
+bez vlastního data se porovnává jen podle zvuku).
+
+Nástroj pouze čte. Nikdy nezahrnuje nahrávky sdílené někým jiným, poštu ani
+schůzky a neumí nahrávku smazat, zkrátit její zvuk ani změnit, kdo ji vidí.
+
 <span id="meeting-agendas" />
 
 ## Programy schůzek
@@ -398,9 +420,9 @@ Lokální režim zachovává ruční postup s rolemi níže.
    `chatterbox-mcp` (hodnota `MCP_AUDIENCE`).
 2. **Client authentication:** vypnuto. Vypněte veškeré autentizační toky:
    do tohoto klienta se nikdo nepřihlašuje; nese pouze role.
-3. **Roles → Create role**, sedmkrát: `knowledge:read`,
+3. **Roles → Create role**, osmkrát: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`, `knowledge:curate`.
+   `mail:read`, `knowledge:curate`, `recordings:organize`.
 4. Přiřaďte role uživatelům či skupinám, kteří mohou danou oblast využívat
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -429,7 +451,7 @@ přístupovém logu.
 
 Token pak obsahuje role, které má uživatel **a zároveň** které povoluje účel klienta.
 Například poznámková aplikace, která má vyhledávat pouze v
-shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech sedm rolí.
+shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech osm rolí.
 
 </details>
 
@@ -555,7 +577,7 @@ konektorem i kontrolami.
 
 Účty nejsou nikdy vytvořeny z tokenu: člověk se musí nejdřív alespoň
 jednou přihlásit do aplikace Klepna, než jeho AI klient může server volat.
-Token bez kteréhokoliv ze sedmi oprávnění dostane 403 "This token carries no
+Token bez kteréhokoliv z osmi oprávnění dostane 403 "This token carries no
 Klepna MCP permission". Pozastavený účet, klient mimo `MCP_ALLOWED_CLIENTS`,
 servisní účet bez zapnuté Organizace, klient, kterého veřejný vstup
 neobsluhuje, a klient bez svého klíče konektoru dostanou 403
@@ -668,7 +690,7 @@ V obou režimech:
   `knowledge:read`.
 - Volání nástroje, který oprávnění tokenu nepokrývají, odpoví 403 s
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  Metadata zdroje uvádějí `openid` a sedm oprávnění v
+  Metadata zdroje uvádějí `openid` a osm oprávnění v
   `scopes_supported`; vytvořte rozsah oprávnění klienta s názvem každého
   oprávnění, takže klient, který o ně požádá, dostane ta, která mít smí,
   a zbytek realm odmítne (`invalid_scope`).
