@@ -41,6 +41,7 @@ import {
 } from "@/lib/folders/private-folder-use";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
 import { normalizeName } from "@/lib/knowledge/name-match";
+import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
 import { speakerKey } from "@/lib/knowledge/speaker-label-rules";
 import { cleanNewPersonName } from "@/lib/learn/new-record-names";
 import { isOrgAccount } from "@/lib/org/config";
@@ -76,6 +77,7 @@ import { answerRecordingSpeaker } from "@/lib/recordings/speaker-answer";
 import {
     answerKey,
     findQuote,
+    namedPeopleVisible,
     recordingsWaitingToBeShared,
     type SpeakerChange,
     type SpeakerCheckContext,
@@ -546,6 +548,11 @@ export async function proposeRecordingChanges(input: {
     });
     const recordingIds = recordingIdsOf(stored);
     const id = await db.transaction(async (tx) => {
+        // Deleting a person takes what is said of them out of proposals under
+        // this lock, so none is stored that names someone deleted meanwhile.
+        if (changes.some(({ op }) => op === "name_speaker")) {
+            await lockOrgPeopleShared(tx);
+        }
         // First, as deleting the account does: one proposal at a time, so the
         // limit below holds.
         await tx
@@ -567,6 +574,13 @@ export async function proposeRecordingChanges(input: {
             )
             .orderBy(asc(recordings.id))
             .for("share");
+        if (!(await namedPeopleVisible(tx, userId, changes))) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "The Almanac changed meanwhile; read it again and propose anew",
+                409,
+            );
+        }
         if (live.length !== recordingIds.length) {
             throw new AppError(
                 ErrorCode.CONFLICT,
@@ -883,6 +897,14 @@ async function viewsOf(
             : undefined;
         const id = "id" in person ? person.id : person.made;
         const known = id ? peopleNames.get(id) : undefined;
+        // One made as the person's own is made again for what the Organization has.
+        const isNew =
+            "name" in person &&
+            person.name !== "" &&
+            (!person.made ||
+                (open &&
+                    recording.inOrganization &&
+                    known?.organization === false));
         return {
             ...state,
             op: change.op,
@@ -896,12 +918,8 @@ async function viewsOf(
                 markedUnknown: answered?.unknown ?? false,
             },
             person: {
-                name:
-                    known?.name ??
-                    ("name" in person && !person.made
-                        ? person.name || null
-                        : null),
-                isNew: "name" in person && !person.made && person.name !== "",
+                name: isNew ? person.name : (known?.name ?? null),
+                isNew,
             },
             quote: change.quote
                 ? {

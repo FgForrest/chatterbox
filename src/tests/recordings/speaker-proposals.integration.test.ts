@@ -64,10 +64,19 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
 
 vi.mock("@/db", () => ({ db: dbProxy, sqlClient: null }));
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
+vi.mock("@/lib/auth-server", () => ({
+    requireApiSession: vi.fn(async () => ({
+        user: { id: "user-alice", email: "alice@example.test" },
+    })),
+}));
+vi.mock("@/lib/storage/factory", () => ({
+    createMediaStorage: () => ({ deleteFile: vi.fn(async () => {}) }),
+}));
 vi.mock("@/lib/folder-exports/jobs", () => ({
     enqueueExportPlansForUser: vi.fn().mockResolvedValue(undefined),
 }));
 
+import { DELETE } from "@/app/api/recordings/[id]/route";
 import { deleteTranscriptsForRecording } from "@/db/queries/retention";
 import {
     decryptJsonField,
@@ -77,6 +86,7 @@ import {
 } from "@/lib/encryption/fields";
 import { AppError } from "@/lib/errors";
 import { ensureRootFolders } from "@/lib/folders/folders";
+import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { deletePerson } from "@/lib/knowledge/people";
 import type { McpRole } from "@/lib/mcp/roles";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
@@ -95,6 +105,7 @@ import {
     attributeSpeaker,
     insertPerson,
     insertRecording,
+    insertTask,
     shareRecording,
     userCaller,
 } from "@/tests/mcp/fixtures";
@@ -500,6 +511,99 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
         ]);
     });
 
+    it("stores nothing about somebody deleted while it was checked", async () => {
+        const transcript = await talk("a");
+        const jitka = await insertPerson(db(), ALICE, JITKA);
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let locked = () => {};
+        const ready = new Promise<void>((resolve) => {
+            locked = resolve;
+        });
+        const deleting = db().transaction(async (tx) => {
+            await lockOrgPeople(tx as never);
+            locked();
+            await held;
+            await tx.delete(people).where(eq(people.id, jitka));
+        });
+        await ready;
+        const proposing = propose(name("a", transcript, { id: jitka })).then(
+            () => null,
+            (thrown: unknown) => thrown,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        await deleting;
+        expect(await proposing).toMatchObject({ statusCode: 409 });
+        expect(await db().select().from(recordingChangeProposals)).toEqual([]);
+    });
+
+    it("forgets what a person was called when it was proposed", async () => {
+        const transcript = await talk("a");
+        const { id } = await proposeRecordingChanges({
+            userId: ALICE,
+            clientId: null,
+            title: `Name ${JITKA}`,
+            changes: [name("a", transcript, { name: JITKA })],
+        });
+        await apply(id);
+        const [made] = await peopleCalled(JITKA);
+        await db()
+            .update(people)
+            .set({ displayName: encryptText("Hana Malá") })
+            .where(eq(people.id, made?.id ?? ""));
+        await deletePerson(ALICE, made?.id ?? "");
+        expect(await storedText()).not.toMatch(/Jitka/);
+    });
+
+    it("deletes a person beside a recording with a task of theirs", async () => {
+        const jitka = await insertPerson(db(), orgUserId, JITKA);
+        const ids = ["a", "b", "c", "d", "e", "f"];
+        for (const id of ids) {
+            const transcript = await talk(id);
+            await insertTask(db(), {
+                userId: ALICE,
+                recordingId: id,
+                text: "Call back",
+                assigneePersonId: jitka,
+            });
+            await propose(name(id, transcript, { id: jitka }));
+        }
+        await Promise.all([
+            deletePerson(orgUserId, jitka),
+            ...ids.map(async (id) => {
+                const response = await DELETE(
+                    new Request(`https://x.test/api/recordings/${id}`, {
+                        method: "DELETE",
+                    }),
+                    { params: Promise.resolve({ id }) },
+                );
+                expect(response.status).toBe(200);
+            }),
+        ]);
+        expect(await storedText()).not.toMatch(/Jitka/);
+    });
+
+    it("says that a person made privately is added to the Organization too", async () => {
+        const [a, b] = [await talk("a"), await talk("b")];
+        const id = await propose(
+            name("a", a, { name: JITKA }),
+            name("b", b, { name: JITKA }),
+        );
+        await apply(id, 0);
+        await shareRecording(db(), "b", orgUserId);
+        expect((await views())[1]?.person).toEqual({
+            name: JITKA,
+            isNew: true,
+        });
+        expect(await apply(id, 1)).toEqual(["applied"]);
+        expect(
+            (await peopleCalled(JITKA)).map(({ userId }) => userId).sort(),
+        ).toEqual([ALICE, orgUserId].sort());
+    });
+
     it("forgets a person of the Organization in everyone's proposals", async () => {
         const transcript = await talk("a");
         const jitka = await insertPerson(db(), orgUserId, JITKA);
@@ -575,7 +679,7 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
             quote: SAID,
         };
         const proposed = (await call("propose_recording_changes", {
-            title: "Name the speakers",
+            title: `Speaker 0 is ${JITKA}`,
             changes: [change],
         })) as { id: string; changes: unknown[] };
         expect(proposed.changes).toEqual([
@@ -618,7 +722,7 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
         const seen = JSON.stringify(
             await blind("list_recording_proposals", { state: "open" }),
         );
-        expect(seen).not.toMatch(/Jitka|speaker_0/);
+        expect(seen).not.toMatch(/Jitka|speaker_0|Speaker 0/);
         const decision = {
             proposal_id: proposed.id,
             decision: "apply",

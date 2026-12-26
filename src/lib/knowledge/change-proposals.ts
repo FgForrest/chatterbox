@@ -45,6 +45,7 @@ import {
     knowledgeRelationTypes,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import {
     decryptJsonField,
     decryptText,
@@ -3760,104 +3761,108 @@ export async function decideProposalChanges(
     for (const index of asked) {
         let replan: Iterable<string> | undefined;
         let corrected: CorrectedRecording | null | undefined;
-        const outcome = await db.transaction(async (tx) => {
-            if (decision === "apply") await lockOrgPeople(tx);
-            const [target] = await tx
-                .select({ ownerId: almanacChangeProposals.userId })
-                .from(almanacChangeProposals)
-                .where(
-                    and(
-                        eq(almanacChangeProposals.id, proposalId),
-                        eq(almanacChangeProposals.authorUserId, actorId),
-                    ),
-                )
-                .limit(1);
-            if (!target) throw proposalNotFound();
-            const ownerId = await requireAlmanacOf(actorId, target.ownerId);
-            const [row] = await tx
-                .select()
-                .from(almanacChangeProposals)
-                .where(
-                    and(
-                        eq(almanacChangeProposals.id, proposalId),
-                        eq(almanacChangeProposals.userId, ownerId),
-                        eq(almanacChangeProposals.authorUserId, actorId),
-                    ),
-                )
-                .for("update")
-                .limit(1);
-            if (!row) throw proposalNotFound();
-            const changes = readChanges(row.changes);
-            const stored = changes[index];
-            if (!stored) {
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "No such change in the proposal",
-                    400,
-                    { index },
-                );
-            }
-            const outcomes = readOutcomes(row.outcomes, changes.length);
-            const earlier = outcomes[index];
-            if (earlier) return earlier;
-            const now = new Date();
-            const at = now.toISOString();
-            let outcome: ChangeOutcome;
-            let rejectedName: string | undefined;
-            if (decision === "decline") {
-                outcome = { state: "declined", at, by: actorId };
-            } else if (
-                !isKnown(stored) ||
-                !takesOp(scopeOf(actorId, ownerId), stored.change.op)
-            ) {
-                throw new AppError(
-                    ErrorCode.INVALID_INPUT,
-                    "This version does not know the change; it can only be declined",
-                    400,
-                    { index },
-                );
-            } else {
-                if (stored.change.op === "reject_record") {
-                    const { record } = stored.change;
-                    const records = await recordsOf(tx, ownerId, [record]);
-                    rejectedName = records.get(record)?.name;
+        const outcome = await retryOnDeadlock(() =>
+            db.transaction(async (tx) => {
+                if (decision === "apply") await lockOrgPeople(tx);
+                const [target] = await tx
+                    .select({ ownerId: almanacChangeProposals.userId })
+                    .from(almanacChangeProposals)
+                    .where(
+                        and(
+                            eq(almanacChangeProposals.id, proposalId),
+                            eq(almanacChangeProposals.authorUserId, actorId),
+                        ),
+                    )
+                    .limit(1);
+                if (!target) throw proposalNotFound();
+                const ownerId = await requireAlmanacOf(actorId, target.ownerId);
+                const [row] = await tx
+                    .select()
+                    .from(almanacChangeProposals)
+                    .where(
+                        and(
+                            eq(almanacChangeProposals.id, proposalId),
+                            eq(almanacChangeProposals.userId, ownerId),
+                            eq(almanacChangeProposals.authorUserId, actorId),
+                        ),
+                    )
+                    .for("update")
+                    .limit(1);
+                if (!row) throw proposalNotFound();
+                const changes = readChanges(row.changes);
+                const stored = changes[index];
+                if (!stored) {
+                    throw new AppError(
+                        ErrorCode.INVALID_INPUT,
+                        "No such change in the proposal",
+                        400,
+                        { index },
+                    );
                 }
-                ({ outcome, replan, corrected } = await applyStoredChangeInTx(
-                    tx,
-                    ownerId,
-                    actorId,
-                    stored,
-                    at,
-                ));
-            }
-            outcome = { ...outcome, ...through };
-            outcomes[index] = outcome;
-            await tx
-                .update(almanacChangeProposals)
-                .set({
-                    // The thing is gone and its name remembered: history says it.
-                    ...(isKnown(stored) &&
-                    stored.change.op === "reject_record" &&
-                    outcome.state === "applied" &&
-                    rejectedName
-                        ? {
-                              changes: storedChanges(
-                                  changes.with(index, {
-                                      ...stored,
-                                      labels: {
-                                          [stored.change.record]: rejectedName,
-                                      },
-                                  }),
-                              ),
-                          }
-                        : {}),
-                    outcomes: storedOutcomes(outcomes),
-                    openChanges: outcomes.filter((entry) => !entry).length,
-                    updatedAt: now,
-                })
-                .where(eq(almanacChangeProposals.id, row.id));
-            return outcome;
-        });
+                const outcomes = readOutcomes(row.outcomes, changes.length);
+                const earlier = outcomes[index];
+                if (earlier) return earlier;
+                const now = new Date();
+                const at = now.toISOString();
+                let outcome: ChangeOutcome;
+                let rejectedName: string | undefined;
+                if (decision === "decline") {
+                    outcome = { state: "declined", at, by: actorId };
+                } else if (
+                    !isKnown(stored) ||
+                    !takesOp(scopeOf(actorId, ownerId), stored.change.op)
+                ) {
+                    throw new AppError(
+                        ErrorCode.INVALID_INPUT,
+                        "This version does not know the change; it can only be declined",
+                        400,
+                        { index },
+                    );
+                } else {
+                    if (stored.change.op === "reject_record") {
+                        const { record } = stored.change;
+                        const records = await recordsOf(tx, ownerId, [record]);
+                        rejectedName = records.get(record)?.name;
+                    }
+                    ({ outcome, replan, corrected } =
+                        await applyStoredChangeInTx(
+                            tx,
+                            ownerId,
+                            actorId,
+                            stored,
+                            at,
+                        ));
+                }
+                outcome = { ...outcome, ...through };
+                outcomes[index] = outcome;
+                await tx
+                    .update(almanacChangeProposals)
+                    .set({
+                        // The thing is gone and its name remembered: history says it.
+                        ...(isKnown(stored) &&
+                        stored.change.op === "reject_record" &&
+                        outcome.state === "applied" &&
+                        rejectedName
+                            ? {
+                                  changes: storedChanges(
+                                      changes.with(index, {
+                                          ...stored,
+                                          labels: {
+                                              [stored.change.record]:
+                                                  rejectedName,
+                                          },
+                                      }),
+                                  ),
+                              }
+                            : {}),
+                        outcomes: storedOutcomes(outcomes),
+                        openChanges: outcomes.filter((entry) => !entry).length,
+                        updatedAt: now,
+                    })
+                    .where(eq(almanacChangeProposals.id, row.id));
+                return outcome;
+            }),
+        );
         if (replan) await replanExports(replan);
         if (corrected) {
             await notifyItemChanged(corrected.recordingId);

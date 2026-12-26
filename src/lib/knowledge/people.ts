@@ -21,6 +21,7 @@ import {
     transcriptSpeakers,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { addFormerNameInTx } from "@/lib/knowledge/aliases";
@@ -995,10 +996,12 @@ export async function deletePerson(
     actorId: string,
     personId: string,
 ): Promise<void> {
-    await db.transaction(async (tx) => {
-        const scopes = await deletePersonInTx(tx, actorId, personId);
-        await bumpScopeInTx(tx, scopes);
-    });
+    await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            const scopes = await deletePersonInTx(tx, actorId, personId);
+            await bumpScopeInTx(tx, scopes);
+        }),
+    );
 }
 
 /**
@@ -1035,6 +1038,18 @@ export async function deletePersonInTx(
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    // In the order deleting a recording has: recording, its tasks, the proposals.
+    await tx
+        .select({ id: recordingTasks.id })
+        .from(recordingTasks)
+        .where(
+            inArray(
+                recordingTasks.assigneePersonId,
+                doomed.map((person) => person.id),
+            ),
+        )
+        .orderBy(recordingTasks.id)
+        .for("no key update");
     if (!becameThing) {
         await forgetPeopleInRecordingProposalsInTx(
             tx,

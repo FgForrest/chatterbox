@@ -18,6 +18,7 @@ import {
     transcriptCorrections,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
@@ -703,18 +704,20 @@ export async function undoShareAdditions(
     additionId?: string,
 ): Promise<ShareUndoResult> {
     const scope = await requireCareCurator(actorId);
-    return db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
-        await requireCareCurator(actorId);
-        const { result } = await undoShareAdditionsInTx(
-            tx,
-            scope,
-            actorId,
-            eventId,
-            additionId ? [additionId] : null,
-        );
-        return result;
-    });
+    return retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            await lockOrgPeople(tx);
+            await requireCareCurator(actorId);
+            const { result } = await undoShareAdditionsInTx(
+                tx,
+                scope,
+                actorId,
+                eventId,
+                additionId ? [additionId] : null,
+            );
+            return result;
+        }),
+    );
 }
 
 /**

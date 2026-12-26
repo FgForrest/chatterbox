@@ -111,7 +111,9 @@ functions take.
 - For a speaker: the Organization's people (shared), recording, transcript, then the proposal's row.
   Deleting a person takes the people's lock exclusively and the recordings naming them, then the
   proposals (`forgetPeopleInRecordingProposalsInTx`): of everyone for a person of the Organization, of the owner
-  for a private one. It removes the name, the quote and reasons that name them. Proposed titles stay, as titles do.
+  for a private one. Proposing a name takes the people's lock (shared) first and looks at the people
+  again, so nothing is stored about someone deleted meanwhile. Deleting a recording and deleting a person both lock recordings, tasks and then
+  proposals. It removes the name, the quote and reasons that name them. Proposed titles stay, as titles do.
 - What a proposal says of a speaker comes from a transcript, so a caller needs `transcripts:read` for it, also
   to read or decide a change made earlier.
 - A guard uses only its `tx`. It checks again that the folder is the person's own, below the root and

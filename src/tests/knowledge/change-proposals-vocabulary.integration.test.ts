@@ -33,6 +33,7 @@ import {
     people,
     personEmails,
     personNotes,
+    recordingChangeProposals,
     recordingFolders,
     transcriptSpeakers,
     userAccessStates,
@@ -147,6 +148,7 @@ import {
 } from "@/lib/knowledge/vocabulary";
 import type { McpRole } from "@/lib/mcp/roles";
 import { CURATION_TOOLS } from "@/lib/mcp/tools/curation";
+import { storedChanges } from "@/lib/recordings/change-proposal-store";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -1352,6 +1354,28 @@ describeWithDatabase(
                         },
                     ],
                 });
+                await db()
+                    .insert(recordingChangeProposals)
+                    .values({
+                        userId: MEMBER,
+                        title: encryptText("Speaker 1 is Hvězdička"),
+                        changes: storedChanges([
+                            {
+                                change: {
+                                    op: "name_speaker",
+                                    recording: "talk",
+                                    transcript: "transcript",
+                                    revision: 0,
+                                    label: "speaker_1",
+                                    person: { id: persons[0] },
+                                    quote: "Tady Hvězdička",
+                                    reason: null,
+                                },
+                            },
+                        ]),
+                        recordingIds: ["talk"],
+                        openChanges: 1,
+                    });
                 if (way === "folder") await undoShareAdditions(CURATOR, id);
                 else await apply((await propose([undo(id)])).id);
                 expect(await names()).toEqual([]);
@@ -1360,6 +1384,14 @@ describeWithDatabase(
                     .from(almanacChangeProposals)
                     .where(eq(almanacChangeProposals.id, about));
                 expect(decryptText(row?.title ?? "")).toBe("…");
+                const [talk] = await db()
+                    .select()
+                    .from(recordingChangeProposals);
+                expect(decryptText(talk?.title ?? "")).toBe("…");
+                expect(talk?.openChanges).toBe(0);
+                expect(
+                    JSON.stringify(decryptJsonField(talk?.changes)),
+                ).not.toContain("Hvězdička");
             });
 
             it("comes back from a backup with the restored ids, open changes out of date", async () => {

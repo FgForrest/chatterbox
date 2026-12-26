@@ -521,9 +521,13 @@ function outputOf(
     caller: McpCaller,
     proposal: RecordingProposalView,
 ): z.infer<typeof proposalOutput> {
+    // Its title and the other reasons may say who speaks as well.
+    const hides = proposal.changes.some((change) =>
+        hidesSpeaker(caller, change),
+    );
     return {
         id: proposal.id,
-        title: proposal.title,
+        title: hides ? NEEDS_TRANSCRIPTS : proposal.title,
         created_at: proposal.createdAt,
         url: proposalUrl(proposal.id),
         changes: proposal.changes.map((change) => ({
@@ -551,7 +555,7 @@ function outputOf(
                     ? speakerOf(change)
                     : null,
             folder: change.folder?.path ?? null,
-            reason: hidesSpeaker(caller, change) ? null : change.reason,
+            reason: hides ? null : change.reason,
             state: change.state,
             stale_reason: change.staleReason,
             decided_at: change.decidedAt,

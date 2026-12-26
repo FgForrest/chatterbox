@@ -68,6 +68,8 @@ export async function forgetPeopleInRecordingProposalsInTx(
                       known.has(normalizeName(person.name));
             if (!named) continue;
             about = true;
+            // What they were called then, should they be called otherwise now.
+            if ("name" in person && person.name) names.push(person.name);
             change.person = { name: "" };
             change.quote = "";
             change.reason = null;

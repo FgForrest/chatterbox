@@ -244,6 +244,35 @@ export async function visiblePeopleNames(
     );
 }
 
+/** Whether everyone a proposal names by id is still somebody the user sees. */
+export async function namedPeopleVisible(
+    executor: Executor,
+    userId: string,
+    changes: readonly RecordingChange[],
+): Promise<boolean> {
+    const ids = [
+        ...new Set(
+            changes.flatMap((change) =>
+                change.op === "name_speaker" && "id" in change.person
+                    ? change.person.id
+                    : [],
+            ),
+        ),
+    ];
+    if (ids.length === 0) return true;
+    const rows = await executor
+        .select({ id: people.id })
+        .from(people)
+        .where(
+            and(
+                inArray(people.id, ids),
+                visibleOwnerCondition(people.userId, userId),
+                isNull(people.mergedIntoId),
+            ),
+        );
+    return rows.length === ids.length;
+}
+
 /** The user's own recordings that wait to be shared with the Organization, among `ids`. */
 export async function recordingsWaitingToBeShared(
     userId: string,
