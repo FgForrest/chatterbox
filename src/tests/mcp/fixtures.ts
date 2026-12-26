@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
     people,
@@ -71,7 +71,7 @@ export async function insertRecording(
         startTime,
         endTime: new Date(startTime.getTime() + 60_000),
         filesize: 1000,
-        fileMd5: createHash("md5").update(id).digest("hex"),
+        fileMd5: randomUUID().replaceAll("-", ""),
         storageType: "local",
         storagePath: `${userId}/${id}.mp3`,
         plaudVersion: "1",
