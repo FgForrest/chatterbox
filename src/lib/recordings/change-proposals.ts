@@ -875,7 +875,8 @@ async function applyChange(
  * Apply or decline changes of a person's own proposal (404 for anyone
  * else's), one by one: one that cannot be applied does not stop the others,
  * and one decided already keeps what became of it, so sending the same
- * request again does nothing twice.
+ * request again does nothing twice. A change the proposal does not have is
+ * refused (400) before any is decided.
  */
 export async function decideRecordingChanges(
     userId: string,
@@ -886,7 +887,12 @@ export async function decideRecordingChanges(
 ): Promise<{ index: number; outcome: RecordingChangeOutcome }[]> {
     await requirePerson(userId);
     const decided: { index: number; outcome: RecordingChangeOutcome }[] = [];
-    for (const index of [...new Set(indexes)].sort((a, b) => a - b)) {
+    const asked = [...new Set(indexes)].sort((a, b) => a - b);
+    const last = asked.at(-1);
+    if (last !== undefined) {
+        await readChange(db, userId, proposalId, last, false);
+    }
+    for (const index of asked) {
         decided.push({
             index,
             outcome:

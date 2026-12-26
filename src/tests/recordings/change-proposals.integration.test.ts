@@ -588,6 +588,18 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
         }
     });
 
+    it("decides nothing when asked about a change the proposal does not have", async () => {
+        await record("a");
+        const id = await propose(file("a"));
+        for (const decision of ["apply", "decline"] as const) {
+            await expect(decide(id, decision, [0, 1])).rejects.toMatchObject({
+                statusCode: 400,
+            });
+        }
+        expect(await foldersOf("a")).toEqual([]);
+        expect(await openRecordingChangeCount(ALICE)).toBe(1);
+    });
+
     it("does not apply what is out of date", async () => {
         for (const id of ["a", "b", "c"]) await record(id);
         await addRecordingToFolder({
