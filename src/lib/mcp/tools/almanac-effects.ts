@@ -1,3 +1,4 @@
+import type { AlmanacAdditionKind } from "@/db/schema";
 import type { ChangeView, ShapeView } from "@/lib/knowledge/change-proposals";
 import type { RelationPageFact } from "@/lib/knowledge/fact-page";
 
@@ -40,11 +41,67 @@ function shapeText(shape: ShapeView): string {
     return `${names(shape.subjectTypes)} to ${objects}, ${shape.cardinality === "one" ? "one value at a time" : "several values"}`;
 }
 
+function updateLines(update: ChangeView["update"]): string[] {
+    const { name, type, description } = update ?? {};
+    const now = (from: string | null) => (from ? ` Now: ${from}` : "");
+    return [
+        ...(name ? [`New name: ${name.to}.${now(name.from)}`] : []),
+        ...(type
+            ? [`New type: ${type.to.label}.${now(type.from?.label ?? null)}`]
+            : []),
+        ...(description
+            ? [
+                  `${description.to ? `New description: ${description.to}` : "The description is removed."}${now(description.from)}`,
+              ]
+            : []),
+    ];
+}
+
+const ADDITIONS: Record<AlmanacAdditionKind, [one: string, many: string]> = {
+    person: ["person", "people"],
+    entity: ["thing", "things"],
+    fact: ["fact", "facts"],
+    correction: ["correction in a transcript", "corrections in transcripts"],
+    alias: ["other name", "other names"],
+    email: ["e-mail", "e-mails"],
+};
+
+/** What undoing a share takes: people and things by name, the rest only counted, since it may quote a recording or mail the client may not read. */
+function undoneAdditions(share: ChangeView["share"]): string {
+    const additions = share?.additions ?? [];
+    const total = share?.removed ?? 0;
+    if (additions.length === 0) return plural(total, "addition");
+    const parts: string[] = [];
+    for (const [kind, [one, many]] of Object.entries(ADDITIONS)) {
+        const of = additions.filter((addition) => addition.kind === kind);
+        if (of.length === 0) continue;
+        const names =
+            kind === "person" || kind === "entity"
+                ? of.flatMap(({ label }) => label ?? [])
+                : [];
+        parts.push(
+            `${plural(of.length, one, many)}${names.length > 0 ? ` (${names.join(", ")})` : ""}`,
+        );
+    }
+    if (total > additions.length) {
+        parts.push(`${total - additions.length} more`);
+    }
+    return parts.join(", ");
+}
+
+function relationShape(
+    relation: Pick<ShapeView, "subjectTypes" | "objectTypes">,
+    keepsOne: boolean,
+): string {
+    return shapeText({ ...relation, cardinality: keepsOne ? "one" : "many" });
+}
+
 /**
- * What applying an open change of the Almanac does, in sentences for an agent
- * to show the person before it asks for their consent: as much as the app
- * says beside the change and in its confirmation. `personal`: of the person's
- * own Almanac, where no other member is concerned.
+ * What applying an open change of the Almanac changes and does, in sentences
+ * for an agent to show the person before it asks for their consent: as much as
+ * the app says beside the change and in its confirmation, except what the
+ * client could not read by itself (addresses, titles of recordings and mail).
+ * `personal`: of the person's own Almanac, where no other member is concerned.
  */
 export function almanacChangeEffects(
     change: ChangeView,
@@ -62,6 +119,11 @@ export function almanacChangeEffects(
     switch (change.op) {
         case "merge_relations":
             return [
+                ...(change.into?.layer === "new"
+                    ? [
+                          `Makes the relation ${change.into.label}: ${relationShape(change.into, false)}.`,
+                      ]
+                    : []),
                 `Moves ${plural(facts, "fact")}; each keeps the old relation's name as its original wording, and the merged relations go.`,
                 ...members("Members' facts with these relations move too."),
                 FINAL,
@@ -69,7 +131,9 @@ export function almanacChangeEffects(
         case "reject_relation":
             return [
                 `Deletes the relation and ${plural(facts, "fact")} with it.`,
-                ...members("Members' facts with it are deleted too."),
+                ...members(
+                    "Members' facts with it are deleted too; a member whose own relation was adopted as this one gets it back, with their facts.",
+                ),
                 FINAL,
             ];
         case "merge_types":
@@ -108,7 +172,7 @@ export function almanacChangeEffects(
                 personal
                     ? "Its name is not remembered, so Learn may suggest it again."
                     : "Members' facts and notes about it are deleted too. Its name is remembered: neither Learn nor sharing adds it to the Organization again until a curator allows it.",
-                ...(change.alsoNamed && change.alsoNamed.length > 0
+                ...(!personal && change.alsoNamed && change.alsoNamed.length > 0
                     ? [
                           `Also remembered as rejected: ${change.alsoNamed.join(", ")}.`,
                       ]
@@ -122,7 +186,7 @@ export function almanacChangeEffects(
             return [
                 gone
                     ? `Deletes the person and ${plural(facts, "fact")} about them, with their nicknames, notes and the corrections in transcripts that link to them.`
-                    : "Makes it a thing of the same name. Its facts, nicknames, notes and corrections move along; as a person it is gone.",
+                    : `Makes it a thing of the same name${change.into?.type ? `, of the type ${change.into.type.label}` : ""}. Its facts, nicknames, notes and corrections move along; as a person it is gone, with its e-mail.`,
                 ...(usage?.recordings
                     ? [
                           `No longer the speaker in ${plural(usage.recordings, "recording")}.`,
@@ -137,15 +201,25 @@ export function almanacChangeEffects(
                 ...restored(),
                 ...members(
                     gone
-                        ? "Members' own facts, notes and nicknames about this person are deleted too."
-                        : "Members' own facts that do not fit are deleted.",
+                        ? "Members' own facts, notes and nicknames about this person are deleted too, and the person goes from their private recordings and tasks."
+                        : "Members' own facts, notes and nicknames move too; their facts that do not fit are deleted, and the record goes as a person from their private recordings and tasks.",
                 ),
+                ...(gone
+                    ? [
+                          "The name is not remembered, so Learn may suggest it again. What proposals said about this person is taken out of them.",
+                      ]
+                    : []),
                 FINAL,
             ];
         }
         case "set_email":
             return [
-                `The e-mail is now ${change.email?.from ?? "not set"} and becomes ${change.email?.to ?? "empty"}.`,
+                change.email?.to
+                    ? `The e-mail becomes ${change.email.to}.`
+                    : "The e-mail is removed.",
+                change.email?.from
+                    ? "The one set now is replaced; the app shows it."
+                    : "None is set now.",
                 ...(change.email?.account
                     ? [
                           personal
@@ -158,12 +232,22 @@ export function almanacChangeEffects(
             return [
                 "The name no longer stands for the record. Corrections already made in transcripts stay.",
             ];
-        case "revert_correction":
+        case "revert_correction": {
+            const { correction } = change;
+            if (!correction) {
+                return [
+                    "The correction is no longer there, or the person cannot open its recording.",
+                ];
+            }
+            const { heard, replacement, recording } = correction;
             return [
-                change.correction
-                    ? "The transcript reads as it was heard there again, and the misheard form this correction taught is forgotten."
-                    : "The correction is no longer there, or the person cannot open its recording.",
+                replacement
+                    ? `Recording ${recording.id} reads "${heard}" there again, not "${replacement}".`
+                    : `"${heard}" in recording ${recording.id} no longer points at anyone or anything.`,
+                "The misheard form this correction taught is forgotten.",
+                FINAL,
             ];
+        }
         case "add_fact":
             return [
                 "Counts as stated by hand by the person: no recording or mail is quoted for it.",
@@ -192,29 +276,43 @@ export function almanacChangeEffects(
                     "The conflict is no longer there or has changed since the proposal.",
                 ];
             }
-            return [
-                `Keeps ${list(true)}; not ${list(false)}.`,
-                change.conflict?.heard === undefined
-                    ? "The other values are kept as earlier ones."
-                    : `Corrections of "${change.conflict.heard}" pointing at the others are deleted.`,
-            ];
-        }
-        case "decide_suggestion":
-            return change.suggestion?.decision === "decline"
-                ? ["Members keep their own relations of this name."]
+            const stays = `Keeps ${list(true)}; not ${list(false)}.`;
+            return change.conflict?.heard === undefined
+                ? [stays, "The other values are kept as earlier ones."]
                 : [
-                      "Members' own relations of this name use this one from then on.",
+                      stays,
+                      `Corrections of "${change.conflict.heard}" pointing at the others are deleted.`,
                       FINAL,
                   ];
+        }
+        case "decide_suggestion": {
+            const { suggestion } = change;
+            if (suggestion?.decision === "decline") {
+                return [
+                    "Declines it. Members keep their own relations of this name.",
+                ];
+            }
+            const relation = suggestion?.relation?.label ?? "a relation";
+            return [
+                suggestion?.decision === "create"
+                    ? `Makes the relation ${relation}: ${relationShape(suggestion, suggestion.keepsOne)}.`
+                    : `Takes it to mean the relation ${relation}.`,
+                `Members' own relations of this name use ${relation} from then on.`,
+                FINAL,
+            ];
+        }
         case "reshape_relation":
             return [
+                ...(change.reshape?.from
+                    ? [`It now relates ${shapeText(change.reshape.from)}.`]
+                    : []),
                 ...(change.reshape
-                    ? [`It then relates ${shapeText(change.reshape.to)}.`]
+                    ? [`It will relate ${shapeText(change.reshape.to)}.`]
                     : []),
                 ...deleted(),
                 ...restored(),
                 ...members(
-                    "Members' own facts that do not fit are deleted too.",
+                    "Members' own facts that do not fit are deleted too, and where the relation keeps one value now, their older ones become earlier values.",
                 ),
                 FINAL,
             ];
@@ -224,17 +322,20 @@ export function almanacChangeEffects(
             ];
         case "undo_share_additions": {
             const { share } = change;
-            const labels = (share?.additions ?? []).map(({ label }) => label);
-            const more = (share?.removed ?? 0) - labels.length;
             const kept = (share?.kept ?? []).reduce(
                 (sum, { count }) => sum + count,
                 0,
             );
             return [
-                `Removes from the Organization's Almanac: ${labels.join("; ")}${more > 0 ? ` and ${more} more` : ""}.`,
+                ...(share?.sharedAt
+                    ? [
+                          `Of what ${share.sharer ?? "a member"} shared on ${share.sharedAt.slice(0, 10)}.`,
+                      ]
+                    : []),
+                `Removes from the Organization's Almanac: ${undoneAdditions(share)}. The app, and \`list_almanac_care\` for a recent share, list them.`,
                 ...(kept > 0
                     ? [
-                          `${plural(kept, "addition")} stay, as someone touched or uses them.`,
+                          `Leaves ${plural(kept, "addition")} that someone changed or uses, or that is gone already.`,
                       ]
                     : []),
                 "The recording or mail stays shared.",
@@ -246,15 +347,33 @@ export function almanacChangeEffects(
                 "A newer version of the app stored it; it can only be declined.",
             ];
         case "not_duplicates":
+            return [
+                "Both stay, and Organization care no longer offers them as duplicates.",
+            ];
         case "update_record":
+            return updateLines(change.update);
         case "add_name":
+            return [`Adds the other name "${change.name?.text ?? ""}".`];
         case "keep_type":
-        case "rename_type":
         case "keep_relation":
+            return ["Stays as it is, no longer marked as from a share."];
+        case "rename_type":
         case "rename_relation":
+            return [`It will be called ${change.label ?? ""}.`];
         case "create_relation":
+            return change.into
+                ? [
+                      `Relates ${relationShape(change.into, change.cardinality === "one")}.`,
+                  ]
+                : [];
         case "create_type":
+            return ["Makes a type of thing."];
         case "create_thing":
-            return [];
+            return [
+                `Makes a thing of the type ${change.into?.type?.label ?? "given"}.`,
+                ...(change.description
+                    ? [`Description: ${change.description}`]
+                    : []),
+            ];
     }
 }

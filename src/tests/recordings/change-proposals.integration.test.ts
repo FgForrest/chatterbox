@@ -1016,7 +1016,9 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
         await record("a");
         await record("b");
         const id = await propose(file("a"), rename("b", "New"));
-        await decide(id, "decline", [1]);
+        await decideRecordingChanges(ALICE, id, "decline", [1], {
+            via: "claude",
+        });
         const collected = await collectCareArchive({
             kind: "personal",
             userId: ALICE,
@@ -1040,7 +1042,7 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
                     state: "stale",
                     staleReason: "restored",
                 },
-                { state: "declined" },
+                { state: "declined", decidedVia: "claude" },
             ],
         });
         expect(await restoreMemberProposals(ALICE, parsed)).toMatchObject({

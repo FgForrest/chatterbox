@@ -5162,6 +5162,51 @@ describeWithDatabase(
                 ).not.toContain("Dvořáková");
             });
 
+            it("lets a member's agent apply a change to their own Almanac, and a backup keeps through which client", async () => {
+                const mine = await thing(MEMBER, "Apolo");
+                const receipt = await propose(MEMBER, [
+                    {
+                        op: "update_record",
+                        kind: "entity",
+                        record: mine,
+                        name: "Apollo",
+                        reason: "Typo",
+                    },
+                ]);
+                expect(
+                    await callTool(
+                        {
+                            ...userCaller(
+                                MEMBER,
+                                "member@example.test",
+                                ["knowledge:curate"],
+                                ORG,
+                            ),
+                            isCurator: false,
+                        } as McpCaller,
+                        "decide_almanac_changes",
+                        {
+                            proposal_id: receipt.id,
+                            decision: "apply",
+                            changes: [0],
+                            explicit_user_consent: true,
+                        },
+                    ),
+                ).toEqual({
+                    decided: [
+                        { index: 0, state: "applied", stale_reason: null },
+                    ],
+                    not_decided: [],
+                });
+                const archive = await collectCareArchive({
+                    kind: "personal",
+                    userId: MEMBER,
+                } as never);
+                expect(JSON.stringify(archive)).toContain(
+                    '"via":"test-client"',
+                );
+            });
+
             it("defaults to the caller's Almanac over MCP: a member's own, a curator's Organization", async () => {
                 const caller = (id: string, isCurator: boolean) => ({
                     ...userCaller(
@@ -5245,7 +5290,7 @@ describeWithDatabase(
                         ...curator,
                         isCurator: false,
                     }),
-                ).toHaveLength(3);
+                ).toHaveLength(4);
                 expect(
                     allowedTools(CURATION_TOOLS, {
                         kind: "service",

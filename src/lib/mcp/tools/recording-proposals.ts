@@ -13,6 +13,7 @@ import {
     decisionOutput,
     effectsOutput,
     UNNAMED_CLIENT,
+    UNREAD_EFFECTS,
 } from "@/lib/mcp/tools/deciding";
 import { isHarmlessRecordingChange } from "@/lib/recordings/change-consent";
 import {
@@ -208,15 +209,21 @@ const proposeChanges = defineTool({
                 proposal.id,
                 ...changes.map((change) => change.recording_id),
             );
+            // Stored already: an error now would have the agent send it twice.
+            const stored = await ownRecordingProposal(
+                caller.userId,
+                proposal.id,
+            ).catch(() => null);
             return {
                 id: proposal.id,
                 url: proposalUrl(proposal.id),
-                changes: (
-                    await ownRecordingProposal(caller.userId, proposal.id)
-                ).changes.map((change) => ({
-                    index: change.index,
-                    ...effectsOf(change),
-                })),
+                changes: changes.map((_, index) => {
+                    const change = stored?.changes[index];
+                    return {
+                        index,
+                        ...(change ? effectsOf(change) : UNREAD_EFFECTS),
+                    };
+                }),
             };
         } catch (error) {
             throw failure(error);

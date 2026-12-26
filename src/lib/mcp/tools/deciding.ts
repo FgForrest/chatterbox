@@ -41,9 +41,17 @@ export const effectsOutput = {
     effects: z
         .array(z.string())
         .describe(
-            "What applying it does beyond what the change itself says, for you to tell the person; empty when there is nothing more or it is decided.",
+            "What applying it does, for you to tell the person; empty once it is decided, or when there is nothing more to say than the change does.",
         ),
     needs_consent_to_effects: z.boolean(),
+};
+
+/** The effects of a change just stored, when they could not be read back. */
+export const UNREAD_EFFECTS = {
+    effects: [
+        "Could not be read now. The proposal is stored: do not send it again, list it to read what it does.",
+    ],
+    needs_consent_to_effects: true,
 };
 
 /** What every tool of this kind answers with. */
@@ -66,8 +74,10 @@ export const decisionOutput = {
             z.object({
                 index: z.number().int(),
                 because: z
-                    .enum(["needs_consent_to_effects", "failed"])
-                    .describe("`failed`: the app failed; try again."),
+                    .enum(["needs_consent_to_effects", "refused", "failed"])
+                    .describe(
+                        "`refused`: the person may not decide it, so do not try again; `failed`: the app failed, try again.",
+                    ),
                 effects: z.array(z.string()),
             }),
         )
@@ -79,6 +89,8 @@ export interface Decidable {
     index: number;
     open: boolean;
     needsConsent: boolean;
+    /** It can only be declined: a newer version stored it. */
+    unknown?: boolean;
     effects: string[];
 }
 
@@ -113,6 +125,17 @@ export async function decideWithConsent(
         );
     }
     const applying = input.decision === "apply";
+    const unknown = asked.filter((index) => {
+        const change = byIndex.get(index);
+        return change?.open && change.unknown;
+    });
+    if (applying && unknown.length > 0) {
+        throw new McpToolError(
+            "A newer version of the app stored these; they can only be declined. Nothing was decided",
+            "invalid",
+            { changes: unknown },
+        );
+    }
     const withEffects = input.explicit_consent_to_effects === true;
     const harmless = asked.filter((index) => {
         const change = byIndex.get(index);
@@ -132,7 +155,7 @@ export async function decideWithConsent(
     }[] = [];
     const notDecided: {
         index: number;
-        because: "needs_consent_to_effects" | "failed";
+        because: "needs_consent_to_effects" | "refused" | "failed";
         effects: string[];
     }[] = [];
     for (const index of asked) {
@@ -155,19 +178,18 @@ export async function decideWithConsent(
                 stale_reason: outcome.reason ?? null,
             });
         } catch (error) {
-            // Refused as a whole, as when they no longer curate.
-            if (
-                error instanceof AppError &&
-                error.statusCode < 500 &&
-                decided.length === 0
-            ) {
-                throw error;
-            }
+            const refused = error instanceof AppError && error.statusCode < 500;
+            // Nothing was decided yet: the call is refused as a whole.
+            if (refused && decided.length === 0) throw error;
             console.error("[mcp] a change was not decided", {
                 index,
                 error: error instanceof Error ? error.name : "unknown",
             });
-            notDecided.push({ index, because: "failed", effects });
+            notDecided.push({
+                index,
+                because: refused ? "refused" : "failed",
+                effects,
+            });
         }
     }
     return { decided, not_decided: notDecided };

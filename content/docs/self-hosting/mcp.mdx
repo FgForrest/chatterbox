@@ -288,9 +288,11 @@ with their `effects`, asks, and passes their answer on with
 - It names each change by its number; there is no way to decide all at once.
 - It has to state `explicit_user_consent: true`, that the person explicitly agreed
   to exactly this.
-- A change that deletes or merges something, cannot be undone, copies a recording
-  out of Chatterbox, or shows others a new title is marked
-  `needs_consent_to_effects`. It is applied only in a call of its own with
+- Whatever is more than a small correction or a new relation, type or thing is
+  marked `needs_consent_to_effects`: merges, deletions, changes to facts, e-mails,
+  conflicts and suggested relations, a name taken away, a rejected name allowed
+  again, copying a recording out of Chatterbox, and a new title where the person
+  wrote the present one or others see it. It is applied only in a call of its own with
   `explicit_consent_to_effects: true`. Without that it stays open and comes back
   with its effects as they are now. These are the changes that do not start
   selected in the app.

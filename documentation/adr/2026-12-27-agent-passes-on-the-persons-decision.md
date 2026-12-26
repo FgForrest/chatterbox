@@ -68,15 +68,18 @@ that is seen to happen, the changes that need consent to their effects go back t
   stays open and comes back with its present effects.
 - **What a change does** is told to the agent by `almanacChangeEffects` and `recordingChangeEffects`, in
   the answers of proposing, listing and deciding. They say what the app says beside the change; a
-  warning added to one belongs in the other. The Almanac's `switch` has no default, so a new
-  operation does not compile without its effects, and `isHarmlessChange` answers no for it.
+  warning added to one belongs in the other. What the client may not read by itself is left out:
+  the address a person has now, titles of recordings and mail, words a share
+  brought. The Almanac's `switch` has no default, so a new operation does not compile without its
+  effects, and `isHarmlessChange` answers no for it.
 - The deciding functions are those of the app, with every check. Every index is checked before the
   first change is decided.
 - `via` in a stored outcome is the client that passed the decision on. An older version drops it.
 
 ## Verification
 
-`src/tests/mcp/deciding.test.ts` covers the rules of consent; the PostgreSQL suites
+`src/tests/mcp/deciding.test.ts` covers the rules of consent, `src/tests/mcp/almanac-effects.test.ts`
+what the agent is told; the PostgreSQL suites
 `src/tests/knowledge/change-proposals.integration.test.ts` and
 `src/tests/recordings/change-proposals.integration.test.ts` run both tools.
 

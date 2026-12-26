@@ -295,8 +295,11 @@ nebo `decide_recording_changes`:
 - Každou změnu jmenuje jejím číslem; rozhodnout o všech naráz nejde.
 - Musí uvést `explicit_user_consent: true`, tedy že daný člověk výslovně
   souhlasil právě s tímto.
-- Změna, která něco maže nebo slučuje, nejde vrátit, zkopíruje nahrávku mimo
-  Klepnu nebo ukáže nový název ostatním, je označená `needs_consent_to_effects`.
+- Co je víc než drobná oprava nebo nový vztah, typ či věc, je označené
+  `needs_consent_to_effects`: sloučení, smazání, změny faktů, e-mailů, rozporů
+  a navržených vztahů, odebrání jména, povolení odmítnutého názvu, zkopírování
+  nahrávky mimo Klepnu a nový název tam, kde ten současný napsal sám daný člověk
+  nebo ho vidí ostatní.
   Provede se jen samostatným voláním s `explicit_consent_to_effects: true`. Bez něj
   zůstane čekat a vrátí se s aktuálními důsledky. Jsou to tytéž změny, které
   v aplikaci nejsou na začátku vybrané.

@@ -47,6 +47,7 @@ import {
     decisionOutput,
     effectsOutput,
     UNNAMED_CLIENT,
+    UNREAD_EFFECTS,
 } from "@/lib/mcp/tools/deciding";
 
 const PAGE = 10;
@@ -561,9 +562,12 @@ const proposeAlmanacChangesTool = defineTool({
                 changes: args.changes.map(proposedChange),
             });
             context.touched.push(receipt.id);
-            const { proposal } = await ownProposal(userId, receipt.id);
+            // Stored already: an error now would have the agent send it twice.
+            const stored = await ownProposal(userId, receipt.id).catch(
+                () => null,
+            );
             const effects = new Map(
-                proposal.changes.map((change) => [
+                stored?.proposal.changes.map((change) => [
                     change.index,
                     effectsOf(change, scope),
                 ]),
@@ -576,7 +580,7 @@ const proposeAlmanacChangesTool = defineTool({
                     index: change.index,
                     op: args.changes[change.index]?.op ?? "merge_relations",
                     org_facts: change.orgFacts,
-                    ...(effects.get(change.index) ?? NO_EFFECTS),
+                    ...(effects.get(change.index) ?? UNREAD_EFFECTS),
                 })),
                 members: scope === "org" ? MEMBERS : null,
             };
@@ -759,6 +763,7 @@ const decideAlmanacChanges = defineTool({
                     index: change.index,
                     open: change.state === "open",
                     needsConsent: !isHarmlessChange(change.op),
+                    unknown: change.op === "unknown",
                     effects: almanacChangeEffects(change, scope === "personal"),
                 })),
                 async (index) => {

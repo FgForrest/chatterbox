@@ -140,6 +140,45 @@ describe("deciding a proposal for a person", () => {
         ]);
     });
 
+    it("applies none when one of them can only be declined", async () => {
+        const decide = vi.fn(applied);
+        const known = [change(0, true), { ...change(1, true), unknown: true }];
+        await expect(
+            decideWithConsent(
+                {
+                    decision: "apply",
+                    changes: [0, 1],
+                    explicit_consent_to_effects: true,
+                },
+                known,
+                decide,
+            ),
+        ).rejects.toMatchObject({ details: { changes: [1] } });
+        expect(decide).not.toHaveBeenCalled();
+        await decideWithConsent(
+            { decision: "decline", changes: [1] },
+            known,
+            decide,
+        );
+        expect(decide).toHaveBeenCalledOnce();
+    });
+
+    it("tells a refusal after the first change from a failure", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const { decided, not_decided } = await decideWithConsent(
+            { decision: "apply", changes: [0, 1] },
+            [change(0), change(1)],
+            async (index) => {
+                if (index === 1) {
+                    throw new AppError(ErrorCode.FORBIDDEN, "No", 403);
+                }
+                return { state: "applied" };
+            },
+        );
+        expect(decided).toHaveLength(1);
+        expect(not_decided[0]?.because).toBe("refused");
+    });
+
     it("is refused as a whole when the person may not decide", async () => {
         const refusal = new AppError(ErrorCode.FORBIDDEN, "No", 403);
         await expect(
