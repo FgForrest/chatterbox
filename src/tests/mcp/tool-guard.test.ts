@@ -110,6 +110,26 @@ describe("the MCP tool registry", () => {
         }
     });
 
+    it("offers the care of recordings only to a person holding recordings:organize", () => {
+        const care = ALL_TOOLS.filter((tool) =>
+            tool.anyOf.includes("recordings:organize"),
+        );
+        expect(care.map((tool) => tool.name)).toEqual(["list_recording_care"]);
+        for (const tool of care) {
+            expect(tool.anyOf).toEqual(["recordings:organize"]);
+            expect(tool.available?.(everything)).toBe(true);
+            expect(
+                tool.available?.({
+                    kind: "service",
+                    subject: "service-sub",
+                    clientId: "bot",
+                    roles: new Set(MCP_PERMISSIONS),
+                    orgUserId: "user-org",
+                }),
+            ).toBe(false);
+        }
+    });
+
     it("offers an optional replacement note under the existing task write role", () => {
         const tool = ALL_TOOLS.find((tool) => tool.name === "update_task");
         if (!tool) throw new Error("missing update_task");

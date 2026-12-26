@@ -163,6 +163,16 @@ nastavení, oprávnění ani migrace.
   Návrh, který při aktualizaci ještě čeká, ostatním kurátorům zmizí, takže o
   čekajících návrzích rozhodněte před aktualizací.
 
+### Nahrávky přes MCP
+
+Vydání novější než 2026.46 přidává oprávnění MCP `recordings:organize`. S ním
+může AI klient [procházet vlastní nahrávky daného člověka](mcp#looking-after-recordings).
+Dokud ho nepřidáte, nemá ho nikdo: vytvořte roli u klienta chráněných zdrojů
+MCP, přiřaďte ji lidem a povolte ji klientovi. Pokud máte pro každé oprávnění
+rozsah klienta, vytvořte ho i pod tímto názvem. Bez této role se nic nemění.
+Zatím umožňuje jen číst. Pozdější vydání dovolí se stejnou rolí i navrhovat, kam
+nahrávky zařadit a jak je pojmenovat; návrhy pak daný člověk potvrdí v Klepně.
+
 <span id="backing-up-before-an-upgrade" />
 
 ## Zálohování před aktualizací

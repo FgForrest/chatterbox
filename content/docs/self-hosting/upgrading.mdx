@@ -155,6 +155,16 @@ setting, permission or migration.
   sent it. One still open at the upgrade disappears for the other curators, so
   decide them before you upgrade.
 
+### Recordings over MCP
+
+Releases after 2026.46 add the MCP permission `recordings:organize`. With it, an
+AI client can [look over a person's own recordings](mcp#looking-after-recordings).
+Nobody has it until you add it: create the role on the MCP resource client,
+assign it to people, and let the client carry it. With a client scope for each
+permission, create one of this name too. Without the role nothing changes.
+For now it only reads. A later release will let the same role propose how to file
+and name recordings, which the person then confirms in Chatterbox.
+
 ## Backing up before an upgrade
 
 Before upgrading, create a logical `pg_dump` of the Chatterbox database. Also back
