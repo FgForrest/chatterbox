@@ -342,13 +342,17 @@ Nahrávka, kterou mezitím někdo přejmenoval, nový název nedostane. Zařazen
 přesun se neprovedou, když je nahrávka mezitím jinde nebo je složka sdílená. Najednou čeká nejvýše 20 návrhů.
 
 Smazat lze jen složku, kterou nic nepoužívá: nejsou v ní nahrávky, pošta, schůzky
-ani podsložky a nemá úkoly, sdílení, export ani vlastní nastavení zpracování.
+ani podsložky a nemá úkoly, sdílení, export, vlastní nastavení zpracování ani e-mailovou
+adresu, na kterou už něco přišlo, která byla změněna nebo má tajnou adresu.
 `list_recording_care` takové složky označuje `unused`. Návrh může složku také
 nejdřív vyprázdnit, tedy přesunout z ní nahrávky a podsložky, a smazat ji
-nakonec; tak se spojují dvě složky. Pokud v ní ve chvíli mazání něco je, zůstane.
+nakonec; tak se spojují dvě složky. Dokud tyto změny nejsou provedené, smazání čeká
+(`waits_for_others`), proto je proveďte jako první. Pokud v ní ve chvíli mazání
+je něco jiného, zůstane.
 Smazáním složky natrvalo zaniká její e-mailová adresa. Název, který už na stejném
 místě má jiná složka, se odmítne. Přesun složky do exportované složky nebo z ní
-mění, co export kopíruje, a `effects` to uvádí.
+mění, co export kopíruje, a `effects` to uvádí. Na to, co se do složky zařadí později,
+platí nastavení zpracování z nového místa, pokud nemá vlastní.
 
 Nástroje nikdy nezahrnují nahrávky sdílené někým jiným, poštu ani schůzky.
 Neumějí nahrávku smazat, zkrátit její zvuk ani změnit, kdo ji vidí, proto odmítnou

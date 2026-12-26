@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { db } from "@/db";
 import {
     chatterItems,
@@ -6,6 +7,8 @@ import {
     folderExportConfigurations,
     folderShares,
     itemShares,
+    mailAddresses,
+    meetingAgendas,
     receivedFolderAttachments,
     recordingFolderAssignments,
     recordingFolders,
@@ -20,14 +23,16 @@ export interface PrivateFolderUse {
     items: string[];
     /** Folders directly in it, of the owner's own. */
     subfolders: string[];
-    /** Anything else that points at it: tasks, an export, a share, settings of its own, a running recording, what others shared. */
+    /** Anything else that points at it: tasks, an export, a share, settings of its own, a mail address someone uses or set up, a running recording, what others shared. */
     other: boolean;
 }
 
 /**
  * What each of a person's private folders holds or is used for, by folder.
- * Its mail address is not counted: every folder has one. Deleted items are
- * not either. The caller has checked whose the folders are.
+ * The mail address every folder is given counts only once mail came to it, it
+ * was changed or a secret one extends it. Deleted items do not count, nor does
+ * the placement a meeting keeps after it was joined to a recording
+ * ({@link keepJoinedMeetingPlacementsInTx}). The caller has checked whose the folders are.
  */
 export async function privateFolderUse(
     executor: Pick<typeof db, "select">,
@@ -42,6 +47,7 @@ export async function privateFolderUse(
     );
     if (use.size === 0) return use;
     const ids = [...use.keys()];
+    const secret = alias(mailAddresses, "secret");
     const [items, subfolders, ...others] = await Promise.all([
         executor
             .select({
@@ -114,6 +120,27 @@ export async function privateFolderUse(
             .select({ folderId: receivedFolderAttachments.parentId })
             .from(receivedFolderAttachments)
             .where(inArray(receivedFolderAttachments.parentId, ids)),
+        executor
+            .select({ folderId: mailAddresses.folderId })
+            .from(mailAddresses)
+            .leftJoin(
+                secret,
+                and(
+                    eq(secret.baseAddressId, mailAddresses.id),
+                    ne(secret.status, "blocked"),
+                ),
+            )
+            .where(
+                and(
+                    inArray(mailAddresses.folderId, ids),
+                    ne(mailAddresses.status, "blocked"),
+                    or(
+                        eq(mailAddresses.primary, false),
+                        isNotNull(mailAddresses.lastReceivedAt),
+                        isNotNull(secret.id),
+                    ),
+                ),
+            ),
     ]);
     for (const { folderId, id } of items) use.get(folderId)?.items.push(id);
     for (const { folderId, id } of subfolders) {
@@ -134,4 +161,48 @@ export function isUnusedFolder(use: PrivateFolderUse | undefined): boolean {
         use.subfolders.length === 0 &&
         !use.other
     );
+}
+
+/**
+ * Before a folder goes: a meeting joined to a recording keeps its own
+ * placement for when it is separated again, so put it where the recording is
+ * by now, in the person's private folders.
+ */
+export async function keepJoinedMeetingPlacementsInTx(
+    tx: Pick<typeof db, "select" | "insert">,
+    userId: string,
+    folderId: string,
+): Promise<void> {
+    const own = alias(recordingFolderAssignments, "own");
+    const placements = await tx
+        .select({
+            itemId: own.itemId,
+            folderId: recordingFolders.id,
+        })
+        .from(own)
+        .innerJoin(meetingAgendas, eq(meetingAgendas.meetingItemId, own.itemId))
+        .innerJoin(
+            recordingFolderAssignments,
+            eq(
+                recordingFolderAssignments.itemId,
+                meetingAgendas.recordingItemId,
+            ),
+        )
+        .innerJoin(
+            recordingFolders,
+            eq(recordingFolders.id, recordingFolderAssignments.folderId),
+        )
+        .where(
+            and(
+                eq(own.folderId, folderId),
+                eq(own.userId, userId),
+                eq(recordingFolders.userId, userId),
+                ne(recordingFolders.id, folderId),
+            ),
+        );
+    if (placements.length === 0) return;
+    await tx
+        .insert(recordingFolderAssignments)
+        .values(placements.map((placement) => ({ ...placement, userId })))
+        .onConflictDoNothing();
 }

@@ -179,6 +179,28 @@ describe("deciding a proposal for a person", () => {
         expect(not_decided[0]?.because).toBe("refused");
     });
 
+    it("decides last what comes last, and says what waits for others or for another try", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const asked: number[] = [];
+        const { not_decided } = await decideWithConsent(
+            { decision: "apply", changes: [0, 1, 2] },
+            [{ ...change(0), last: true }, change(1), change(2)],
+            async (index) => {
+                asked.push(index);
+                throw new AppError(ErrorCode.CONFLICT, "Later", 409, {
+                    retryable: true,
+                    ...(index === 0 ? { waitsFor: "other_changes" } : {}),
+                });
+            },
+        );
+        expect(asked).toEqual([1, 2, 0]);
+        expect(not_decided.map(({ because }) => because)).toEqual([
+            "failed",
+            "failed",
+            "waits_for_others",
+        ]);
+    });
+
     it("is refused as a whole when the person may not decide", async () => {
         const refusal = new AppError(ErrorCode.FORBIDDEN, "No", 403);
         await expect(

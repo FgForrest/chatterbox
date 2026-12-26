@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { Button } from "@/components/ui/button";
-import { getApiErrorMessage } from "@/lib/api-errors";
+import { parseApiError } from "@/lib/api-errors";
 import { formatDurationMs } from "@/lib/format-duration";
 import { itemDetailHref } from "@/lib/item-detail";
 import {
@@ -163,12 +163,19 @@ function ProposalCard({
                     }),
                 },
             );
-            if (!response.ok) {
-                throw new Error(await getApiErrorMessage(response, failed));
+            let decided: { index: number; outcome: RecordingChangeOutcome }[] =
+                [];
+            if (response.ok) {
+                ({ decided } = (await response.json()) as {
+                    decided: typeof decided;
+                });
+            } else {
+                const { error, details } = await parseApiError(response);
+                // None could be decided right now; they all still wait.
+                if (details?.retryable !== true) {
+                    throw new Error(error || failed);
+                }
             }
-            const { decided } = (await response.json()) as {
-                decided: { index: number; outcome: RecordingChangeOutcome }[];
-            };
             const outcomes = new Map(
                 decided.map(({ index, outcome }) => [index, outcome]),
             );
@@ -191,6 +198,7 @@ function ProposalCard({
             const applied = count("applied");
             const declined = count("declined");
             const stale = count("stale");
+            const waiting = chosen.length - decided.length;
             if (applied > 0) {
                 toast.success(
                     i18n(
@@ -212,6 +220,14 @@ function ProposalCard({
                     i18n(
                         "{count, plural, one {# change was out of date and not applied} other {# changes were out of date and not applied}}.",
                         { count: stale },
+                    ),
+                );
+            }
+            if (waiting > 0) {
+                toast.warning(
+                    i18n(
+                        "{count, plural, one {# change still waits} other {# changes still wait}}: it could not be applied now, or another change comes first.",
+                        { count: waiting },
                     ),
                 );
             }
@@ -476,41 +492,46 @@ function FolderRow({
             ? i18n("Move into {folder}", { folder: folder.path.join(" / ") })
             : i18n("Move to the top of your private folders");
     }
-    const notes = open
-        ? [
-              op === "delete_folder" &&
-                  (subject.inUse
-                      ? i18n(
-                            "Something is in the folder or uses it now. It will be deleted only once it is empty and unused.",
-                        )
-                      : i18n("The folder is empty.")),
-              op === "delete_folder" &&
-                  i18n(
-                      "Its e-mail address stops working for good. This cannot be undone.",
-                  ),
-              op === "rename_folder" &&
-                  subject.sharedWithPeople &&
-                  i18n("People you share it with may see the new name."),
-              op === "rename_folder" &&
-                  subject.exported &&
-                  i18n("It is exported: its copies move to the new name."),
-              op === "move_folder" && i18n("Everything in it moves along."),
-              folder?.isNew && i18n("The folder will be created."),
-              change.startsExport &&
-                  i18n(
-                      "It goes into an exported folder, so what is in it is copied out of the app.",
-                  ),
-              change.endsExport &&
-                  i18n(
-                      "It leaves an exported folder, so that export stops covering it.",
-                  ),
-              op === "move_folder" &&
-                  subject.exported &&
-                  !change.startsExport &&
-                  !change.endsExport &&
-                  i18n("It is exported: its copies move along."),
-          ].filter((note) => typeof note === "string")
-        : [];
+    function shownNotes(): string[] {
+        if (!open) return [];
+        if (!subject.path) return [i18n("The folder no longer exists.")];
+        return [
+            op === "delete_folder" &&
+                (subject.inUse
+                    ? i18n(
+                          "Something is in the folder or uses it now, so it cannot be deleted yet. First apply the changes that move it out.",
+                      )
+                    : i18n("The folder is empty.")),
+            op === "delete_folder" &&
+                i18n(
+                    "Its e-mail address stops working for good. This cannot be undone.",
+                ),
+            op === "rename_folder" &&
+                subject.sharedWithPeople &&
+                i18n("People you share it with may see the new name."),
+            op === "rename_folder" &&
+                subject.exported &&
+                i18n("It is exported: its copies move to the new name."),
+            op === "move_folder" &&
+                i18n(
+                    "Everything in it moves along. Processing settings of the new place apply to what is filed in it later, unless it has its own.",
+                ),
+            folder?.isNew && i18n("The folder will be created."),
+            change.startsExport &&
+                i18n(
+                    "It goes into an exported folder, so what is in it is copied out of the app.",
+                ),
+            change.endsExport &&
+                i18n(
+                    "It leaves an exported folder, so that export stops covering it.",
+                ),
+            op === "move_folder" &&
+                subject.exported &&
+                !change.startsExport &&
+                !change.endsExport &&
+                i18n("It is exported: its copies move along."),
+        ].filter((note) => typeof note === "string");
+    }
     function staleText(): string {
         switch (change.staleReason) {
             case "conflict":
@@ -542,7 +563,7 @@ function FolderRow({
             ]
                 .filter(Boolean)
                 .join(", ")}
-            notes={notes}
+            notes={shownNotes()}
             staleText={staleText()}
         />
     );

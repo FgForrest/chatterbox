@@ -4,6 +4,9 @@ import type {
     RecordingChangeView,
 } from "@/lib/recordings/change-proposals";
 
+/** `details.waitsFor` of the refusal to decide a change that others of its proposal come before; it stays open. */
+export const WAITS_FOR_OTHERS = "other_changes";
+
 type Shown =
     | Pick<ItemChangeView, "op" | "recording" | "folder">
     | Pick<FolderChangeView, "op" | "subject" | "folder" | "startsExport">;

@@ -115,6 +115,8 @@ Než zvolíte **Provést vybrané**, podívejte se, co je u změny uvedeno:
 - **Zařazením se může spustit její zpracování**: nová nahrávka čeká se zpracováním na zařazení do složky.
 - **Nahrávky z této složky se exportují mimo aplikaci**: kopie opustí aplikaci. Taková změna není na začátku vybraná.
 - **Složka se vytvoří**: složka toho jména zatím neexistuje.
+- **Smazat složku**: na začátku není nikdy vybrané a e-mailová adresa složky přestane natrvalo fungovat. Pokud stejný návrh ze složky nejdřív něco přesouvá, proveďte nejdřív to.
+- **Složka se exportuje**: přejmenováním nebo přesunem takové složky se změní i její kopie mimo aplikaci, proto změna není na začátku vybraná. Stejně tak přejmenování složky, kterou sdílíte, protože nový název mohou vidět ostatní.
 - Nový název není na začátku vybraný, když jste ten současný zadali sami nebo když název nahrávky vidí Organizace či lidé, se kterými ji sdílíte.
 
 Pokud jste nahrávku mezitím přejmenovali, nový název nedostane. Pokud jste ji zařadili jinam nebo jste složku s někým sdíleli, nezařadí se ani nepřesune. U změny je pak uvedeno proč. Agent takto nemůže nahrávku smazat, změnit její zvuk ani to, kdo ji může otevřít.

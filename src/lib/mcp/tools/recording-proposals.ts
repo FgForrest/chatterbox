@@ -166,7 +166,7 @@ function folderChangeEffects(change: FolderChangeView): string[] {
     if (op === "delete_folder") {
         return [
             subject.inUse
-                ? "Something is in the folder or uses it now; it is deleted only once nothing is and does."
+                ? "Something is in the folder or uses it now, so it cannot be deleted yet. Apply what moves it out first, in a call before this one."
                 : "Nothing is in the folder.",
             "Its e-mail address stops working for good. This cannot be undone.",
         ];
@@ -187,7 +187,7 @@ function folderChangeEffects(change: FolderChangeView): string[] {
         ];
     }
     return [
-        "What is in it, subfolders included, moves along.",
+        "What is in it, subfolders included, moves along. Processing settings of the new place apply to what is filed in it later, unless it has its own.",
         ...(folder.isNew
             ? ["Makes the folder it goes into, which is new."]
             : []),

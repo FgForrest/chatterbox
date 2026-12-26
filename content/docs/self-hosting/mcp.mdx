@@ -334,13 +334,16 @@ meanwhile. A recording is not filed or moved when it is elsewhere by now, or whe
 the folder is shared. At most 20 proposals wait at once.
 
 Only a folder that nothing uses can be deleted: no recordings, mail, meetings or
-subfolders in it, no tasks, share, export or processing settings of its own.
+subfolders in it, no tasks, share, export or processing settings of its own, and no mail address that
+received mail, was changed or has a secret one.
 `list_recording_care` marks such folders `unused`. A proposal may also empty a
 folder first, by moving out its recordings and subfolders, and delete it last;
-that is how two folders are joined. If anything is in the folder by the time it
+that is how two folders are joined. Until those changes are applied, the deletion
+waits (`waits_for_others`), so apply them first. If anything else is in the folder by the time it
 would be deleted, it stays. Deleting a folder ends its e-mail address for good.
 A name another folder in the same place has is refused. Moving a folder into or
-out of an exported one changes what the export copies, and `effects` says so.
+out of an exported one changes what the export copies, and `effects` says so. Processing settings of the new
+place apply to what is filed in the folder later, unless it has its own.
 
 The tools never cover recordings shared by others, mail or meetings. They cannot
 delete a recording, cut its audio or change who sees it, so filing into folders shared with

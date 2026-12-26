@@ -35,6 +35,7 @@ import {
 import { descendantFolderIds } from "@/lib/folders/hierarchy";
 import {
     isUnusedFolder,
+    keepJoinedMeetingPlacementsInTx,
     type PrivateFolderUse,
     privateFolderUse,
 } from "@/lib/folders/private-folder-use";
@@ -45,6 +46,7 @@ import {
     type PrivateFolder,
     privateFolders,
 } from "@/lib/recordings/care";
+import { WAITS_FOR_OTHERS } from "@/lib/recordings/change-consent";
 import {
     type FilingTarget,
     type FolderChange,
@@ -214,7 +216,7 @@ function inUseProblem(
     if (items === 0 && folders === 0 && !held.other) return null;
     return {
         reason: "folder_in_use",
-        message: `Only a folder nothing uses can be deleted; ${folderId} still has ${items} items (recordings, mail or meetings) and ${folders} subfolders${held.other ? ", and tasks, an export, a share, settings of its own or what others shared" : ""} after this proposal. Move out its recordings and subfolders in the same proposal, subfolders to delete before it; the rest the person does in the app`,
+        message: `Only a folder nothing uses can be deleted; ${folderId} still has ${items} items (recordings, mail or meetings) and ${folders} subfolders${held.other ? ", and tasks, an export, a share, settings of its own, a mail address in use or what others shared" : ""} after this proposal. Move out its recordings and subfolders in the same proposal, subfolders to delete before it; the rest the person does in the app`,
     };
 }
 
@@ -903,10 +905,40 @@ export async function openRecordingChangeCount(
     return row?.open ?? 0;
 }
 
+/** A refusal that says to try again: the tree is busy, or another change comes first. */
+function isRetryable(error: unknown): error is AppError {
+    return error instanceof AppError && error.details?.retryable === true;
+}
+
 /** Ends an apply under its locks: the change was decided meanwhile, or no longer fits. */
 class NotApplied extends Error {
     constructor(readonly outcome: RecordingChangeOutcome) {
         super("The change was not applied");
+    }
+}
+
+/** Refuse to delete a folder that another open change of its proposal is yet to empty: decided now, the deletion would be lost. */
+function assertNotEmptiedLater(
+    { changes, outcomes }: OpenProposal,
+    index: number,
+): void {
+    const change = changes[index]?.change;
+    if (change?.op !== "delete_folder") return;
+    const waits = changes.some((other, at) => {
+        if (at === index || outcomes[at]) return false;
+        return isFolderChange(other.change)
+            ? other.change.op !== "rename_folder" &&
+                  other.was?.parent === change.subject
+            : other.change.op === "move" &&
+                  other.change.from === change.subject;
+    });
+    if (waits) {
+        throw new AppError(
+            ErrorCode.CONFLICT,
+            "The folder is not empty yet; apply the changes that move out what is in it first",
+            409,
+            { retryable: true, waitsFor: WAITS_FOR_OTHERS },
+        );
     }
 }
 
@@ -1142,6 +1174,7 @@ async function applyChange(
                 : null;
         // Before a folder is made for nothing; the guard decides.
         const stale = await staleness(db, userId, stored, known);
+        if (stale === "not_empty") assertNotEmptiedLater(proposal, index);
         if (stale) throw new NotApplied(outcomeNow("stale", stale));
         const guarded = (folderId: string | null) => async (tx: Tx) => {
             const current = await readChange(
@@ -1154,6 +1187,7 @@ async function applyChange(
             const decided = current.outcomes[index];
             if (decided) throw new NotApplied(decided);
             const stale = await staleness(tx, userId, current.stored, folderId);
+            if (stale === "not_empty") assertNotEmptiedLater(current, index);
             if (stale) throw new NotApplied(outcomeNow("stale", stale));
             await writeOutcomeInTx(tx, userId, current, index, applied);
             written = true;
@@ -1182,7 +1216,14 @@ async function applyChange(
         if (change.op === "delete_folder") {
             await deleteFolder(userId, change.subject, {
                 origin,
-                guard: guarded(null),
+                guard: async (tx) => {
+                    await guarded(null)(tx);
+                    await keepJoinedMeetingPlacementsInTx(
+                        tx,
+                        userId,
+                        change.subject,
+                    );
+                },
             });
             return applied;
         }
@@ -1240,7 +1281,7 @@ async function applyChange(
             isUniqueViolation(error) ||
             (error instanceof AppError &&
                 error.statusCode < 500 &&
-                error.details?.retryable !== true)
+                !isRetryable(error))
         ) {
             return settle(
                 userId,
@@ -1255,7 +1296,9 @@ async function applyChange(
 
 /**
  * Apply or decline changes of a person's own proposal (404 for anyone
- * else's), one by one, folders to delete last: one that cannot be applied does not stop the others,
+ * else's), one by one, folders to delete last. One that cannot be decided
+ * right now stays open and is left out of the answer, or thrown when none was
+ * decided: one that cannot be applied does not stop the others,
  * and one decided already keeps what became of it, so sending the same
  * request again does nothing twice. A change the proposal does not have is
  * refused (400) before any is decided.
@@ -1284,18 +1327,25 @@ export async function decideRecordingChanges(
         // Once what the others move out has left the folder.
         asked.sort((a, b) => deletes(a) - deletes(b) || a - b);
     }
+    let waiting: AppError | null = null;
     for (const index of asked) {
-        decided.push({
-            index,
-            outcome:
-                decision === "apply"
-                    ? await applyChange(userId, proposalId, index, through)
-                    : await settle(userId, proposalId, index, {
-                          ...outcomeNow("declined"),
-                          ...viaOf(through.via),
-                      }),
-        });
+        try {
+            decided.push({
+                index,
+                outcome:
+                    decision === "apply"
+                        ? await applyChange(userId, proposalId, index, through)
+                        : await settle(userId, proposalId, index, {
+                              ...outcomeNow("declined"),
+                              ...viaOf(through.via),
+                          }),
+            });
+        } catch (error) {
+            if (!isRetryable(error)) throw error;
+            waiting ??= error;
+        }
     }
+    if (waiting && decided.length === 0) throw waiting;
     return decided;
 }
 

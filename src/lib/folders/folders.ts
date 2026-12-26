@@ -1247,33 +1247,40 @@ export async function renameFolder(input: {
         throw staleFolder();
     }
 
-    const current = and(
-        eq(recordingFolders.id, target.folder.id),
-        eq(recordingFolders.userId, target.ownerId),
-        eq(recordingFolders.version, target.folder.version),
-    );
-    const updated = await db.transaction(async (tx) => {
+    const rename = async (tx: Tx) => {
+        let { version } = target.folder;
         if (input.guard) {
-            await tx
-                .select({ id: recordingFolders.id })
+            const [locked] = await tx
+                .select({ version: recordingFolders.version })
                 .from(recordingFolders)
                 .where(eq(recordingFolders.id, target.folder.id))
                 .for("update");
+            if (!locked) throw folderNotFound();
             await input.guard(tx);
+            // The guard says whether it is still the folder that was meant.
+            version = locked.version;
         }
         const [row] = await tx
             .update(recordingFolders)
             .set({
                 name: encryptText(name),
                 nameHash: lookupHash(name),
-                version: target.folder.version + 1,
+                version: version + 1,
                 updatedAt: new Date(),
             })
-            .where(current)
+            .where(
+                and(
+                    eq(recordingFolders.id, target.folder.id),
+                    eq(recordingFolders.userId, target.ownerId),
+                    eq(recordingFolders.version, version),
+                ),
+            )
             .returning(folderColumns);
         if (!row) throw staleFolder();
         return row;
-    });
+    };
+    // A guarded move of the same folder locks its row after the guard's.
+    const updated = await retryOnDeadlock(() => db.transaction(rename));
 
     if (target.scope === "org") {
         await orgTreeChanged(

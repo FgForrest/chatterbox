@@ -25,6 +25,8 @@ import {
     folderShares,
     itemProcessing,
     itemShares,
+    mailAddresses,
+    meetingAgendas,
     recordingChangeProposals,
     recordingFolderAssignments,
     recordingFolders,
@@ -304,6 +306,7 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
     }, 30_000);
     beforeEach(async () => {
         enqueueReconciliation.mockClear();
+        await db().delete(mailAddresses);
         await db().delete(users);
         await db()
             .insert(users)
@@ -1073,6 +1076,33 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
             });
         }
 
+        async function addressOf(
+            folderId: string,
+            values: Partial<typeof mailAddresses.$inferInsert> = {},
+        ): Promise<string> {
+            const [row] = await db()
+                .insert(mailAddresses)
+                .values({
+                    localPartHash: `hash-${folderId}`,
+                    localPart: encryptText("archive"),
+                    kind: "folder",
+                    namespaceUserId: ALICE,
+                    folderId,
+                    ...values,
+                })
+                .returning({ id: mailAddresses.id });
+            return row?.id ?? "";
+        }
+
+        it("deletes a folder with the address every folder is given", async () => {
+            await addressOf(archive);
+            expect(await decide(await propose(remove(archive)))).toEqual([
+                "applied",
+            ]);
+            const [address] = await db().select().from(mailAddresses);
+            expect(address?.status).toBe("blocked");
+        });
+
         it("renames, moves and joins folders, deleting last whatever the order", async () => {
             const old = await folder("Old clients");
             const sub = await folder("Acme", old);
@@ -1227,6 +1257,22 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
                             text: encryptText("Call"),
                         } as never),
             ],
+            ["mail", () => addressOf(archive, { lastReceivedAt: new Date() })],
+            [
+                "a secret address",
+                async () => {
+                    const base = await addressOf(archive);
+                    await db()
+                        .insert(mailAddresses)
+                        .values({
+                            localPartHash: "secret-hash",
+                            localPart: encryptText("archive-secret"),
+                            kind: "secret",
+                            namespaceUserId: ALICE,
+                            baseAddressId: base,
+                        });
+                },
+            ],
         ])("does not delete a folder that got %s since", async (_, use) => {
             const id = await propose(remove(archive));
             await use();
@@ -1239,6 +1285,128 @@ describeWithDatabase("changes proposed for recordings (PostgreSQL)", () => {
             expect(await issues(propose(remove(archive)))).toEqual([
                 "folder_in_use",
             ]);
+        });
+
+        it("keeps a deletion open while another change is yet to empty the folder", async () => {
+            await record("a");
+            await addRecordingToFolder({
+                userId: ALICE,
+                recordingId: "a",
+                folderId: archive,
+            });
+            const id = await propose(
+                remove(archive),
+                move("a", archive, clients),
+                renameTo(clients, "Firms"),
+            );
+            await expect(decide(id)).rejects.toMatchObject({
+                statusCode: 409,
+                details: { retryable: true, waitsFor: "other_changes" },
+            });
+            // The others are decided and the deletion is left out.
+            expect(await decide(id, "apply", [0, 2])).toEqual(["applied"]);
+            expect(await decide(id, "apply", [0, 1])).toEqual([
+                "applied",
+                "applied",
+            ]);
+            expect(await tree()).toEqual(["/Firms"]);
+        });
+
+        it("ends a deletion when what was to empty the folder was declined", async () => {
+            await record("a");
+            await addRecordingToFolder({
+                userId: ALICE,
+                recordingId: "a",
+                folderId: archive,
+            });
+            const id = await propose(
+                move("a", archive, clients),
+                remove(archive),
+            );
+            await decide(id, "decline", [0]);
+            expect(await decide(id, "apply", [1])).toEqual(["stale:not_empty"]);
+        });
+
+        it("keeps the place of a meeting joined to a recording that moved out", async () => {
+            await record("a");
+            await addRecordingToFolder({
+                userId: ALICE,
+                recordingId: "a",
+                folderId: archive,
+            });
+            await db()
+                .insert(chatterItems)
+                .values({
+                    id: "meeting",
+                    userId: ALICE,
+                    kind: "meeting",
+                    title: encryptText("Planning"),
+                    occurredAt: new Date(),
+                    deletedAt: new Date(),
+                } as never);
+            await db().insert(recordingFolderAssignments).values({
+                userId: ALICE,
+                itemId: "meeting",
+                folderId: archive,
+            });
+            await db()
+                .insert(meetingAgendas)
+                .values({
+                    userId: ALICE,
+                    meetingItemId: "meeting",
+                    recordingItemId: "a",
+                    state: "held",
+                } as never);
+            const id = await propose(
+                move("a", archive, clients),
+                remove(archive),
+            );
+            expect(await decide(id, "apply", [0, 1])).toEqual([
+                "applied",
+                "applied",
+            ]);
+            expect(await foldersOf("meeting")).toEqual([clients]);
+        });
+
+        it("applies a rename and a move of one folder at once", async () => {
+            const id = await propose(
+                renameTo(archive, "Past"),
+                moveInto(archive, clients),
+            );
+            expect(
+                await Promise.all([
+                    decide(id, "apply", [0]),
+                    decide(id, "apply", [1]),
+                ]),
+            ).toEqual([["applied"], ["applied"]]);
+            expect(await tree()).toEqual(["/Clients", "Clients/Past"]);
+        });
+
+        it("takes a guard for private folders only", async () => {
+            const orgRoot = await rootOf(orgUserId);
+            const [team] = await db()
+                .insert(recordingFolders)
+                .values({
+                    userId: orgUserId,
+                    parentId: orgRoot,
+                    name: encryptText("Team"),
+                    nameHash: "team",
+                    kind: "custom",
+                })
+                .returning({ id: recordingFolders.id });
+            const folderId = team?.id ?? "";
+            const guard = vi.fn(async () => {});
+            const common = { userId: ALICE, folderId, canCurate: true, guard };
+            await expect(
+                renameFolder({ ...common, name: "Mine" }),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            await expect(
+                moveFolder({ ...common, parentId: orgRoot }),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            await expect(
+                deleteFolder(ALICE, folderId, { canCurate: true, guard }),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            expect(guard).not.toHaveBeenCalled();
         });
 
         it("does not count a deleted recording as something in the folder", async () => {

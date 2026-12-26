@@ -368,6 +368,46 @@ describe("private folders an agent proposes to arrange", () => {
         }
     });
 
+    it("says that a folder is gone, and nothing else about it", () => {
+        showFolders(
+            folderChange(0, { op: "delete_folder", subject: { path: null } }),
+        );
+        expect(screen.getByText("The folder no longer exists.")).toBeTruthy();
+        expect(screen.queryByText(/The folder is empty/)).toBeNull();
+        expect(ticked()).toEqual([false]);
+    });
+
+    it("keeps a deletion open that others come before", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () =>
+                Response.json(
+                    {
+                        error: "The folder is not empty yet",
+                        code: "CONFLICT",
+                        details: { retryable: true },
+                    },
+                    { status: 409 },
+                ),
+            ),
+        );
+        showFolders(
+            folderChange(0, {
+                op: "delete_folder",
+                subject: { inUse: true },
+            }),
+        );
+        fireEvent.click(screen.getByRole("checkbox"));
+        fireEvent.click(screen.getByRole("button", { name: /Apply selected/ }));
+        await waitFor(() =>
+            expect(toast.warning).toHaveBeenCalledWith(
+                expect.stringMatching(/1 change still waits/),
+            ),
+        );
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(screen.getByRole("checkbox")).toBeTruthy();
+    });
+
     it("says what became of a change under the folder's old name", () => {
         showFolders(
             folderChange(0, {

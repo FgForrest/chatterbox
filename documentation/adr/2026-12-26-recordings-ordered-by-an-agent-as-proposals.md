@@ -1,7 +1,7 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-26 23:10
+updated: 2026-12-27 00:10
 status: superseded
 kind: feature
 issues: []
@@ -89,9 +89,11 @@ functions take.
   takes the recording's lock and then the proposals about it. Proposing takes a shared lock on the
   recordings, after the person's own row in `users`, which keeps the limit of waiting proposals exact
   and follows the order of deleting an account. Never call a filing function from a transaction that already holds a proposal's row.
-- For a folder: the Organization's tree lock, the private tree's lock, the folder's row, then the
-  proposal's. `moveFolder` may retry, and its guard runs again each time. A refusal marked
-  `retryable` (a busy tree, export copies being removed) leaves the change open. A name another
+- For a folder: renaming and deleting lock the folder's row, then the proposal's; `moveFolder` locks
+  the trees, the proposal and only then writes the rows, so renaming and moving retry on a deadlock
+  and their guard runs again each time. A refusal marked `retryable` (a busy tree, export copies
+  being removed, a folder that open changes of the same proposal are yet to empty) leaves the change
+  open. A name another
   folder has is refused by the unique index, not by the guard.
 - A folder change is compared with what it decides, the name or the parent, not with the folder's
   `version`: a proposal may rename and move the same folder.
@@ -120,6 +122,10 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
   changes.
 - An upload without a date of its own is dated by its upload, so the overview compares such
   recordings by their audio only.
+- A meeting joined to a recording keeps a hidden placement of its own. A proposal that deletes the
+  folder puts it where the recording is by then; deleting the folder in the app still drops it.
+- An interrupted recording or a video still being uploaded does not hold a folder; when it ends after
+  the folder went, the recording arrives in no folder, as after a deletion in the app.
 - Not done yet: naming speakers, and moves into the Organization's folders.
 
 - As in the app, a rename moves the recording's files before the title is written. When the change

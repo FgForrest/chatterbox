@@ -101,6 +101,8 @@ Before you choose **Apply selected**, look at what a change says:
 - **Filing it may start its processing**: a new recording waits for a folder before it is processed.
 - **Recordings in this folder are exported from the app**: a copy leaves the app. Such a change does not start selected.
 - **The folder will be created**: nothing of that name is there yet.
+- **Delete the folder**: it never starts selected, and the folder's e-mail address stops working for good. If the same proposal first moves something out of the folder, apply that first.
+- **It is exported**: renaming or moving such a folder also changes its copies outside the app, so it does not start selected. Neither does renaming a folder you share, since the others may see the new name.
 - A new title does not start selected when you wrote the present one yourself, or when the Organization or people you share the recording with see its title.
 
 If you renamed the recording meanwhile, it does not get the new title. If you filed it elsewhere, or shared the folder with someone, it is not filed or moved. The change then says why. Your agent cannot delete a recording this way, change its audio or change who can open it.
