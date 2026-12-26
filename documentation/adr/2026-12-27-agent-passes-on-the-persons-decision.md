@@ -5,7 +5,7 @@ updated: 2026-12-27 00:10
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [620]
 areas: [src/lib/mcp/tools/deciding.ts, src/lib/mcp/tools/almanac-effects.ts, src/lib/mcp/tools/curation.ts, src/lib/mcp/tools/recording-proposals.ts, src/lib/knowledge/change-consent.ts, src/lib/recordings/change-consent.ts, src/lib/knowledge/change-proposals.ts, src/lib/recordings/change-proposals.ts]
 supersedes: [2026-12-23-almanac-proposals-belong-to-their-curator, 2026-12-26-recordings-ordered-by-an-agent-as-proposals]
 superseded-by: []
