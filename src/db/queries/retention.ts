@@ -38,6 +38,7 @@ import {
     pruneUnsupportedFactsInTx,
 } from "@/lib/knowledge/fact-evidence";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import { deleteItemTaskVectorsInTx } from "@/lib/tasks/mentions";
 import { dropTasksWithoutSummaryInTx } from "@/lib/tasks/store";
 
@@ -716,6 +717,9 @@ export async function deleteTranscriptsForRecording(
             ownerUserId,
         });
         await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, recordingId);
+        await forgetRecordingInProposalsInTx(tx, ownerUserId, recordingId, {
+            deleted: false,
+        });
         await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
         await markItemReapedInTx(tx, recordingId, ownerUserId, {
             contentReapedAt: at,

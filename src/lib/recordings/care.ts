@@ -10,6 +10,7 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { itemSharedWithPeopleCondition } from "@/db/queries/item-shares";
 import {
     asyncJobs,
     chatterItems,
@@ -325,6 +326,8 @@ export interface OwnRecordingDetail {
     /** The private folders it is in, without the root. */
     folderIds: string[];
     inOrganization: boolean;
+    /** Particular people can open it, or are invited to: shared itself, or by a folder it is in. */
+    sharedWithPeople: boolean;
 }
 
 /** Titles and folders of the user's own live recordings among `ids`. */
@@ -344,6 +347,7 @@ export async function ownRecordingDetails(
                 inOrganization: orgUserId
                     ? sql<boolean>`${sharedRecordingCondition(orgUserId)}`
                     : sql<boolean>`false`,
+                sharedWithPeople: sql<boolean>`${itemSharedWithPeopleCondition(userId, orgUserId, recordings.id)}`,
             })
             .from(recordings)
             .innerJoin(chatterItems, eq(chatterItems.id, recordings.id))

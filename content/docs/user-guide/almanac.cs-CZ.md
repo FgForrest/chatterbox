@@ -98,11 +98,26 @@ Pokud fakt platí o člověku, který tam mluví teď, zahoďte ho a přidejte n
 
 ### Změny, které navrhl Váš agent
 
-Svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac) můžete požádat, aby uklidil Váš vlastní Almanach: sloučil dvakrát zapsané lidi nebo věci, opravil jména, popisy a typy, smazal nebo přidal věci, přejmenoval, smazal nebo vytvořil Vaše vlastní vztahy nebo změnil, co spojují, přejmenoval nebo vytvořil Vaše vlastní typy, přidal, opravil nebo smazal Vaše vlastní fakta, smazal osoby nebo změnil záznamy, které osobami nejsou, na věci, nastavil e-maily, přidal nebo odebral Vaše vlastní přezdívky a vrátil Vaše opravy v přepisech. Kurátorem být nemusíte. Klient jen navrhuje. Změny čekají v **Kontrola → Navrhl Váš agent** a vidíte je jen Vy. Vyberte ty, které chcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Sloučení, smazání a změny faktů nejsou na začátku vybrané a uvádějí, co přesunou, nahradí nebo smažou. Sloučené ani smazané nejde vrátit.
+Svého AI klienta připojeného přes [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac) můžete požádat, aby uklidil Váš vlastní Almanach: sloučil dvakrát zapsané lidi nebo věci, opravil jména, popisy a typy, smazal nebo přidal věci, přejmenoval, smazal nebo vytvořil Vaše vlastní vztahy nebo změnil, co spojují, přejmenoval nebo vytvořil Vaše vlastní typy, přidal, opravil nebo smazal Vaše vlastní fakta, smazal osoby nebo změnil záznamy, které osobami nejsou, na věci, nastavil e-maily, přidal nebo odebral Vaše vlastní přezdívky a vrátil Vaše opravy v přepisech. Kurátorem být nemusíte. Klient jen navrhuje. Změny čekají v **Kontrola → Váš Almanach: návrhy Vašeho agenta** a vidíte je jen Vy. Vyberte ty, které chcete, a zvolte **Provést vybrané** nebo **Zamítnout vybrané**. Sloučení, smazání a změny faktů nejsou na začátku vybrané a uvádějí, co přesunou, nahradí nebo smažou. Sloučené ani smazané nejde vrátit.
 
 Fakt, který agent přidá nebo opraví, platí jako zapsaný ručně: neopírá se o žádnou nahrávku ani e-mail, takže ho vyberte, jen když víte, že je pravdivý.
 
 Při provedení se každá změna znovu ověří. Pokud se mezitím změnilo to, čeho se týká, nebo záznam přešel k Organizaci, neprovede se a uvede proč. Věci smazané tímto způsobem může Učení navrhnout znovu. Návrhy obsahuje i Vaše vlastní úplná záloha a obnova je vrátí jako historii.
+
+<span id="your-recordings-proposed-by-your-agent" />
+
+### Vaše nahrávky: návrhy Vašeho agenta
+
+AI klient může také projít Vaše vlastní nahrávky a navrhnout, kam je zařadit a jak je pojmenovat (viz [Péče o nahrávky](../self-hosting/mcp#looking-after-recordings)). Požádejte ho třeba, aby zařadil, co není v žádné složce. Návrhy čekají v **Kontrola → Vaše nahrávky: návrhy Vašeho agenta**, seskupené podle složky, do které nahrávky míří, a vidíte je jen Vy.
+
+Než zvolíte **Provést vybrané**, podívejte se, co je u změny uvedeno:
+
+- **Zařazením se může spustit její zpracování**: nová nahrávka čeká se zpracováním na zařazení do složky.
+- **Nahrávky z této složky se exportují mimo aplikaci**: kopie opustí aplikaci. Taková změna není na začátku vybraná.
+- **Složka se vytvoří**: složka toho jména zatím neexistuje.
+- Nový název není na začátku vybraný, když jste ten současný zadali sami nebo když název nahrávky vidí Organizace či lidé, se kterými ji sdílíte.
+
+Pokud jste nahrávku mezitím přejmenovali, nový název nedostane. Pokud jste ji zařadili jinam nebo jste složku s někým sdíleli, nezařadí se ani nepřesune. U změny je pak uvedeno proč. Agent takto nemůže nahrávku smazat, změnit její zvuk ani to, kdo ji může otevřít.
 
 ### Vaše vlastní záznamy, které má i Organizace
 
@@ -178,9 +193,9 @@ Odznak **Péče o Organizaci** počítá otevřené dvojice duplicit, rozporná 
 - **Opravy dvěma směry** najdou přeslechnutou podobu odkazující na různé záznamy Organizace. Ponechte správný cíl, čímž odstraníte opravy vedoucí k ostatním, nebo problém zamítněte.
 - **Slabé záznamy** mají přesně jednu zmínku v položce, žádná fakta v obou směrech a nebyly 120 dní použity ani upraveny. **Smazat** ponechá záznam, pokud by smazání zasáhlo soukromé znalosti nebo jiný zdroj. Záznamy se soukromými návaznostmi, přiřazenými úkoly nebo historií sloučení se nenabízejí; **Ponechat** problém zamítne. Chybějící e-mail nikdy není druhem problému.
 
-Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená. Vlastní záloha člena nese návrhy pro jeho vlastní Almanach ve stejně pojmenovaném souboru s označením `scope: "personal"`; stejný požadavek je obnoví tomu, kdo ho pošle.
+Zamítnutý problém se vrátí při změně podkladových dat. Archiv Organizace obsahuje rozhodnutí kurátorů, odmítnuté věci a návrhy agentů v `knowledge/care-decisions.json`; importér je obnoví po záznamech, faktech a použití podle obsahu s přemapováním ID. Záznamy původu sdílení ani historie jejich vrácení se nearchivují. Po obnově znalosti zůstanou bez možnosti vrátit původní sdílení. Návrhy se vrátí jako historie; změna, o které se před zálohou nerozhodlo, se vrátí jako neprovedená. Vlastní záloha člena nese návrhy pro jeho vlastní Almanach a nahrávky ve stejně pojmenovaném souboru s označením `scope: "personal"`; stejný požadavek je obnoví tomu, kdo ho pošle.
 
-Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems`, `rejectedThings` a `proposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
+Požadavek na obnovu přes `/api/knowledge/care/restore` přijímá nejvýše 32 MiB JSON v UTF-8 včetně `archive` a `idMap`. Větší archiv rozdělte na podmnožiny polí `duplicates`, `problems`, `rejectedThings`, `proposals` a `recordingProposals`, každou zabalte jako archiv verze 1 s `provenance: "not-included"` a posílejte je postupně. Přiložte pouze přemapování ID potřebná pro danou část. Jedno rozhodnutí na limitech schématu se do limitu vejde. Každý požadavek se uloží samostatně; opakování je idempotentní a počty v odpovědi platí pro daný požadavek. Odpověď 413 nic neuloží: danou část rozdělte a zkuste znovu.
 
 <span id="folder-knowledge" />
 

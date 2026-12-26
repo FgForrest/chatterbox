@@ -17,6 +17,7 @@ import { lockOrgPeople } from "@/lib/knowledge/org-people";
 import { rejectionRow } from "@/lib/knowledge/rejected-things";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { isOrgAccount } from "@/lib/org/config";
+import { restoreRecordingProposalsInTx } from "@/lib/recordings/change-proposals";
 
 const BATCH = 1000;
 
@@ -152,7 +153,7 @@ export async function restoreCareArchive(
 }
 
 /**
- * Restore the proposals for a member's own Almanac from their backup, as
+ * Restore the proposals for a member's own Almanac and recordings from their backup, as
  * history of `userId`'s, whoever the archive names. Anything else it holds
  * is the Organization's and stays out.
  */
@@ -160,7 +161,7 @@ export async function restoreMemberProposals(
     userId: string,
     archive: CareArchive,
     idMap: Record<string, string> = {},
-): Promise<{ proposals: number }> {
+): Promise<{ proposals: number; recordingProposals: number }> {
     if (await isOrgAccount(userId)) {
         throw new AppError(
             ErrorCode.FORBIDDEN,
@@ -168,14 +169,21 @@ export async function restoreMemberProposals(
             403,
         );
     }
-    const proposals = await db.transaction((tx) =>
-        restoreProposalsInTx(
+    const mapId = (id: string) =>
+        Object.hasOwn(idMap, id) ? (idMap[id] ?? id) : id;
+    return db.transaction(async (tx) => ({
+        proposals: await restoreProposalsInTx(
             tx,
             userId,
             archive.proposals ?? [],
-            (id) => (Object.hasOwn(idMap, id) ? (idMap[id] ?? id) : id),
+            mapId,
             "personal",
         ),
-    );
-    return { proposals };
+        recordingProposals: await restoreRecordingProposalsInTx(
+            tx,
+            userId,
+            archive.recordingProposals ?? [],
+            mapId,
+        ),
+    }));
 }

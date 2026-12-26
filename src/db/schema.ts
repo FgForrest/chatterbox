@@ -5604,6 +5604,50 @@ export const almanacChangeProposals = pgTable(
     }),
 );
 
+// Changes to a person's own recordings (where they are filed, what they are
+// called) their agent proposed over MCP. Nothing changes until the person
+// applies a change in Review; the row stays as the history.
+export const recordingChangeProposals = pgTable(
+    "recording_change_proposals",
+    {
+        id: text("id")
+            .primaryKey()
+            .$defaultFn(() => nanoid()),
+        // Whose recordings, and always whose agent proposed it.
+        userId: text("user_id")
+            .notNull()
+            .references(() => users.id, { onDelete: "cascade" }),
+        // The MCP client it came through: the token's `azp`, else
+        // `client_id`.
+        clientId: text("client_id"),
+        // Encrypted.
+        title: text("title").notNull(),
+        // Encrypted: a format version and the changes, each with its reason
+        // and the state it was proposed on.
+        changes: jsonb("changes").$type<EncryptedJsonEnvelope>().notNull(),
+        // Encrypted: what became of each decided change.
+        outcomes: jsonb("outcomes").$type<EncryptedJsonEnvelope>(),
+        // The recordings its changes are about, so that deleting one finds
+        // what is said of it without decrypting the rest.
+        recordingIds: text("recording_ids").array().notNull(),
+        // Changes nobody decided yet; the Review badge counts them.
+        openChanges: integer("open_changes").notNull(),
+        createdAt: timestamp("created_at").notNull().defaultNow(),
+        updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    },
+    (table) => ({
+        userOpenIdx: index("recording_change_proposals_user_open_idx").on(
+            table.userId,
+            table.openChanges,
+            table.createdAt,
+        ),
+        openCheck: check(
+            "recording_change_proposals_open_check",
+            sql`${table.openChanges} >= 0`,
+        ),
+    }),
+);
+
 export const storageDailySnapshots = pgTable(
     "storage_daily_snapshots",
     {

@@ -158,12 +158,14 @@ setting, permission or migration.
 ### Recordings over MCP
 
 Releases after 2026.46 add the MCP permission `recordings:organize`. With it, an
-AI client can [look over a person's own recordings](mcp#looking-after-recordings).
+AI client can [look over a person's own recordings and propose how to file and
+name them](mcp#looking-after-recordings). The person confirms each change in
+Chatterbox.
 Nobody has it until you add it: create the role on the MCP resource client,
 assign it to people, and let the client carry it. With a client scope for each
 permission, create one of this name too. Without the role nothing changes.
-For now it only reads. A later release will let the same role propose how to file
-and name recordings, which the person then confirms in Chatterbox.
+The proposals live in the new table `recording_change_proposals` (migration 0176),
+empty until someone uses it.
 
 ## Backing up before an upgrade
 

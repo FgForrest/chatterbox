@@ -1233,6 +1233,13 @@
       "when": 1797963139350,
       "tag": "0175_glorious_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1798313820968,
+      "tag": "0176_white_cassandra_nova",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,272 @@
+// @vitest-environment jsdom
+
+import {
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { refresh, toast } = vi.hoisted(() => ({
+    refresh: vi.fn(),
+    toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
+vi.mock("sonner", () => ({ toast }));
+
+import { RecordingProposalList } from "@/components/almanac/recording-proposal-list";
+import type { RecordingChangeView } from "@/lib/recordings/change-proposals";
+
+type Change = Partial<Omit<RecordingChangeView, "recording">> & {
+    recording?: Partial<RecordingChangeView["recording"]>;
+};
+
+function list(...changes: Change[]) {
+    return (
+        <RecordingProposalList
+            proposals={[
+                {
+                    id: "proposal",
+                    title: "Tidy the week",
+                    clientId: null,
+                    createdAt: "2026-12-26T10:00:00.000Z",
+                    openChanges: changes.length,
+                    changes: changes.map(({ recording, ...change }, index) => ({
+                        index,
+                        op: "file",
+                        from: null,
+                        folder: {
+                            id: "clients",
+                            path: ["Clients"],
+                            isNew: false,
+                            exported: false,
+                        },
+                        newTitle: null,
+                        startsProcessing: false,
+                        reason: null,
+                        state: "open",
+                        staleReason: null,
+                        decidedAt: null,
+                        ...change,
+                        recording: {
+                            id: `rec-${index}`,
+                            title: `Meeting ${index}`,
+                            titledByPerson: false,
+                            inOrganization: false,
+                            sharedWithPeople: false,
+                            recordedAt: "2026-12-20T10:00:00.000Z",
+                            durationMs: 61_000,
+                            ...recording,
+                        },
+                    })),
+                },
+            ]}
+        />
+    );
+}
+const show = (...changes: Change[]) => render(list(...changes));
+
+const rename = (recording: Change["recording"] = {}): Change => ({
+    op: "rename",
+    folder: null,
+    newTitle: "Offer",
+    recording,
+});
+const ticked = () =>
+    (screen.getAllByRole("checkbox") as HTMLInputElement[]).map(
+        (box) => box.checked,
+    );
+
+afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+});
+
+describe("recordings an agent proposes to order", () => {
+    it("groups by the folder and says what applying does", () => {
+        show(
+            { startsProcessing: true, reason: "A client call" },
+            {
+                op: "move",
+                from: ["Old"],
+                folder: {
+                    id: null,
+                    path: ["Clients", "Acme"],
+                    isNew: true,
+                    exported: true,
+                },
+            },
+            rename(),
+        );
+        expect(
+            screen
+                .getAllByRole("heading", { level: 4 })
+                .map((h) => h.textContent),
+        ).toEqual(["Into Clients", "Into Clients / Acme", "Rename"]);
+        expect(
+            screen.getByText("Filing it may start its processing."),
+        ).toBeTruthy();
+        expect(screen.getByText("Agent's reason: A client call")).toBeTruthy();
+        expect(
+            screen.getByText(
+                "The folder will be created. Recordings in this folder are exported from the app.",
+            ),
+        ).toBeTruthy();
+        expect(screen.getByText(/now in Old/)).toBeTruthy();
+        expect(screen.getByLabelText(/Meeting 2.*Offer/)).toBeTruthy();
+    });
+
+    it("ticks only what copies nothing out and replaces nobody's title", () => {
+        show(
+            {},
+            {
+                folder: {
+                    id: "out",
+                    path: ["Out"],
+                    isNew: false,
+                    exported: true,
+                },
+            },
+            { folder: { id: null, path: null, isNew: false, exported: false } },
+            rename(),
+            rename({ titledByPerson: true }),
+            rename({ inOrganization: true }),
+            rename({ sharedWithPeople: true }),
+        );
+        expect(ticked()).toEqual([
+            true,
+            false,
+            false,
+            true,
+            false,
+            false,
+            false,
+        ]);
+        expect(
+            screen.getByText(
+                "People you share it with will see the new title.",
+            ),
+        ).toBeTruthy();
+        expect(screen.getByText("You wrote the present title.")).toBeTruthy();
+        expect(
+            screen.getByText("The Organization will see the new title."),
+        ).toBeTruthy();
+    });
+
+    it("unticks what was shared or exported since, and keeps the rest as chosen", () => {
+        const { rerender } = show({}, rename(), {}, {});
+        // Renames come last: this is the fourth change.
+        fireEvent.click(screen.getAllByRole("checkbox")[2] as HTMLInputElement);
+        rerender(
+            list(
+                {},
+                rename({ sharedWithPeople: true }),
+                {
+                    folder: {
+                        id: "clients",
+                        path: ["Clients"],
+                        isNew: false,
+                        exported: true,
+                    },
+                },
+                {},
+            ),
+        );
+        expect(ticked()).toEqual([true, false, false, false]);
+    });
+
+    it("tells a screen reader where a change leads and what it does", () => {
+        show({ startsProcessing: true });
+        const box = screen.getByRole("checkbox");
+        const described = (box.getAttribute("aria-describedby") ?? "")
+            .split(" ")
+            .map((id) => document.getElementById(id)?.textContent)
+            .join(" ");
+        expect(described).toContain("Into Clients");
+        expect(described).toContain("Filing it may start its processing.");
+    });
+
+    it("says where a moved recording was", () => {
+        show({
+            op: "move",
+            from: ["Old"],
+            state: "applied",
+            decidedAt: "2026-12-26T11:00:00.000Z",
+        });
+        expect(screen.getByText(/from Old/)).toBeTruthy();
+        expect(screen.queryByText(/now in Old/)).toBeNull();
+    });
+
+    it("applies what is ticked and shows what became of it", async () => {
+        const fetchMock = vi.fn(async () =>
+            Response.json({
+                decided: [
+                    {
+                        index: 0,
+                        outcome: {
+                            state: "applied",
+                            at: "2026-12-26T11:00:00.000Z",
+                        },
+                    },
+                    {
+                        index: 1,
+                        outcome: {
+                            state: "stale",
+                            reason: "changed",
+                            at: "2026-12-26T11:00:00.000Z",
+                        },
+                    },
+                ],
+            }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        show({}, rename(), rename({ titledByPerson: true }));
+        fireEvent.click(
+            screen.getByRole("button", { name: "Apply selected (2)" }),
+        );
+        await waitFor(() => expect(ticked()).toEqual([false]));
+        expect(fetchMock).toHaveBeenCalledWith(
+            "/api/recordings/change-proposals/proposal",
+            expect.objectContaining({
+                body: JSON.stringify({ decision: "apply", changes: [0, 1] }),
+            }),
+        );
+        expect(screen.getByText(/^Applied,/)).toBeTruthy();
+        expect(
+            screen.getByText(
+                "Not applied: the recording was moved or renamed since the proposal.",
+            ),
+        ).toBeTruthy();
+        expect(toast.warning).toHaveBeenCalled();
+        expect(refresh).toHaveBeenCalled();
+    });
+
+    it("says when a decision failed, and reads the page again", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("", { status: 500 })),
+        );
+        show({});
+        fireEvent.click(
+            screen.getByRole("button", { name: "Decline selected (1)" }),
+        );
+        await waitFor(() => expect(toast.error).toHaveBeenCalled());
+        expect(refresh).toHaveBeenCalled();
+    });
+
+    it("offers nothing to decide about what is decided", () => {
+        show({
+            state: "stale",
+            staleReason: "gone",
+            decidedAt: "2026-12-26T11:00:00.000Z",
+            recording: { title: null, recordedAt: null, durationMs: null },
+        });
+        expect(screen.queryByRole("checkbox")).toBeNull();
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(screen.queryByRole("link")).toBeNull();
+        expect(screen.getByText("A deleted recording")).toBeTruthy();
+    });
+});

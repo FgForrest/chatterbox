@@ -86,11 +86,24 @@ When the fact is true of the person who speaks there now, drop it and add it on 
 
 ### Changes your agent proposed
 
-You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete or add things, rename, delete or create your own relations or change what they relate, rename or create your own types, add, correct or delete your own facts, delete people or turn records that are no people into things, set e-mails, add or remove your own nicknames, and take back your corrections in transcripts. You do not need to be a curator. The client only proposes. The changes wait under **Review → Proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges, deletions and changes to facts do not start selected and say what they move, replace or delete. What is merged or deleted cannot be brought back.
+You can ask your AI client, connected over [MCP](../self-hosting/mcp#proposing-changes-to-your-own-almanac), to tidy your own Almanac: merge people or things recorded twice, correct names, descriptions and types, delete or add things, rename, delete or create your own relations or change what they relate, rename or create your own types, add, correct or delete your own facts, delete people or turn records that are no people into things, set e-mails, add or remove your own nicknames, and take back your corrections in transcripts. You do not need to be a curator. The client only proposes. The changes wait under **Review → Your Almanac, proposed by your agent**, and only you see them. Select the changes you want and choose **Apply selected** or **Decline selected**. Merges, deletions and changes to facts do not start selected and say what they move, replace or delete. What is merged or deleted cannot be brought back.
 
 A fact your agent adds or corrects counts as entered by hand: no recording or mail backs it, so select it only if you know it is true.
 
 A change is checked again when you apply it. If what it is about changed meanwhile, or the record became the Organization's, it is not applied and says why. Things you delete this way may be suggested by Learn again. Your own full backup holds these proposals, and a restore brings them back as history.
+
+### Your recordings, proposed by your agent
+
+Your AI client can also look over your own recordings and propose where to file them and what to call them (see [Looking after recordings](../self-hosting/mcp#looking-after-recordings)). Ask it, for example, to file what is in no folder. The proposals wait under **Review → Your recordings, proposed by your agent**, grouped by the folder the recordings go to, and only you see them.
+
+Before you choose **Apply selected**, look at what a change says:
+
+- **Filing it may start its processing**: a new recording waits for a folder before it is processed.
+- **Recordings in this folder are exported from the app**: a copy leaves the app. Such a change does not start selected.
+- **The folder will be created**: nothing of that name is there yet.
+- A new title does not start selected when you wrote the present one yourself, or when the Organization or people you share the recording with see its title.
+
+If you renamed the recording meanwhile, it does not get the new title. If you filed it elsewhere, or shared the folder with someone, it is not filed or moved. The change then says why. Your agent cannot delete a recording this way, change its audio or change who can open it.
 
 ### Your own records the Organization has too
 
@@ -165,9 +178,9 @@ The **Organization care** badge counts open duplicate pairs, conflicting facts, 
 - **Corrections pointing two ways** finds a heard-as form targeting different Organization records. Keep the correct target to remove corrections to the others, or dismiss.
 - **Thin records** have exactly one item mention, no facts in either direction and no use or edit in 120 days. **Delete** keeps the record if deletion could touch private knowledge or another source. Records with private dependencies, assigned tasks or merge history are excluded; **Keep** dismisses the problem. Missing e-mail is never a problem type.
 
-A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals, rejected things and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied. A member's own backup holds the proposals for their own Almanac in a file of the same name, marked `scope: "personal"`; the same request restores it for whoever sends it.
+A dismissed problem returns if its underlying data changes. Organization archives include curator dismissals, rejected things and agent proposals in `knowledge/care-decisions.json`; an importer restores them after the records, facts and usage, matching their content and remapping IDs. Share provenance and share undo history are not included. After restoration, imported knowledge remains without the ability to undo the original shares. Proposals come back as history; a change nobody decided before the backup comes back as not applied. A member's own backup holds the proposals for their own Almanac and recordings in a file of the same name, marked `scope: "personal"`; the same request restores it for whoever sends it.
 
-Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates`, `problems`, `rejectedThings` and `proposals` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
+Restore requests to `/api/knowledge/care/restore` accept at most 32 MiB of UTF-8 JSON, including `archive` and `idMap`. For larger archives, split `duplicates`, `problems`, `rejectedThings`, `proposals` and `recordingProposals` into subsets, each wrapped as a version 1 archive with `provenance: "not-included"`, and send them sequentially. Include only the ID mappings needed by each subset. A single decision at the schema limits fits within this bound. Each request commits independently; retries are idempotent, and response counts apply to that request. A 413 response commits nothing: split that subset and retry.
 
 ## Folder knowledge
 

@@ -600,7 +600,11 @@ describeWithDatabase("list_recording_care (PostgreSQL integration)", () => {
             return { names: tools.map(({ name }) => name), answer };
         }
         const holder = await offered(alice);
-        expect(holder.names).toEqual(["list_recording_care"]);
+        expect(holder.names).toEqual([
+            "list_recording_care",
+            "propose_recording_changes",
+            "list_recording_proposals",
+        ]);
         expect(holder.answer.isError).toBeFalsy();
         const reader = await offered({
             ...alice,
