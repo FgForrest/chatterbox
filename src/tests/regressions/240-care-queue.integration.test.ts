@@ -2103,6 +2103,15 @@ withDatabase("Care queue with Organization provenance", () => {
         );
     });
 
+    it("opens for the Organization account, without what only a curator decides", async () => {
+        await proposePhrase("member", "mentors");
+        expect(await careCount("curator")).toBe(1);
+        expect(await careCount("org")).toBe(0);
+        // Without an identity provider that account is the curator.
+        mockEnv.AUTHZ_MODE = "local";
+        expect(await careCount("org")).toBe(1);
+    });
+
     it("hides Care when no Organization account exists, even for a verified curator", async () => {
         expect(await canOpenCare("curator")).toBe(true);
         expect(await canOpenCare("org")).toBe(true);

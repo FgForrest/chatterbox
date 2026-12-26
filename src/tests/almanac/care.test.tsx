@@ -438,6 +438,17 @@ describe("Almanac curator care", () => {
             screen.queryByRole("button", { name: /Suggested relations/ }),
         ).toBeNull();
     });
+    it("asks for no suggestions for an account that opens Care without curating", async () => {
+        vi.mocked(userCuratesOrganizationNow)
+            .mockResolvedValueOnce(true) // canOpenCare
+            .mockResolvedValueOnce(false);
+        vi.mocked(listVocabularyProposals).mockClear();
+        render(await CarePage({ searchParams: Promise.resolve({}) }));
+        expect(listVocabularyProposals).not.toHaveBeenCalled();
+        expect(
+            screen.queryByRole("button", { name: /Suggested relations/ }),
+        ).toBeNull();
+    });
     it("loads only people on the server and provides a route loading state", async () => {
         const page = await CarePage({ searchParams: Promise.resolve({}) });
         expect(listDuplicateCandidates).toHaveBeenCalledWith("curator", {

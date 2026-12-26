@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getExtracted } from "next-intl/server";
 import { CareQueue } from "@/components/almanac/care-queue";
 import { requireAuth } from "@/lib/auth-server";
+import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { canOpenCare } from "@/lib/knowledge/care-access";
 import { listChangeProposals } from "@/lib/knowledge/change-proposals";
 import { listDuplicateCandidates } from "@/lib/knowledge/duplicates";
@@ -23,6 +24,8 @@ export default async function CarePage({
 }) {
     const session = await requireAuth();
     if (!(await canOpenCare(session.user.id))) notFound();
+    // The Organization account opens Care too, but decides no suggestions under identity-provider authorization.
+    const curates = await userCuratesOrganizationNow(session.user.id);
     const [
         initial,
         proposals,
@@ -37,7 +40,7 @@ export default async function CarePage({
         listDuplicateCandidates(session.user.id, { kind: "person" }),
         listChangeProposals(session.user.id),
         listRejectedThings(session.user.id),
-        listVocabularyProposals(session.user.id),
+        curates ? listVocabularyProposals(session.user.id) : [],
         // What a suggestion may become: the Organization's and the core's.
         vocabularyVisibleTo(session.user.id, { sharedOnly: true }),
         organizationChangedFacts(session.user.id),

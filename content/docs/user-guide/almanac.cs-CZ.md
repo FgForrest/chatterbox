@@ -115,6 +115,8 @@ Jakmile má Organizace stejnou osobu nebo věc jako Vy, Váš vlastní záznam s
 
 Osoby pojmenované jediným slovem, Vaše vlastní osoby s e-mailem a věci různých typů se tu neukazují. Záznam můžete sloučit i sami na jeho stránce volbou **Sloučit do…**; dvě věci musí mít stejný typ.
 
+<span id="care-agent-proposals" />
+
 ## Péče o Organizaci: návrhy od agenta
 
 Změny ve vlastním Almanachu popisuje část [Změny, které navrhl Váš agent](#changes-your-agent-proposed).
