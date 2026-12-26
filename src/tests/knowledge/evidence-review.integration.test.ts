@@ -852,6 +852,7 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             await confirm();
             await share();
             await write(reworded);
+            expect(await organizationChangedFactCount(MEMBER)).toBe(0);
             expect(await changedFactsFor(MEMBER)).toEqual({
                 own: { facts: [], more: 0 },
                 organization: { facts: [], more: 0 },

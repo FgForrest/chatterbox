@@ -183,14 +183,18 @@ export async function changedFactCount(viewerUserId: string): Promise<number> {
     return countWaiting(onOwnRecordings(viewerUserId, await getOrgUserId()));
 }
 
-/** How many changed Organization facts on others' recordings wait for its curators, `curatorUserId` being one. */
+/** How many changed Organization facts on others' recordings wait for a curator; none for anyone else. */
 export async function organizationChangedFactCount(
-    curatorUserId: string,
+    viewerUserId: string,
 ): Promise<number> {
     const orgUserId = await getOrgUserId();
-    return orgUserId
-        ? countWaiting(onOthersRecordings(curatorUserId, orgUserId))
-        : 0;
+    if (
+        orgUserId === null ||
+        !(await userCuratesOrganizationNow(viewerUserId))
+    ) {
+        return 0;
+    }
+    return countWaiting(onOthersRecordings(viewerUserId, orgUserId));
 }
 
 async function countWaiting(audience: SQL | undefined): Promise<number> {
