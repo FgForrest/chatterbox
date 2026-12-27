@@ -1,14 +1,14 @@
 ---
 title: An agent may apply a proposed change when it states the person's explicit consent
 date: 2026-12-27
-updated: 2026-12-27 00:10
-status: accepted
+updated: 2026-12-27 10:45
+status: superseded
 kind: feature
 issues: []
 prs: [620]
 areas: [src/lib/mcp/tools/deciding.ts, src/lib/mcp/tools/almanac-effects.ts, src/lib/mcp/tools/curation.ts, src/lib/mcp/tools/recording-proposals.ts, src/lib/knowledge/change-consent.ts, src/lib/recordings/change-consent.ts, src/lib/knowledge/change-proposals.ts, src/lib/recordings/change-proposals.ts]
 supersedes: [2026-12-23-almanac-proposals-belong-to-their-curator, 2026-12-26-recordings-ordered-by-an-agent-as-proposals]
-superseded-by: []
+superseded-by: [2026-12-27-agent-proposes-to-share-with-the-organization]
 relates: []
 ---
 
@@ -19,6 +19,11 @@ conversation. `decide_almanac_changes` and `decide_recording_changes` apply or d
 person's own proposal when the client states, in an argument, that the person explicitly agreed. The
 screens in the app stay as the other way. It covers every change, irreversible ones and the
 Organization's Almanac included.
+
+**Superseded in part:** a consent nobody gave can now also change who sees a recording, because
+proposals can file one into the Organization's folders
+([2026-12-27-agent-proposes-to-share-with-the-organization](2026-12-27-agent-proposes-to-share-with-the-organization.md)). The rest of this
+record holds.
 
 ## Why
 

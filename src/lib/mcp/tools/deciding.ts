@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { McpToolError } from "@/lib/mcp/errors";
-import { WAITS_FOR_OTHERS } from "@/lib/recordings/change-consent";
+import {
+    WAITS_FOR_OTHERS,
+    WAITS_FOR_REVIEW,
+} from "@/lib/recordings/change-consent";
 
 /** Recorded as the client of a decision whose token names none. */
 export const UNNAMED_CLIENT = "mcp";
@@ -60,11 +63,13 @@ const NOT_DECIDED = [
     "refused",
     "failed",
     "waits_for_others",
+    "waits_for_review",
 ] as const;
 
 function notDecidedBecause(error: unknown): (typeof NOT_DECIDED)[number] {
     if (!(error instanceof AppError)) return "failed";
     if (error.details?.waitsFor === WAITS_FOR_OTHERS) return "waits_for_others";
+    if (error.details?.waitsFor === WAITS_FOR_REVIEW) return "waits_for_review";
     return error.statusCode < 500 && error.details?.retryable !== true
         ? "refused"
         : "failed";
@@ -92,7 +97,7 @@ export const decisionOutput = {
                 because: z
                     .enum(NOT_DECIDED)
                     .describe(
-                        "`refused`: the person may not decide it, so do not try again; `failed`: the app failed, try again; `waits_for_others`: a folder to delete that other open changes of the proposal are to empty: decide those first.",
+                        "`refused`: the person may not decide it, so do not try again; `failed`: the app failed, try again; `waits_for_others`: a folder to delete that other open changes of the proposal are to empty: decide those first; `waits_for_review`: a recording cannot be shared with the Organization before its speakers are named and its review is finished, as `effects` says. `effects` are as before this call: what it decided itself may be done already.",
                     ),
                 effects: z.array(z.string()),
             }),

@@ -31,6 +31,7 @@ export const RECORDING_CHANGE_OPS = [
     "rename_folder",
     "move_folder",
     "delete_folder",
+    "file_in_organization",
 ] as const;
 export type RecordingChangeOp = (typeof RECORDING_CHANGE_OPS)[number];
 
@@ -113,6 +114,14 @@ const changeSchema = z.discriminatedUnion("op", [
         subject: idSchema,
         reason: reasonSchema,
     }),
+    z.object({
+        op: z.literal("file_in_organization"),
+        recording: idSchema,
+        // Folders of the Organization; it leaves `from`, when there is one.
+        folder: idSchema,
+        from: idSchema.nullable(),
+        reason: reasonSchema,
+    }),
 ]);
 
 /** Where a recording or a folder goes: a folder, or one of a name in a folder. */
@@ -147,6 +156,8 @@ const storedChangeSchema = z.object({
     was: z
         .object({ name: z.string().max(MAX_FOLDER_NAME), parent: idSchema })
         .optional(),
+    /** Of one filed into the Organization: whether only some people could read the folder then. */
+    organization: z.object({ restricted: z.boolean() }).optional(),
 });
 export type StoredChange = z.infer<typeof storedChangeSchema>;
 
@@ -291,7 +302,10 @@ export async function forgetRecordingInProposalsInTx(
                 delete stored.answered;
                 delete stored.quoted;
                 says = false;
-            } else if (!("id" in change.folder)) {
+            } else if (
+                change.op !== "file_in_organization" &&
+                !("id" in change.folder)
+            ) {
                 change.folder.name = "";
                 says = false;
             }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, FolderLock, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useExtracted, useFormatter } from "next-intl";
@@ -9,18 +9,21 @@ import { toast } from "sonner";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { useSpeakerLabel } from "@/components/people/use-speaker-label";
 import { Button } from "@/components/ui/button";
+import { useShareProblemMessage } from "@/hooks/use-share-problem-message";
 import { parseApiError } from "@/lib/api-errors";
 import { formatDurationMs } from "@/lib/format-duration";
 import { itemDetailHref } from "@/lib/item-detail";
 import {
     isFolderChangeView,
     isHarmlessRecordingChange,
+    isOrganizationFilingView,
     isSpeakerChangeView,
 } from "@/lib/recordings/change-consent";
 import type { RecordingChangeOutcome } from "@/lib/recordings/change-proposal-store";
 import type {
     FolderChangeView,
     ItemChangeView,
+    OrganizationFilingView,
     RecordingChangeView,
     RecordingProposalView,
     SpeakerChangeView,
@@ -49,28 +52,29 @@ export function RecordingProposalList({
 
 interface ChangeGroup {
     key: string;
-    kind: "into" | "rename" | "speakers" | "folders";
+    kind: "into" | "rename" | "speakers" | "folders" | "organization";
     /** Where recordings go. */
     folder: RecordingChangeView["folder"];
     changes: RecordingChangeView[];
 }
 
-const GROUP_ORDER = ["into", "rename", "speakers", "folders"];
+const GROUP_ORDER = ["into", "rename", "speakers", "folders", "organization"];
 
 function kindOf(change: RecordingChangeView): ChangeGroup["kind"] {
     if (isFolderChangeView(change)) return "folders";
     if (isSpeakerChangeView(change)) return "speakers";
+    if (isOrganizationFilingView(change)) return "organization";
     return change.folder ? "into" : "rename";
 }
 
-/** Recordings by the folder they go to, then their new titles, who speaks in them, and what happens to folders. */
+/** Recordings by the folder they go to, then their new titles, who speaks in them, what happens to folders, and last what others get to open. */
 function groupsOf(changes: readonly RecordingChangeView[]): ChangeGroup[] {
     const groups = new Map<string, ChangeGroup>();
     for (const change of changes) {
         const folder = isFolderChangeView(change) ? null : change.folder;
         const kind = kindOf(change);
         const key = folder
-            ? `folder ${folder.id ?? folder.path?.join("/").toLocaleLowerCase()}`
+            ? `${kind} ${folder.id ?? folder.path?.join("/").toLocaleLowerCase()}`
             : kind;
         const group: ChangeGroup = groups.get(key) ?? {
             key,
@@ -231,7 +235,7 @@ function ProposalCard({
             if (waiting > 0) {
                 toast.warning(
                     i18n(
-                        "{count, plural, one {# change still waits} other {# changes still wait}}: it could not be applied now, or another change comes first.",
+                        "{count, plural, one {# change still waits} other {# changes still wait}}: it could not be applied now, or something else comes first.",
                         { count: waiting },
                     ),
                 );
@@ -342,10 +346,22 @@ function Group({
         if (kind === "folders") return i18n("Your private folders");
         if (kind === "speakers") return i18n("Who is speaking");
         if (!folder) return i18n("Rename");
+        if (kind === "organization") {
+            return folder.path
+                ? i18n("Into the Organization: {folder}", {
+                      folder: folder.path.join(" / "),
+                  })
+                : i18n(
+                      "Into a folder of the Organization that no longer exists",
+                  );
+        }
         return folder.path
             ? i18n("Into {folder}", { folder: folder.path.join(" / ") })
             : i18n("Into a folder that no longer exists");
     }
+    const restricted =
+        changes.find(isOrganizationFilingView)?.restricted === true;
+    const Mark = restricted ? FolderLock : Users;
     const notes = folder
         ? [
               folder.isNew && i18n("The folder will be created."),
@@ -356,14 +372,22 @@ function Group({
     return (
         <section className="space-y-2">
             <div id={groupId}>
-                <h4 className="text-xs font-medium text-muted-foreground">
+                <h4 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    {kind === "organization" && (
+                        <Mark
+                            aria-hidden
+                            className={`size-3.5 shrink-0 ${restricted ? "text-restricted" : "text-organization"}`}
+                        />
+                    )}
                     {title()}
                 </h4>
                 {open.length > 0 && notes.length > 0 && (
                     <p className="text-xs">{notes.join(" ")}</p>
                 )}
             </div>
-            <ul className="divide-y rounded-md border">
+            <ul
+                className={`divide-y rounded-md border ${kind === "organization" ? "border-organization/40" : ""}`}
+            >
                 {changes.map((change) => {
                     const row: RowProps = {
                         inputId: `recording-change-${proposalId}-${change.index}`,
@@ -383,6 +407,15 @@ function Group({
                     if (isSpeakerChangeView(change)) {
                         return (
                             <SpeakerRow
+                                key={change.index}
+                                {...row}
+                                change={change}
+                            />
+                        );
+                    }
+                    if (isOrganizationFilingView(change)) {
+                        return (
+                            <OrganizationRow
                                 key={change.index}
                                 {...row}
                                 change={change}
@@ -480,6 +513,148 @@ function ItemRow({ change, ...row }: RowProps & { change: ItemChangeView }) {
                 </>
             }
             notes={notes}
+            staleText={staleText()}
+        />
+    );
+}
+
+function OrganizationRow({
+    change,
+    ...row
+}: RowProps & { change: OrganizationFilingView }) {
+    const i18n = useExtracted();
+    const format = useFormatter();
+    const problemMessage = useShareProblemMessage();
+    const { recording, gains, members, problems } = change;
+    const open = change.state === "open";
+    const facts = [
+        recording.recordedAt &&
+            format.dateTime(new Date(recording.recordedAt), {
+                dateStyle: "medium",
+                timeStyle: "short",
+            }),
+        recording.durationMs !== null && formatDurationMs(recording.durationMs),
+        change.from &&
+            change.from.length > 0 &&
+            (open
+                ? i18n("now in {folder}", { folder: change.from.join(" / ") })
+                : i18n("from {folder}", { folder: change.from.join(" / ") })),
+    ].filter(Boolean);
+    function access(): string {
+        switch (gains) {
+            case "everyone":
+                return i18n(
+                    "Everyone in the Organization will be able to open it.",
+                );
+            case "members":
+                return members.length > 0
+                    ? i18n(
+                          "{people} and the Organization's curators will be able to open it.",
+                          { people: format.list(members, { type: "unit" }) },
+                      )
+                    : i18n(
+                          "The Organization's curators will be able to open it.",
+                      );
+            case "nobody_new":
+                return i18n(
+                    "Everyone in the Organization can open it already.",
+                );
+            default:
+                return i18n(
+                    "It cannot be filed there now: the folder changed since the proposal, or you may no longer file into it.",
+                );
+        }
+    }
+    function shownNotes(): string[] {
+        if (recording.title === null) return [];
+        if (!open) {
+            return change.waitsToBeShared
+                ? [
+                      i18n(
+                          "It waits to be shared until its processing and your review are done.",
+                      ),
+                  ]
+                : [];
+        }
+        return [
+            gains === "everyone" &&
+                i18n(
+                    "The people named in it and what was learned from it go into the Organization's Almanac. The people stay there even if you take the recording out later.",
+                ),
+            change.deletedInTime &&
+                i18n(
+                    "While it is there, the Organization's retention rules delete what is old.",
+                ),
+            gains === "members" &&
+                i18n(
+                    "They can open it at once, also when its speakers are unnamed or its review is unfinished. So will whoever is added to the folder later.",
+                ),
+            change.startsProcessing &&
+                i18n("Filing it may start its processing."),
+            problems === null &&
+                i18n(
+                    "It is shared only once its speakers are named and its review is finished.",
+                ),
+            gains === "everyone" &&
+                problems?.length === 0 &&
+                i18n(
+                    "If the folder has it processed first, it is shared once that and your review are done.",
+                ),
+            problems && problems.length > 0 && i18n("It cannot be shared yet."),
+            ...(problems ?? []).map(problemMessage),
+        ].filter((note) => typeof note === "string");
+    }
+    function staleText(): string {
+        switch (change.staleReason) {
+            case "conflict":
+                return i18n(
+                    "Not applied: the folder was deleted, or you may no longer file into it.",
+                );
+            case "gone":
+                return i18n(
+                    "Not applied: the recording or its transcript was deleted.",
+                );
+            default:
+                return i18n(
+                    "Not applied: the recording is elsewhere in the Organization by now, or other people can open the folder than when it was proposed.",
+                );
+        }
+    }
+    return (
+        <ChangeRow
+            {...row}
+            change={change}
+            title={recording.title ?? i18n("A deleted recording")}
+            newTitle={null}
+            facts={
+                <>
+                    {facts.join(", ")}
+                    {recording.title !== null && (
+                        <>
+                            {facts.length > 0 && ", "}
+                            <Link
+                                href={itemDetailHref(recording.id, {
+                                    view: "private",
+                                })}
+                                className="text-primary hover:underline"
+                            >
+                                {i18n("open")}
+                            </Link>
+                        </>
+                    )}
+                </>
+            }
+            quote={
+                open &&
+                recording.title !== null && (
+                    <p
+                        className={`text-xs font-medium ${gains === "members" ? "text-restricted" : "text-organization"}`}
+                    >
+                        {access()}
+                    </p>
+                )
+            }
+            notes={shownNotes()}
             staleText={staleText()}
         />
     );
@@ -738,7 +913,7 @@ function ChangeRow({
     /** What it would be called, or was once the change was applied. */
     newTitle: string | null;
     facts: ReactNode;
-    /** The words of the recording the change rests on. */
+    /** The words of the recording the change rests on, or who can open it then. */
     quote?: ReactNode;
     notes: string[];
     /** Why it was not applied, when it was not. */

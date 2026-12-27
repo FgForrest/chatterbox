@@ -133,7 +133,7 @@ export default async function ReviewQueuePage({
                     </h2>
                     <p className="text-sm text-muted-foreground">
                         {i18n(
-                            "Where to file your recordings, what to call them, and how to arrange your private folders. Only you see this, and nothing changes until you apply it.",
+                            "Where to file your recordings, what to call them, how to arrange your private folders, and what to share with the Organization. Only you see this, and nothing changes until you apply it.",
                         )}
                     </p>
                     <RecordingProposalList

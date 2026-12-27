@@ -20,6 +20,7 @@ import { RecordingProposalList } from "@/components/almanac/recording-proposal-l
 import type {
     FolderChangeView,
     ItemChangeView,
+    OrganizationFilingView,
     SpeakerChangeView,
 } from "@/lib/recordings/change-proposals";
 
@@ -549,5 +550,97 @@ describe("speakers an agent proposes to name", () => {
             ),
         ).toBeTruthy();
         expect(screen.queryByRole("checkbox")).toBeNull();
+    });
+});
+
+describe("recordings an agent proposes to share with the Organization", () => {
+    const filing = (change: Partial<OrganizationFilingView> = {}): Change =>
+        ({
+            op: "file_in_organization",
+            folder: {
+                id: "team",
+                path: ["Team"],
+                isNew: false,
+                exported: false,
+            },
+            gains: "everyone",
+            members: [],
+            restricted: false,
+            startsProcessing: false,
+            problems: [],
+            deletedInTime: false,
+            waitsToBeShared: false,
+            ...change,
+        }) as unknown as Change;
+
+    it("puts them last, unticked, and says who will open them", () => {
+        show(
+            filing({ deletedInTime: true }),
+            filing({
+                folder: {
+                    id: "board",
+                    path: ["Board"],
+                    isNew: false,
+                    exported: false,
+                },
+                gains: "members",
+                restricted: true,
+                startsProcessing: true,
+                members: ["Jitka Dvořáková", "Petr Malý"],
+            }),
+            filing({ gains: "nobody_new", from: ["Old"] }),
+            {},
+            rename(),
+        );
+        expect(
+            screen
+                .getAllByRole("heading", { level: 4 })
+                .map((h) => h.textContent),
+        ).toEqual([
+            "Into Clients",
+            "Rename",
+            "Into the Organization: Team",
+            "Into the Organization: Board",
+        ]);
+        expect(ticked()).toEqual([true, true, false, false, false]);
+        for (const text of [
+            "Everyone in the Organization will be able to open it.",
+            "Jitka Dvořáková, Petr Malý and the Organization's curators will be able to open it.",
+            "Everyone in the Organization can open it already.",
+            /stay there even if you take the recording out later.*retention rules/,
+            /now in Old/,
+            /open it at once.*added to the folder later/,
+            /may start its processing/,
+            /If the folder has it processed first/,
+        ]) {
+            expect(screen.getByText(text)).toBeTruthy();
+        }
+    });
+
+    it("says what it waits for, before and after it is applied", () => {
+        show(
+            filing({
+                problems: [
+                    {
+                        kind: "unresolved_speakers",
+                        source: "riffado",
+                        labels: ["speaker_0"],
+                    },
+                ],
+            }),
+            filing({ state: "applied", gains: null, waitsToBeShared: true }),
+            filing({ state: "stale", staleReason: "changed", gains: null }),
+            filing({ gains: null }),
+            filing({ problems: null }),
+        );
+        for (const text of [
+            /It cannot be shared yet\. 1 speaker is/,
+            /It waits to be shared until/,
+            /other people can open the folder than when/,
+            /It cannot be filed there now/,
+            /shared only once its speakers are named/,
+        ]) {
+            expect(screen.getByText(text)).toBeTruthy();
+        }
     });
 });

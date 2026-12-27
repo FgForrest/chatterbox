@@ -1,14 +1,14 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-27 01:10
+updated: 2026-12-27 10:45
 status: superseded
 kind: feature
 issues: []
 prs: [617, 618, 619, 621, 622]
 areas: [src/lib/recordings/change-proposals.ts, src/lib/recordings/change-proposal-store.ts, src/lib/recordings/care.ts, src/lib/recordings/speaker-proposals.ts, src/lib/recordings/change-proposal-erasure.ts, src/lib/mcp/tools/recording-speakers.ts, src/lib/recordings/rename.ts, src/lib/folders/folders.ts, src/lib/folders/private-folder-use.ts, src/lib/mcp/tools/recording-care.ts, src/lib/mcp/tools/recording-proposals.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: []
-superseded-by: [2026-12-27-agent-passes-on-the-persons-decision]
+superseded-by: [2026-12-27-agent-passes-on-the-persons-decision, 2026-12-27-agent-proposes-to-share-with-the-organization]
 relates: [2026-12-23-almanac-proposals-belong-to-their-curator]
 ---
 
@@ -20,7 +20,9 @@ rename them. Nothing changes until the person applies a change under **Review**.
 
 **Superseded in part:** the person no longer has to apply a change under Review. Their agent may do
 it when it states their explicit consent
-([2026-12-27-agent-passes-on-the-persons-decision](2026-12-27-agent-passes-on-the-persons-decision.md)). The rest of this
+([2026-12-27-agent-passes-on-the-persons-decision](2026-12-27-agent-passes-on-the-persons-decision.md)). It may also
+propose to file a recording into the Organization's folders, which changes who can open it
+([2026-12-27-agent-proposes-to-share-with-the-organization](2026-12-27-agent-proposes-to-share-with-the-organization.md)). The rest of this
 record holds.
 
 ## Why
@@ -145,7 +147,7 @@ screen, `src/tests/mcp/recording-care.integration.test.ts` the overview.
   folder puts it where the recording is by then; deleting the folder in the app still drops it.
 - An interrupted recording or a video still being uploaded does not hold a folder; when it ends after
   the folder went, the recording arrives in no folder, as after a deletion in the app.
-- Not done yet: moves into the Organization's folders. An agent cannot propose that nobody knows a speaker, or to clear an answer.
+- An agent cannot propose that nobody knows a speaker, or to clear an answer.
 
 - As in the app, a rename moves the recording's files before the title is written. When the change
   is then refused, the files carry the proposed title until the storage reconciliation job, queued
