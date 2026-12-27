@@ -1,11 +1,11 @@
 ---
 title: An agent may propose to share a person's recording with the Organization, and pass on their consent to it
 date: 2026-12-27
-updated: 2026-12-27 10:45
+updated: 2026-12-27 10:50
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [623]
 areas: [src/lib/recordings/organization-filing.ts, src/lib/recordings/change-proposals.ts, src/lib/recordings/change-consent.ts, src/lib/folders/folders.ts, src/lib/mcp/tools/recording-proposals.ts, src/lib/mcp/tools/recording-care.ts, src/components/almanac/recording-proposal-list.tsx]
 supersedes: [2026-12-26-recordings-ordered-by-an-agent-as-proposals, 2026-12-27-agent-passes-on-the-persons-decision]
 superseded-by: []
@@ -100,4 +100,4 @@ review, sharing beside the deletion of a person, consent over MCP, and a backup 
 
 - **2026-12-23**: agreed with the maintainer that these changes come last, marked and never
   preselected, and show who gains access.
-- **2026-12-27**: implemented.
+- **2026-12-27**: implemented (#623).
