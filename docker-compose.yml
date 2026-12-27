@@ -121,6 +121,7 @@ services:
 
       # Encryption
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}
 
       # Storage (optional defaults)
       DEFAULT_STORAGE_TYPE: ${DEFAULT_STORAGE_TYPE:-local}

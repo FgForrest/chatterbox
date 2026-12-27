@@ -116,6 +116,7 @@ Ponechte stávající databázový svazek. Jeho smazáním byste přišli o data
 | ----------------------- | ----------- | ------------------------------------------------------------------- |
 | `DEFAULT_STORAGE_TYPE`  | `local`     | `local` nebo `s3`. Výchozí pro nové uživatele; možnost individuálně změnit v UI.|
 | `LOCAL_STORAGE_PATH`    | `./storage` | Systémová cesta k souborům, pokud `DEFAULT_STORAGE_TYPE=local`.                  |
+| `AUDIO_ENCRYPTION`      | `all`       | `all`, `new` nebo `off`. Šifruje zvuk nahrávek v úložišti klíčem `ENCRYPTION_KEY`. `all` i `new` šifrují vše nově zapsané; některé z dalších vydání při `all` převede i starší zvuk. `off` zapisuje nešifrovaně. Obě podoby se dají číst v každém režimu. Viz [Šifrování uložených dat](../reference/encryption-at-rest). |
 | `S3_ENDPOINT`           | —           | URL koncového bodu. Prázdné pro AWS S3.                                    |
 | `S3_BUCKET`             | —           | Název kontejneru.                                                        |
 | `S3_REGION`             | —           | Region (`auto` na R2).                                            |

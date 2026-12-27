@@ -1,9 +1,9 @@
 ---
 title: Šifrování uložených dat
-description: Šifrování obálkou AES-256-GCM pro citlivá pole databáze.
+description: Šifrování AES-256-GCM pro citlivá pole databáze a zvuk nahrávek.
 ---
 
-Klepna šifruje uživatelská obsahová pole v databázi algoritmem AES-256-GCM,
+Klepna šifruje uživatelská obsahová pole v databázi a zvuk nahrávek v úložišti algoritmem AES-256-GCM,
 kdy klíč je odvozen z proměnné prostředí `ENCRYPTION_KEY`, kterou již běhové prostředí
 vyžaduje.
 
@@ -34,6 +34,22 @@ Předchozí šifrování (beze změny):
 - `plaud_connections.bearer_token`
 - `api_credentials.api_key`
 
+### Zvuk nahrávek v úložišti
+
+Při výchozí hodnotě `AUDIO_ENCRYPTION=all` a při hodnotě `new` Klepna šifruje vše, co
+zapisuje do místního nebo S3 úložiště: zvuk nahrávek, části posílané rozšířením pro
+nahrávání, nahraná zdrojová videa a výsledky střihu. Každý soubor má vlastní náhodný klíč,
+zabalený pod `ENCRYPTION_KEY` a uložený v hlavičce souboru. Soubor se šifruje po úsecích
+64 KiB, takže se v přehrávači dá dál přeskakovat. Přehrávání změněného, zkráceného nebo
+přeházeného souboru se zastaví na poškozeném místě.
+
+- **Dříve uložený zvuk zatím zůstává nešifrovaný.** Klepna čte obě podoby. Některé
+  z dalších vydání ho při hodnotě `all` převede, při hodnotě `new` zůstane, jak je.
+- **Soubory ve složce úložiště si nechají názvy, ale přímo se nepřehrají.** Přehrajte je
+  nebo stáhněte v Klepně, případně použijte export do složky nebo zálohu.
+- **`off` vypne šifrování nových souborů.** Už zašifrované soubory tak zůstanou a Klepna je
+  dál přečte.
+
 Mimo rozsah této vrstvy:
 
 - **Čitelné názvy.** `recordings.storage_path` a `recordings.storage_filename` mohou
@@ -42,10 +58,15 @@ Mimo rozsah této vrstvy:
   šifrování do `folder_export_directories.directory_name` a `.logical_path`,
   `folder_export_placements.directory_name` a `.logical_path` a do polí `logical_path`
   v tabulkách `folder_export_materializations`, `filesystem_export_nodes` a `drive_export_nodes`.
-- **Zvukové soubory, přepisy a shrnutí v úložišti a složkové exporty.** Klepna je
-  zapisuje bez aplikačního šifrování. Kdo může číst z úložiště nebo z cíle exportu,
+- **Zvuk uložený před zavedením šifrování, soubory přepisů a shrnutí, složkové exporty
+  a zálohy.** Nejsou šifrované. Kdo může číst z úložiště nebo z cíle exportu,
   může číst zde uložené názvy i soubory včetně exportované pošty. Původní e-mailové
   zprávy jsou v primárním úložišti zašifrované a jejich klíče vycházejí z identifikátorů.
+- **Dočasné soubory.** Střih, spojování částí z rozšíření, převod videa a příprava zvuku
+  pro přepis nebo křivku zapisují nešifrovaná data do dočasného adresáře serveru a po
+  dokončení je smažou. Násilně ukončený proces je tam může nechat.
+- **Zaměněné soubory.** Kdo může do úložiště zapisovat, může zaměnit jednu zašifrovanou
+  nahrávku za jinou z téže instance a Klepna to nepozná.
 - **Vyhledávání.** Fulltextové vyhledávání v přepisech zatím není implementováno,
   takže šifrováním `text` nedochází ke zhoršení funkce. Pokud bude vyhledávání
   doplněno později, bude potřeba HMAC index ztokenizovaných dat — nikoliv tato úprava.
@@ -55,6 +76,7 @@ Mimo rozsah této vrstvy:
 ## Proti čemu toto chrání
 
 - Odcizené zálohy nebo snímky databáze
+- Odcizený disk úložiště, S3 kontejner nebo jejich kopie, pokud jde o zvuk zapsaný šifrovaně
 - Přístup k replikám pro čtení bez přístupu k aplikačnímu serveru
 - SQL-injection, která pouze čte, ale nespouští kód aplikace
 - Operátoři s přístupem pouze k databázi potřebují ke čtení šifrovaných polí klíč
@@ -89,8 +111,9 @@ na stejném stroji jako Váš Klepna instance. Server stále drží
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Ztráta klíče znamená, že šifrovaný obsah nebude možné obnovit. Klíč
-zálohujte odděleně od databáze.
+Ztráta klíče znamená, že šifrovaný obsah včetně zvuku nahrávek nebude možné obnovit.
+Klíč zálohujte odděleně od databáze i úložiště. Každý šifrovaný zvukový soubor nese ID
+svého klíče, takže při špatném klíči chyba v logu řekne, který klíč soubor potřebuje.
 
 Soubory záloh vytvořené nástrojem `/api/backup` jsou **v otevřeném textu** záměrně —
 jde o uživatelský export. Ukládejte je stejně pečlivě, jako byste ukládali

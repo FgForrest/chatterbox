@@ -529,6 +529,14 @@ const baseEnvSchema = z.object({
         }),
 
     ENCRYPTION_KEY: z.string().optional(),
+    /**
+     * Encrypt recording media in storage. `new` encrypts what is written from now on; `all`
+     * also covers media already stored, which no release converts yet; `off` writes plaintext.
+     */
+    AUDIO_ENCRYPTION: z.preprocess(
+        unsetIfEmpty,
+        z.enum(["all", "new", "off"]).optional().default("all"),
+    ),
 
     DEFAULT_STORAGE_TYPE: z.enum(["local", "s3"]).optional().default("local"),
     LOCAL_STORAGE_PATH: z.string().optional().default("./storage"),
@@ -1231,6 +1239,7 @@ export function readEnvInput(): Record<EnvInputKey, string | undefined> {
             process.env.RATE_LIMIT_TRUST_PROXY_HEADERS,
         RATE_LIMIT_CLIENT_IP_HEADER: process.env.RATE_LIMIT_CLIENT_IP_HEADER,
         ENCRYPTION_KEY: process.env.ENCRYPTION_KEY,
+        AUDIO_ENCRYPTION: process.env.AUDIO_ENCRYPTION,
         DEFAULT_STORAGE_TYPE: process.env.DEFAULT_STORAGE_TYPE,
         LOCAL_STORAGE_PATH: process.env.LOCAL_STORAGE_PATH,
         S3_ENDPOINT: process.env.S3_ENDPOINT,

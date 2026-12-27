@@ -1,10 +1,10 @@
 ---
 title: Encryption at rest
-description: AES-256-GCM envelope encryption for sensitive database fields.
+description: AES-256-GCM encryption for sensitive database fields and recording audio.
 ---
 
-Chatterbox encrypts user content fields in the database with AES-256-GCM,
-keyed off the `ENCRYPTION_KEY` environment variable that the runtime
+Chatterbox encrypts user content fields in the database and recording audio
+in storage with AES-256-GCM, keyed off the `ENCRYPTION_KEY` environment variable that the runtime
 already requires.
 
 This is **server-held-key envelope encryption.** It is not zero-knowledge.
@@ -32,6 +32,22 @@ Pre-existing encryption (unchanged):
 - `plaud_connections.bearer_token`
 - `api_credentials.api_key`
 
+### Recording audio in storage
+
+With `AUDIO_ENCRYPTION` at its default `all`, or at `new`, Chatterbox encrypts
+what it writes to local or S3 storage: recording audio, the chunks the recorder
+extension sends, uploaded video sources and the results of a cut. Each file has
+its own random key, wrapped under `ENCRYPTION_KEY` and kept in the file's header.
+The file is encrypted in 64 KiB segments, so the player can still seek, and
+playback of a changed, shortened or reordered file stops at the damaged place.
+
+- **Audio stored earlier stays unencrypted for now.** Chatterbox reads both forms.
+  A later release will convert it under `all`; under `new` it stays as it is.
+- **Files in the storage folder keep their names but do not play directly.** Play
+  or download them in Chatterbox, or use a folder export or a backup.
+- **`off` stops encrypting new files.** Files already encrypted stay so and
+  remain readable in Chatterbox.
+
 Out of scope for this layer:
 
 - **Readable names.** `recordings.storage_path` and `recordings.storage_filename`
@@ -42,10 +58,15 @@ Out of scope for this layer:
   `.logical_path`, and in the `logical_path` fields of
   `folder_export_materializations`, `filesystem_export_nodes`, and
   `drive_export_nodes`.
-- **Stored audio, transcript and summary files, and folder exports.** Chatterbox
-  writes these without application-layer encryption. Someone with read access to
-  the storage or export target can read the names and the files there, including
+- **Audio stored before audio encryption, transcript and summary files, folder
+  exports and backups.** These are not encrypted. Someone with read access to the
+  storage or export target can read the names and the files there, including
   exported mail. Raw mail in primary storage is encrypted and uses an ID-based key.
+- **Temporary files.** Cutting, joining recorder chunks, converting video, and
+  preparing audio for transcription or a waveform write plaintext to the server's
+  temporary directory and delete it when done. A process that is killed can leave it.
+- **Swapped files.** Someone who can write to the storage can replace one encrypted
+  recording with another from the same instance; Chatterbox does not notice.
 - **Search.** No full-text search on transcripts is implemented today, so
   encrypting `text` causes no regression. If search lands later, it will
   need a tokenized HMAC index — not this PR.
@@ -53,6 +74,7 @@ Out of scope for this layer:
 ## What this protects against
 
 - Stolen DB backups or snapshots
+- A stolen storage disk, bucket or copy of it, for audio written encrypted
 - Read-replica access without app-server access
 - A SQL-injection that reads but does not execute application code
 - Operators with DB-only access need the app-server key to read encrypted fields.
@@ -84,8 +106,10 @@ with:
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Losing the key makes encrypted content unrecoverable. Backup the key
-separately from the database.
+Losing the key makes encrypted content unrecoverable, recording audio included.
+Back up the key separately from the database and the storage. Each encrypted audio
+file names the ID of its key, so with a wrong key the error in the log says which
+one the file needs.
 
 Backup files produced by `/api/backup` are **plaintext** by design — they
 are the user's own export. Store them with the same care you'd give the

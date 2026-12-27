@@ -309,5 +309,7 @@ A reminder, because this trips people up:
   AES-256-GCM (see [Encryption at rest](../reference/encryption-at-rest)).
 - **In a backup file produced by `/api/backup`**, those fields are
   decrypted before serialization. Your responsibility from there.
-- **Audio files in storage** are *not* encrypted by Chatterbox's
-  app-layer encryption — use bucket-level SSE if you need that.
+- **Audio files in storage** are encrypted when Chatterbox writes them, unless
+  `AUDIO_ENCRYPTION=off`; audio stored earlier is not. A copy of the storage
+  folder or bucket is therefore usable only with the same `ENCRYPTION_KEY`. The
+  audio in a backup file is decrypted and plays anywhere.
