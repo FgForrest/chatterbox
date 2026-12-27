@@ -94,7 +94,10 @@ export async function changeTranscriptSpeaker(
     args: SpeakerChangeArgs,
 ): Promise<string | null> {
     const named = await db.transaction(async (tx) => {
-        if (args.answer.kind === "entity") await lockOrgPeople(tx);
+        // A proposed name finds the person another one makes.
+        const findsByName = args.guard && "displayName" in args.answer;
+        if (args.answer.kind === "entity" || findsByName)
+            await lockOrgPeople(tx);
         else await lockOrgPeopleShared(tx);
         const result = await changeTranscriptSpeakerInTx(tx, args);
         if (result) await args.named?.(tx, result);

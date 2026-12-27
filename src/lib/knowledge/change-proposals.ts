@@ -3763,6 +3763,8 @@ export async function decideProposalChanges(
         let corrected: CorrectedRecording | null | undefined;
         const outcome = await retryOnDeadlock(() =>
             db.transaction(async (tx) => {
+                replan = undefined;
+                corrected = undefined;
                 if (decision === "apply") await lockOrgPeople(tx);
                 const [target] = await tx
                     .select({ ownerId: almanacChangeProposals.userId })

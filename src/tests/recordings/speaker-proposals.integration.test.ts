@@ -22,6 +22,7 @@ import {
     people,
     recordingChangeProposals,
     recordingFolders,
+    taskUpdateProposals,
     transcriptions,
     transcriptSpeakers,
     users,
@@ -383,6 +384,39 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
         expect((await views())[2]?.person.name).toBe("Jitka Malá");
     });
 
+    it("makes one person for two proposals applied at once", async () => {
+        const [a, b] = [await talk("a"), await talk("b")];
+        const first = await propose(name("a", a, { name: JITKA }));
+        const second = await propose(name("b", b, { name: JITKA }));
+        expect(await Promise.all([apply(first), apply(second)])).toEqual([
+            ["applied"],
+            ["applied"],
+        ]);
+        expect(await peopleCalled(JITKA)).toHaveLength(1);
+    });
+
+    it("names who the person it made was merged into", async () => {
+        const [a, b] = [await talk("a"), await talk("b")];
+        const id = await propose(
+            name("a", a, { name: JITKA }),
+            name("b", b, { name: JITKA }),
+        );
+        await apply(id, 0);
+        const [made] = await peopleCalled(JITKA);
+        const kept = await insertPerson(db(), orgUserId, "Jitka Malá");
+        await db()
+            .update(people)
+            .set({ mergedIntoId: kept })
+            .where(eq(people.id, made?.id ?? ""));
+        await shareRecording(db(), "b", orgUserId);
+        expect((await views())[1]?.person).toEqual({
+            name: "Jitka Malá",
+            isNew: false,
+        });
+        expect(await apply(id, 1)).toEqual(["applied"]);
+        expect((await speakerOf(b))[0]?.personId).toBe(kept);
+    });
+
     it("takes somebody of that name who is there by now, unless there are two", async () => {
         const [a, b] = [await talk("a"), await talk("b")];
         const id = await propose(
@@ -542,13 +576,22 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
 
     it("forgets what a person was called when it was proposed", async () => {
         const transcript = await talk("a");
+        const [b, c] = [await talk("b"), await talk("c")];
         const { id } = await proposeRecordingChanges({
             userId: ALICE,
             clientId: null,
             title: `Name ${JITKA}`,
             changes: [name("a", transcript, { name: JITKA })],
         });
+        await propose(name("b", b, { name: JITKA }));
         await apply(id);
+        const [known] = await peopleCalled(JITKA);
+        await proposeRecordingChanges({
+            userId: ALICE,
+            clientId: null,
+            title: `Speaker 0 is ${JITKA}`,
+            changes: [name("c", c, { id: known?.id ?? "" })],
+        });
         const [made] = await peopleCalled(JITKA);
         await db()
             .update(people)
@@ -563,12 +606,23 @@ describeWithDatabase("speakers named by an agent (PostgreSQL)", () => {
         const ids = ["a", "b", "c", "d", "e", "f"];
         for (const id of ids) {
             const transcript = await talk(id);
-            await insertTask(db(), {
+            const theirs = ids.indexOf(id) % 2 === 0;
+            const taskId = await insertTask(db(), {
                 userId: ALICE,
                 recordingId: id,
                 text: "Call back",
-                assigneePersonId: jitka,
+                assigneePersonId: theirs ? jitka : null,
             });
+            // Heard in the same recording: the task may be theirs.
+            await db()
+                .insert(taskUpdateProposals)
+                .values({
+                    taskId,
+                    itemId: id,
+                    userId: ALICE,
+                    kind: "assignee",
+                    proposedAssigneePersonId: jitka,
+                } as typeof taskUpdateProposals.$inferInsert);
             await propose(name(id, transcript, { id: jitka }));
         }
         await Promise.all([

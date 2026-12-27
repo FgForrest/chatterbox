@@ -1453,6 +1453,7 @@ async function applyChange(
                         now.change.op === "name_speaker"
                             ? await speakerAnswerInTx(
                                   tx,
+                                  userId,
                                   scopeUserId,
                                   now.change,
                               )

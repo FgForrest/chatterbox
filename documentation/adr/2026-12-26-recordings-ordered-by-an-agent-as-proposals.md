@@ -1,7 +1,7 @@
 ---
 title: An agent proposes how to order a person's recordings, and each change is applied by the function the app itself uses
 date: 2026-12-26
-updated: 2026-12-27 00:40
+updated: 2026-12-27 01:10
 status: superseded
 kind: feature
 issues: []
@@ -112,8 +112,8 @@ functions take.
   Deleting a person takes the people's lock exclusively and the recordings naming them, then the
   proposals (`forgetPeopleInRecordingProposalsInTx`): of everyone for a person of the Organization, of the owner
   for a private one. Proposing a name takes the people's lock (shared) first and looks at the people
-  again, so nothing is stored about someone deleted meanwhile. Deleting a recording and deleting a person both lock recordings, tasks and then
-  proposals. It removes the name, the quote and reasons that name them. Proposed titles stay, as titles do.
+  again, so nothing is stored about someone deleted meanwhile. Deleting a recording and deleting a person both lock recordings, tasks, these
+  proposals and only then the changes proposed to tasks. It removes the name, the quote and reasons that name them. Proposed titles stay, as titles do.
 - What a proposal says of a speaker comes from a transcript, so a caller needs `transcripts:read` for it, also
   to read or decide a change made earlier.
 - A guard uses only its `tx`. It checks again that the folder is the person's own, below the root and

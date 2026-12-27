@@ -13,7 +13,6 @@ import {
     transcriptSpeakers,
 } from "@/db/schema";
 import { decryptText } from "@/lib/encryption/fields";
-import { resolveTargetInTx } from "@/lib/knowledge/aliases";
 import { normalizeName } from "@/lib/knowledge/name-match";
 import { visibleOwnerCondition } from "@/lib/knowledge/org-people";
 import { listPeople, type Person } from "@/lib/knowledge/people";
@@ -473,34 +472,41 @@ export async function speakerStaleness(
 }
 
 /**
- * Who a change names in the Almanac `scopeUserId` writes to, under the
+ * Who `userId`'s change names in the Almanac `scopeUserId` writes to, under the
  * proposal's lock: a new person is the one an earlier change of the proposal
  * made, or one who has that name by now, and is made only when there is none.
  * Null when several have it.
  */
 export async function speakerAnswerInTx(
     tx: Tx,
+    userId: string,
     scopeUserId: string,
     { person }: SpeakerChange,
 ): Promise<SpeakerAnswer | null> {
     if ("id" in person) return { kind: "name", personId: person.id };
     if (person.made) {
         const [made] = await tx
-            .select({ id: people.id })
+            .select({ id: people.id, mergedIntoId: people.mergedIntoId })
             .from(people)
             .where(
                 and(
                     eq(people.id, person.made),
-                    visibleOwnerCondition(people.userId, scopeUserId),
+                    visibleOwnerCondition(people.userId, userId),
                 ),
             )
             .limit(1);
-        if (made) {
-            const target = await resolveTargetInTx(tx, scopeUserId, {
-                personId: made.id,
-            });
-            if ("personId" in target) return { kind: "name", ...target };
-        }
+        const [usable] = await tx
+            .select({ id: people.id })
+            .from(people)
+            .where(
+                and(
+                    eq(people.id, made?.mergedIntoId ?? person.made),
+                    visibleOwnerCondition(people.userId, scopeUserId),
+                    isNull(people.mergedIntoId),
+                ),
+            )
+            .limit(1);
+        if (usable) return { kind: "name", personId: usable.id };
     }
     const rows = await tx
         .select({ id: people.id, name: people.displayName })
