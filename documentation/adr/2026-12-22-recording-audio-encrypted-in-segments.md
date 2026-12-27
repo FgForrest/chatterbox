@@ -113,6 +113,10 @@ required already. `off` stays for people who read the storage folder with other 
   copy. Encrypting takes about 4 ms per MiB including the write. S3 was not measured.
 - Reading a 200 MiB object: one stream 27 to 32 MiB, three at once 36 MiB, plaintext 17 to 18 MiB.
 
+- 2026-12-27, the built image with local storage: upload, seeking, waveform, a converted video, a recorder session
+  with one chunk sent twice at once, a cut, a backup, audio stored before in plaintext, and encrypted audio read with
+  `off`; playback and seeking also in Chromium. S3 was not run in the app.
+
 ## Consequences & open follow-ups
 
 - Losing `ENCRYPTION_KEY` now loses new audio too. The startup log names the key's ID, and so does
