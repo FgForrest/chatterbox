@@ -115,7 +115,8 @@ required already. `off` stays for people who read the storage folder with other 
 
 - 2026-12-27, the built image with local storage: upload, seeking, waveform, a converted video, a recorder session
   with one chunk sent twice at once, a cut, a backup, audio stored before in plaintext, and encrypted audio read with
-  `off`; playback and seeking also in Chromium. S3 was not run in the app.
+  `off`; playback and seeking also in Chromium. Over an S3-compatible
+  store (SeaweedFS) the same, except the browser and reading with `off`.
 
 ## Consequences & open follow-ups
 
