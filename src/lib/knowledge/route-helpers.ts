@@ -53,7 +53,7 @@ export async function accountsNamingEntities(
     return [...new Set(rows.flatMap((row) => [row.scope, row.owner]))];
 }
 
-/** Every account whose transcripts name one of these people as a speaker. */
+/** Every account whose transcripts name one of these people, as a speaker or by a correction. */
 export async function accountsNamingPeople(
     personIds: readonly string[],
     executor: Pick<typeof db, "selectDistinct"> = db,
@@ -63,7 +63,23 @@ export async function accountsNamingPeople(
         .selectDistinct({ userId: transcriptSpeakers.userId })
         .from(transcriptSpeakers)
         .where(inArray(transcriptSpeakers.personId, [...personIds]));
-    return rows.map((row) => row.userId);
+    const corrected = await executor
+        .selectDistinct({
+            scope: transcriptCorrections.userId,
+            owner: transcriptions.userId,
+        })
+        .from(transcriptCorrections)
+        .innerJoin(
+            transcriptions,
+            eq(transcriptions.id, transcriptCorrections.transcriptionId),
+        )
+        .where(inArray(transcriptCorrections.targetPersonId, [...personIds]));
+    return [
+        ...new Set([
+            ...rows.map((row) => row.userId),
+            ...corrected.flatMap((row) => [row.scope, row.owner]),
+        ]),
+    ];
 }
 
 /**

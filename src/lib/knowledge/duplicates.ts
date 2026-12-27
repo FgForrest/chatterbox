@@ -467,6 +467,26 @@ export async function dismissDuplicateInTx(
             "Duplicate pair not found",
             404,
         );
+    await dismissPairInTx(tx, { scope, actorId, kind, left, right });
+}
+
+/** Remember a pair the caller checked as not the same, in `scope`. */
+export async function dismissPairInTx(
+    tx: Tx,
+    {
+        scope,
+        actorId,
+        kind,
+        left,
+        right,
+    }: {
+        scope: string;
+        actorId: string;
+        kind: DuplicateKind;
+        left: string;
+        right: string;
+    },
+): Promise<void> {
     const [first = "", second = ""] = [left, right].sort();
     await tx
         .insert(almanacDuplicateDismissals)

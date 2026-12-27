@@ -21,8 +21,10 @@ import {
     transcriptSpeakers,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { addFormerNameInTx } from "@/lib/knowledge/aliases";
 import { assertAlmanacOwner } from "@/lib/knowledge/almanac-access";
 import { forgetProposedNamesInTx } from "@/lib/knowledge/change-proposal-erasure";
 import { type Entity, getEntity } from "@/lib/knowledge/entities";
@@ -56,6 +58,7 @@ import {
     scopesNamingInTx,
 } from "@/lib/knowledge/scope-generation";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
+import { forgetPeopleInRecordingProposalsInTx } from "@/lib/recordings/change-proposal-erasure";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
 export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
@@ -338,7 +341,8 @@ export async function getPerson(
     return toPerson(row, notes);
 }
 
-function assertPersonEmail(email: string | null | undefined): void {
+/** Refuse (400) an address that takes mail in for the app, which is nobody's. */
+export function assertPersonEmail(email: string | null | undefined): void {
     if (email && isInternalMailAddress(email)) {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
@@ -817,25 +821,25 @@ async function finishChosenMergeInTx(
 }
 
 /**
- * Fold the Organization's people `loserIds` into `keepId` as a curator, the
- * name and the facts that clash chosen for all of them at once
+ * Fold one owner's people `loserIds` into `keepId` (the Organization's as a
+ * curator, or the actor's own), the name and the facts that clash chosen for all of them at once
  * (`mergeState`). Inside the caller's transaction, under the
  * Organization-people lock. Returns the scopes whose knowledge names them.
  */
-export async function mergeOrgPeopleInTx(
+export async function mergeOwnedPeopleInTx(
     tx: Tx,
     actorId: string,
-    orgUserId: string,
+    ownerId: string,
     keepId: string,
     loserIds: readonly string[],
     choices: MergeChoices,
 ): Promise<Set<string>> {
     const ids = [keepId, ...loserIds];
-    // Refuses a record that is not a live one of the Organization's.
+    // Refuses a record that is not a live one of the owner's.
     const prepared = await prepareMergeChoices(
         tx,
         actorId,
-        orgUserId,
+        ownerId,
         "person",
         ids,
         choices,
@@ -880,7 +884,8 @@ export async function mergeOrgPeopleInTx(
  * `actorId` must be able to change the loser: their own person, or, for
  * a curator, an Organization person. The target may be the
  * actor's own or an Organization person, so anyone can fold a private
- * duplicate into the shared record, but never the reverse.
+ * duplicate into the shared record, but never the reverse. The name it had
+ * stays as the actor's own nickname for them.
  * Comparison choices require two live Organization records and current
  * curator access; the name and conflicting facts are chosen atomically,
  * with both primary emails and the other name retained.
@@ -961,6 +966,12 @@ export async function mergePeople(
         }
         if (loser.ownerRole !== "org" && keep.ownerRole === "org") {
             await moveNotesToOverlay(tx, loser, winnerId);
+            await addFormerNameInTx(
+                tx,
+                loser.userId,
+                { personId: winnerId },
+                { former: loser.displayName, current: keep.displayName },
+            );
         }
         await bumpScopeInTx(tx, scopes);
     });
@@ -985,17 +996,24 @@ export async function deletePerson(
     actorId: string,
     personId: string,
 ): Promise<void> {
-    await db.transaction(async (tx) => {
-        const scopes = await deletePersonInTx(tx, actorId, personId);
-        await bumpScopeInTx(tx, scopes);
-    });
+    await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            const scopes = await deletePersonInTx(tx, actorId, personId);
+            await bumpScopeInTx(tx, scopes);
+        }),
+    );
 }
 
-/** Existing erasure path inside a caller's transaction; returns scopes to bump last. */
+/**
+ * Existing erasure path inside a caller's transaction; returns scopes to bump
+ * last. `becameThing`: the record never was a person and lives on as a thing,
+ * so proposals keep what they say of it.
+ */
 export async function deletePersonInTx(
     tx: Tx,
     actorId: string,
     personId: string,
+    { becameThing = false }: { becameThing?: boolean } = {},
 ): Promise<Set<string>> {
     // Before anything is read: a share may be promoting this person,
     // and the private record it read would be the Organization's by
@@ -1008,16 +1026,25 @@ export async function deletePersonInTx(
         .select({ id: people.id })
         .from(people)
         .where(or(eq(people.id, personId), eq(people.mergedIntoId, personId)));
-    if (row.ownerRole === "org") {
+    // A member's proposal may still name someone a share has since made the
+    // Organization's.
+    if (!becameThing) {
         await forgetProposedNamesInTx(
             tx,
-            row.userId,
+            row.ownerRole === "org" ? null : row.userId,
             doomed.map((person) => person.id),
         );
     }
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    if (!becameThing) {
+        await forgetPeopleInRecordingProposalsInTx(
+            tx,
+            row.ownerRole === "org" ? null : row.userId,
+            doomed.map((person) => person.id),
+        );
+    }
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });
@@ -1199,6 +1226,32 @@ export async function promotePersonInTx(
         .returning({ id: people.id });
     // Deleted since it was read: there is nobody to promote.
     return promoted?.id ?? null;
+}
+
+/**
+ * Fold a private person into the Organization's with the same primary email,
+ * as `promotePersonInTx` would; without one they stay private. The name they
+ * had stays as their owner's nickname for them. The caller holds the
+ * Organization-people lock and bumps the scopes. Whether they were folded.
+ */
+export async function foldPersonTwinInTx(
+    tx: Tx,
+    personId: string,
+    orgUserId: string,
+): Promise<boolean> {
+    const plan = await planPersonPromotionInTx(tx, personId, orgUserId);
+    if (!plan?.row || !plan.foldInto) return false;
+    const keep = await readPersonRow(tx, plan.foldInto);
+    if (!keep) return false;
+    await mergeInTx(tx, keep.id, plan.row.id);
+    await moveNotesToOverlay(tx, plan.row, keep.id);
+    await addFormerNameInTx(
+        tx,
+        plan.row.userId,
+        { personId: keep.id },
+        { former: plan.row.displayName, current: keep.displayName },
+    );
+    return true;
 }
 
 async function meetAccountStatus(

@@ -409,7 +409,6 @@ export function SummaryWidget({
     const taskReview = taskWidget?.visible !== false && (
         <TaskReviewLink
             state={taskState}
-            itemKind={kind}
             speakers={taskSpeakers}
             organizationOnly={view === "org"}
             frame={taskWidget?.frame ?? "dialog"}
@@ -1060,7 +1059,6 @@ export function SummaryWidget({
                     {!editing && (
                         <RecordingTasks
                             state={taskState}
-                            itemKind={kind}
                             speakers={taskSpeakers}
                             organizationOnly={view === "org"}
                             fallback={actionItemFallback}

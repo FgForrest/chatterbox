@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import {
     people,
@@ -70,7 +71,7 @@ export async function insertRecording(
         startTime,
         endTime: new Date(startTime.getTime() + 60_000),
         filesize: 1000,
-        fileMd5: "0".repeat(32),
+        fileMd5: randomUUID().replaceAll("-", ""),
         storageType: "local",
         storagePath: `${userId}/${id}.mp3`,
         plaudVersion: "1",

@@ -63,6 +63,10 @@ const match: TaskMatchView = {
     evidenceText: null,
     evidenceProvenance: null,
     candidate: {
+        shared: false,
+        heldUntilShared: false,
+        canEdit: true,
+        canClose: true,
         id: "target-merge",
         status: "open",
         text: "Send the offer to Acme",

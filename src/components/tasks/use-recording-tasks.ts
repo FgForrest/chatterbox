@@ -1,14 +1,21 @@
 "use client";
 
 import { useExtracted } from "next-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useItemPartVersion } from "@/components/items/item-detail-store";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import {
+    type EarlierTaskAnswer,
+    type EarlierTaskCard,
+    earlierTaskCards,
+    mergeCardReview,
+} from "@/components/tasks/earlier-task-cards";
+import {
     acceptTaskReview,
     addRecordingTask,
     announceTasksChanged,
+    answerEarlierTask,
     changeTask,
     fetchRecordingTasks,
     mergeProposalIntoTarget,
@@ -16,19 +23,13 @@ import {
     skipTaskReview,
     type TaskMergeOptions,
     TaskRequestError,
-    tickTaskUpdate,
     touchTaskReview,
     undoTaskMatch,
 } from "@/components/tasks/task-api";
 import { useDeferredReviewCommit } from "@/hooks/use-deferred-review-commit";
 import { useItemPartReadRevision } from "@/hooks/use-item-part-fetch";
-import type {
-    RecordingTasks,
-    TaskChange,
-    TaskMatchView,
-    TaskUpdateView,
-    TaskView,
-} from "@/lib/tasks/tasks";
+import type { EarlierTaskAnswerInput } from "@/lib/tasks/review-answers";
+import type { RecordingTasks, TaskChange, TaskView } from "@/lib/tasks/tasks";
 
 /** A change to one task: what is sent, and what the row shows meanwhile. */
 export type TaskRowChange = (
@@ -60,6 +61,11 @@ function waitingDecisions(data: RecordingTasks): number {
     return proposals.size + matchOnly.size + followUps.size;
 }
 
+/** The same earlier task can be asked about on two recordings. */
+function answerKey(recordingId: string, cardKey: string): string {
+    return `${recordingId}:${cardKey}`;
+}
+
 /** One recording's tasks and the writes on them, shared by its views. */
 export interface RecordingTasksState {
     itemId: string;
@@ -80,8 +86,14 @@ export interface RecordingTasksState {
     ) => void;
     add: (status: "proposed" | "open") => Promise<TaskView | null>;
     merge: (ids: readonly string[]) => Promise<boolean>;
-    tickUpdate: (update: TaskUpdateView, ticked: boolean) => void;
-    tickMatch: (match: TaskMatchView, ticked: boolean) => void;
+    /** The questions about earlier tasks, with what is chosen on each. */
+    cards: readonly EarlierTaskCard[];
+    /** Choose on a card; `change` is the one field set by hand. */
+    answer: (
+        card: EarlierTaskCard,
+        chosen: EarlierTaskAnswer,
+        change?: Pick<EarlierTaskAnswerInput, "dueDate" | "assigneePersonId">,
+    ) => void;
     mergeInto: (
         sourceTaskId: string,
         targetTaskId: string,
@@ -137,11 +149,16 @@ export function useRecordingTasks(
     );
     const [failed, setFailed] = useState(false);
     const [accepting, setAccepting] = useState(false);
+    // Answers on their way, and those the stored review cannot tell from none.
+    const [answers, setAnswers] = useState<
+        ReadonlyMap<string, EarlierTaskAnswer>
+    >(new Map());
+    const latestAnswer = useRef(new Map<string, EarlierTaskAnswer>());
     const dataRef = useRef<RecordingTasks | null>(null);
     dataRef.current = data;
     // Per row: the version the server last returned, and the write in flight.
     const versions = useRef(new Map<string, number>());
-    const pending = useRef(new Map<string, Promise<unknown>>());
+    const pending = useRef(new Map<string, Promise<boolean>>());
 
     const latestRead = useRef(0);
     const writeEpoch = useRef(0);
@@ -169,15 +186,30 @@ export function useRecordingTasks(
                         ...[...loaded.tasks, ...loaded.proposals].map(
                             (row) => [row.id, row.version] as const,
                         ),
-                        ...loaded.updates.map(
-                            (row) => [`update:${row.id}`, row.version] as const,
-                        ),
-                        ...loaded.matches.map(
-                            (row) => [`match:${row.id}`, row.version] as const,
-                        ),
                     ];
                     versions.current = new Map(rows);
                     setData(loaded);
+                    // An answer stored since, in another tab, replaces "none".
+                    const undecided = new Set(
+                        earlierTaskCards(loaded)
+                            .filter(
+                                (card) =>
+                                    card.answer.answer === null ||
+                                    pending.current.has(`card:${card.key}`),
+                            )
+                            .map((card) => answerKey(recordingId, card.key)),
+                    );
+                    setAnswers(
+                        (current) =>
+                            new Map(
+                                [...current].filter(
+                                    ([key]) =>
+                                        !key.startsWith(
+                                            answerKey(recordingId, ""),
+                                        ) || undecided.has(key),
+                                ),
+                            ),
+                    );
                     setFailed(false);
                     return;
                 }
@@ -229,9 +261,17 @@ export function useRecordingTasks(
 
     /** Queue a write on one row behind the writes before it. */
     const enqueue = (key: string, write: () => Promise<void>) => {
-        const run = (pending.current.get(key) ?? Promise.resolve())
-            .then(write)
-            .catch(failure)
+        const run: Promise<boolean> = (
+            pending.current.get(key) ?? Promise.resolve(true)
+        )
+            .then(async (earlier) => {
+                await write();
+                return earlier;
+            })
+            .catch(async (error: unknown) => {
+                await failure(error);
+                return false;
+            })
             .finally(() => {
                 if (pending.current.get(key) === run) {
                     pending.current.delete(key);
@@ -305,6 +345,9 @@ export function useRecordingTasks(
                 current
                     ? {
                           ...current,
+                          alternatives: current.alternatives?.filter(
+                              (id) => id !== kept.id,
+                          ),
                           proposals: current.proposals
                               .filter(
                                   (row) =>
@@ -323,45 +366,50 @@ export function useRecordingTasks(
         }
     };
 
-    const tickUpdate = (update: TaskUpdateView, ticked: boolean) => {
+    const answer: RecordingTasksState["answer"] = (card, chosen, change) => {
         markChanged();
-        const key = `update:${update.id}`;
-        setData((current) =>
-            current
-                ? {
-                      ...current,
-                      updates: current.updates.map((row) =>
-                          row.id === update.id ? { ...row, ticked } : row,
-                      ),
-                  }
-                : current,
-        );
-        void enqueue(key, async () => {
-            const version = versions.current.get(key) ?? update.version;
-            await tickTaskUpdate(recordingId, update.id, ticked, version);
-        });
-    };
-
-    const tickMatch = (match: TaskMatchView, ticked: boolean) => {
-        markChanged();
-        const key = `match:${match.id}`;
-        setData((current) =>
-            current
-                ? {
-                      ...current,
-                      matches: current.matches.map((row) =>
-                          row.id === match.id ? { ...row, ticked } : row,
-                      ),
-                  }
-                : current,
-        );
-        void enqueue(key, async () => {
-            await tickTaskUpdate(
-                recordingId,
-                match.id,
-                ticked,
-                versions.current.get(key) ?? match.version,
+        const { key } = card;
+        const stored = answerKey(recordingId, key);
+        setAnswers((current) => new Map(current).set(stored, chosen));
+        latestAnswer.current.set(stored, chosen);
+        void enqueue(`card:${key}`, async () => {
+            // What they last wrote into its new task decides if it may go.
+            if (card.proposal) await pending.current.get(card.proposal.id);
+            const { taskId, answer: kind } = chosen;
+            const forget = () =>
+                setAnswers((current) => {
+                    const next = new Map(current);
+                    next.delete(stored);
+                    return next;
+                });
+            const fresh = await answerEarlierTask(recordingId, {
+                taskIds: card.candidates.map((candidate) => candidate.id),
+                taskId,
+                // Only the candidate is picked: nothing is decided yet.
+                answer: kind ?? "none",
+                ...change,
+            }).catch((error: unknown) => {
+                if (latestAnswer.current.get(stored) === chosen) forget();
+                throw error;
+            });
+            // A later answer is on its way; its result replaces this one.
+            if (latestAnswer.current.get(stored) !== chosen) return;
+            const merge = (current: RecordingTasks) =>
+                mergeCardReview(current, fresh, card);
+            const paired = earlierTaskCards(fresh).find(
+                (row) => row.key === key,
             );
+            if (paired?.proposal)
+                versions.current.set(
+                    paired.proposal.id,
+                    paired.proposal.version,
+                );
+            // Finishing the review reads this before the next render.
+            if (dataRef.current && currentId.current === recordingId)
+                dataRef.current = merge(dataRef.current);
+            setData((current) => (current ? merge(current) : current));
+            // What the server cannot tell from no answer stays shown here.
+            if (paired?.answer.answer === kind) forget();
         });
     };
 
@@ -409,18 +457,23 @@ export function useRecordingTasks(
         setAccepting(true);
         try {
             // What the reviewer did last is part of what they accept.
-            await Promise.all(pending.current.values());
+            const stored = await Promise.all(pending.current.values());
+            // One was not stored: the review below is not what they chose.
+            if (stored.includes(false)) return false;
             const shown = dataRef.current;
             const result = await acceptTaskReview(recordingId, {
                 proposals: shown?.proposals.map((row) => row.id) ?? [],
                 updates: shown?.updates.map((row) => row.id) ?? [],
                 matches: shown?.matches.map((row) => row.id) ?? [],
             });
+            const applied = result.accepted + result.updatesApplied;
             toast.success(
-                i18n(
-                    "{count, plural, one {# task change applied} other {# task changes applied}}",
-                    { count: result.accepted },
-                ),
+                applied > 0
+                    ? i18n(
+                          "{count, plural, one {# task change applied} other {# task changes applied}}",
+                          { count: applied },
+                      )
+                    : i18n("Task review finished"),
             );
             if (result.updatesSkipped > 0) {
                 toast.info(
@@ -441,6 +494,7 @@ export function useRecordingTasks(
                         "The proposals changed meanwhile. Look them over again.",
                     ),
                 );
+                setAnswers(new Map());
                 await reload();
             } else {
                 await failure(error);
@@ -465,6 +519,16 @@ export function useRecordingTasks(
         toast.success(i18n("Task match undone"));
     };
 
+    const cards = useMemo(
+        () =>
+            (data ? earlierTaskCards(data) : []).map((card) => ({
+                ...card,
+                answer:
+                    answers.get(answerKey(recordingId, card.key)) ??
+                    card.answer,
+            })),
+        [data, answers, recordingId],
+    );
     const waiting = data ? waitingDecisions(data) : 0;
     return {
         itemId: recordingId,
@@ -502,8 +566,8 @@ export function useRecordingTasks(
         update,
         add,
         merge,
-        tickUpdate,
-        tickMatch,
+        cards,
+        answer,
         mergeInto,
         undoMatch,
         accept,

@@ -163,6 +163,7 @@ const CLASSIFIED: Record<string, Record<string, Rule>> = {
     "recordings/[id]/tasks/route.ts": { GET: "tasks", POST: "tasks" },
     "recordings/[id]/tasks/[taskId]/match/route.ts": { DELETE: "tasks" },
     "recordings/[id]/tasks/accept/route.ts": { POST: "tasks" },
+    "recordings/[id]/tasks/answer/route.ts": { PUT: "tasks" },
     "recordings/[id]/tasks/skip/route.ts": { POST: "tasks", PATCH: "tasks" },
     "recordings/[id]/tasks/merge/route.ts": {
         GET: "tasks",

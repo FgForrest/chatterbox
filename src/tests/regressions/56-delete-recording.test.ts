@@ -141,6 +141,10 @@ vi.mock("@/lib/knowledge/fact-evidence", () => ({
 vi.mock("@/lib/knowledge/scope-generation", () => ({
     bumpScopeInTx: vi.fn().mockResolvedValue(undefined),
 }));
+// Tested against a real database (`change-proposals.integration.test.ts`).
+vi.mock("@/lib/recordings/change-proposal-store", () => ({
+    forgetRecordingInProposalsInTx: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));

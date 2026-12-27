@@ -41,6 +41,7 @@ import {
 } from "@/app/api/recordings/[id]/summary/route";
 import { DELETE as handler24DELETE } from "@/app/api/recordings/[id]/tasks/[taskId]/match/route";
 import { POST as handler25POST } from "@/app/api/recordings/[id]/tasks/accept/route";
+import { PUT as answerEarlierTaskRoute } from "@/app/api/recordings/[id]/tasks/answer/route";
 import { POST as handler26POST } from "@/app/api/recordings/[id]/tasks/merge/route";
 import { POST as handler27POST } from "@/app/api/recordings/[id]/tasks/route";
 import {
@@ -230,6 +231,11 @@ export const personWriteRoutes = [
         path: "recordings/[id]/tasks/route.ts",
         method: "POST",
         handler: handler27POST,
+    },
+    {
+        path: "recordings/[id]/tasks/answer/route.ts",
+        method: "PUT",
+        handler: answerEarlierTaskRoute,
     },
     {
         path: "recordings/[id]/tasks/skip/route.ts",

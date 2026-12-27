@@ -1,4 +1,4 @@
-export const RECORDING_SCREENSHOTS_ENABLED = false;
+export const RECORDING_SCREENSHOTS_ENABLED = true;
 export const MAX_SCREENSHOTS = 100;
 export const MAX_SCREENSHOT_BYTES = 3 * 1024 * 1024;
 export const MAX_SESSION_SCREENSHOT_BYTES = 64 * 1024 * 1024;

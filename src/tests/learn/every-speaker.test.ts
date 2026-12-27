@@ -12,7 +12,6 @@ const frame: LearnRunFrame = {
     currentRevision: 0,
     transcriptKey: "test-transcript@0",
     language: "en",
-    provider: null,
     turns: [0, 1, 2, 3, 2].map((number, index) => ({
         speaker: `speaker_${number}`,
         startMs: index * 7000,
@@ -26,7 +25,6 @@ const frame: LearnRunFrame = {
         ["speaker_0", "p1"],
         ["speaker_1", null],
     ]),
-    confirmedHeardAs: new Set(),
     knownFacts: new Map(),
     dismissed: new Set(),
 };

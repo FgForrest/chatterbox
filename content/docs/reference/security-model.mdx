@@ -154,11 +154,31 @@ the tokens, Chatterbox only checks them.
 - **Who.** A `sub` linked to a Chatterbox account through single sign-on is
   that user; a service account (`client_id` claim) acts as the
   Organization account. Accounts are never created from a token.
-- **What.** The seven client roles open areas using the app's access rules
-  (`knowledge:curate` only proposes changes, which a curator applies in the
-  app), except
+- **What.** The eight client roles open areas using the app's access rules
+  (`knowledge:curate` proposes changes to the person's own Almanac, or as
+  a curator to the Organization's;
+  `recordings:organize` shows titles, dates and folders of the person's own
+  recordings, the Organization's folders and the members of restricted ones the person
+  may file into, and proposes where to file and how to name them, how to
+  arrange the private folders, which to file into the Organization's folders and,
+  together with `transcripts:read`, who speaks), except
   `list_attended_recordings`, which discloses only title, start and duration of
   attended recordings, including ones the caller cannot read.
+- **Consent through the client.** A proposed change is applied by the person in
+  the app, or by the client when it states that the person explicitly agreed,
+  with a separate statement for changes that delete, cannot be undone or are
+  seen by others. The server cannot verify the statement: a model misled by text
+  in a transcript or mail could make it falsely, and then change or delete what the
+  person themselves could through a proposal, or share one of their recordings with
+  the Organization. What limits that: the tools are
+  marked destructive, name every change, repeat every check of the app, never
+  delete recordings, share them outside the Organization or with particular people,
+  delete only folders nothing uses, and record the client. Everyone in the
+  Organization gets a recording only once its speakers are named and its review is
+  finished; the members of a restricted folder and the curators can open one filed
+  there at once. Its owner can take it out again. To rule it out,
+  withhold the two permissions from the client, or block `decide_almanac_changes`
+  and `decide_recording_changes` in it.
 - **Where from.** `MCP_ALLOWED_CLIENTS` lists the clients (`azp`) that
   may call. Requests through the public entrance, marked by the reverse
   proxy with `MCP_PUBLIC_INGRESS_HEADER`, are served only for

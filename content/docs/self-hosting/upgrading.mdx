@@ -121,18 +121,63 @@ settled proposals as pending and accepting one can apply an obsolete change.
 
 ### Meeting screenshots
 
-The screenshot lifecycle and backup update adds two storage measurement
-columns on normal startup. It requires no settings changes and leaves receipt
-of new screenshots off. Before enabling screenshot intake in a later release,
-upgrade all app and background worker processes to a version with screenshot
-lifecycle and backup support. Once a screenshot upload or cleanup record
-exists, keep the screenshot migrations and roll back only to a version that
-supports screenshot lifecycle and backup. A custom `RECORDER_NOTICE_TEXT`
-stays in effect, so review it when enabling screenshot intake.
+Releases after 2026.45 receive screenshots taken with the Meeting Recorder
+extension 0.12.0 or later. There is nothing to turn on and no new setting.
+Extension 0.12.1 and later notices the upgrade when you open the extension or a
+meeting. Extension 0.12.0 asks once a day and when the browser starts, so restart
+the browser if the camera is missing. The camera appears from the next recording
+on.
+
+- When you upgrade from a release older than 2026.45, stop all app processes
+  before you start the new version. The older version does not know screenshots
+  and could finish a recording without them.
+- A screenshot has up to 3 MB. If a reverse proxy in front of Chatterbox limits
+  the size of a request, allow at least 4 MB (`client_max_body_size` in nginx).
+- A custom `RECORDER_NOTICE_TEXT` stays in effect. Review whether it mentions
+  screenshots; the default text does.
+- Once the server has received a screenshot, roll back only to 2026.45 or later,
+  which can store, back up and delete screenshots.
+
+### Almanac proposals over MCP
+
+Releases after 2026.46 change who an AI client connected over
+[MCP](mcp#proposing-changes) can propose Almanac changes for. There is no new
+setting, permission or migration.
+
+- Every person whose client carries `knowledge:curate` now has the four
+  Almanac tools (what needs tidying, proposing, the list of proposals, and
+  deciding them), for
+  their own Almanac. Before, only curators saw them. To keep the
+  tools from a client, take `knowledge:curate` out of its scope. The
+  Organization's Almanac still needs `org.curate`.
+- **`knowledge:curate` now also lets the client apply a proposal**, deletions and
+  merges in the Organization's Almanac included, when it states that the person
+  explicitly agreed. Until now only a person could, in the app. Chatterbox
+  [cannot check the consent](mcp#deciding-through-the-client). If you do not want
+  that, take the permission out of the client's scope, or have people block
+  `decide_almanac_changes` in their client.
+- A client reads the tool list when it connects, so people may have to
+  reconnect it.
+- An Organization proposal is seen and decided only by the curator whose client
+  sent it. One still open at the upgrade disappears for the other curators, so
+  decide them before you upgrade.
+
+### Recordings over MCP
+
+Releases after 2026.46 add the MCP permission `recordings:organize`. With it, an
+AI client can [look over a person's own recordings and propose how to file and
+name them, arrange the private folders, name the speakers and share recordings into the Organization's folders](mcp#looking-after-recordings). The person confirms each change in
+Chatterbox or in the conversation with the client, which then applies it
+([deciding through the client](mcp#deciding-through-the-client)).
+Nobody has it until you add it: create the role on the MCP resource client,
+assign it to people, and let the client carry it. With a client scope for each
+permission, create one of this name too. Without the role nothing changes.
+The proposals live in the new table `recording_change_proposals` (migration 0176),
+empty until someone uses it.
 
 ### Encrypted recording audio
 
-From this release Chatterbox encrypts new recording audio in storage. Nothing has
+Releases after 2026.46 encrypt new recording audio in storage. Nothing has
 to be set. Before you upgrade:
 
 - **Back up `ENCRYPTION_KEY` apart from the data.** Without it, new audio cannot be

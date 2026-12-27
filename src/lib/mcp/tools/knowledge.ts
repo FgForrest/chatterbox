@@ -727,7 +727,11 @@ interface Mishearing {
     language: string | null;
     provider: string | null;
     sources: ("heard_as" | "correction")[];
+    /** Corrections of these words, at most {@link MISHEARING_CORRECTIONS}. */
+    corrections: { id: string; scope: "org" | "personal" }[];
 }
+
+const MISHEARING_CORRECTIONS = 20;
 
 /**
  * The transcripts among `ids` the caller reads, with their language and
@@ -780,6 +784,17 @@ function correctionLibraries(caller: McpCaller): CorrectionLibrary[] {
         : [{ ownerUserId: caller.userId }];
 }
 
+/** An own correction left in a recording shared since belongs to no Almanac that reads it. */
+function correctionScope(
+    caller: McpCaller,
+    shared: boolean,
+    ownerId: string | undefined,
+): "org" | "personal" | null {
+    const own = caller.kind !== "service" && ownerId === caller.userId;
+    if (shared) return own ? null : "org";
+    return own ? "personal" : null;
+}
+
 async function collectMishearings(
     caller: McpCaller,
     view: KnowledgeView,
@@ -794,6 +809,7 @@ async function collectMishearings(
             replacement: string | null;
             language: string | null;
             provider: string | null;
+            correction?: { id: string; scope: "org" | "personal" };
         },
     ) => {
         const item = items.get(targetId);
@@ -805,6 +821,12 @@ async function collectMishearings(
             held.replacement ??= extra.replacement;
             held.language ??= extra.language;
             held.provider ??= extra.provider;
+            if (
+                extra.correction &&
+                held.corrections.length < MISHEARING_CORRECTIONS
+            ) {
+                held.corrections.push(extra.correction);
+            }
             return;
         }
         byKey.set(key, {
@@ -816,7 +838,10 @@ async function collectMishearings(
                 name: item.name,
             },
             sources: [source],
-            ...extra,
+            replacement: extra.replacement,
+            language: extra.language,
+            provider: extra.provider,
+            corrections: extra.correction ? [extra.correction] : [],
         });
     };
 
@@ -844,6 +869,8 @@ async function collectMishearings(
             heard: string;
             targetId: string;
             replacement: string | null;
+            /** Whose Almanac it can be taken back in; null in neither. */
+            scope: "org" | "personal" | null;
         }
     >();
     for (const library of correctionLibraries(caller)) {
@@ -859,6 +886,11 @@ async function collectMishearings(
                     heard: correction.heard,
                     targetId,
                     replacement: correction.replacement,
+                    scope: correctionScope(
+                        caller,
+                        held.shared,
+                        held.owners.get(correction.id),
+                    ),
                 });
             }
         }
@@ -866,13 +898,16 @@ async function collectMishearings(
     const transcripts = await readableTranscripts(caller, [
         ...new Set([...corrections.values()].map((c) => c.transcriptionId)),
     ]);
-    for (const correction of corrections.values()) {
+    for (const [id, correction] of corrections) {
         const transcript = transcripts.get(correction.transcriptionId);
         if (!transcript) continue;
         add(correction.heard, correction.targetId, "correction", {
             replacement: correction.replacement,
             language: transcript.language,
             provider: transcript.provider,
+            ...(correction.scope
+                ? { correction: { id, scope: correction.scope } }
+                : {}),
         });
     }
     return [...byKey.values()];
@@ -903,6 +938,16 @@ const listMishearings = defineTool({
                 language: z.string().nullable(),
                 provider: z.string().nullable(),
                 sources: z.array(z.enum(["heard_as", "correction"])),
+                corrections: z
+                    .array(
+                        z.object({
+                            id: z.string(),
+                            scope: z.enum(["org", "personal"]),
+                        }),
+                    )
+                    .describe(
+                        `Corrections of these words, at most ${MISHEARING_CORRECTIONS}, by the Almanac they belong to: \`revert_correction\` takes one back.`,
+                    ),
             }),
         ),
         next_cursor: z.string().nullable(),

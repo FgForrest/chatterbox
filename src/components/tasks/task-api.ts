@@ -4,6 +4,7 @@ import { parseApiError } from "@/lib/api-errors";
 import { EVENT_ORIGIN_HEADER } from "@/lib/events/origin";
 import { tabEventOrigin } from "@/lib/events/tab-origin";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
+import type { EarlierTaskAnswerInput } from "@/lib/tasks/review-answers";
 import type {
     AcceptResult,
     RecordingTasks,
@@ -118,16 +119,15 @@ export async function acceptTaskReview(
     return result;
 }
 
-export function tickTaskUpdate(
+/** Store one card's answer about an earlier task; returns the whole review. */
+export function answerEarlierTask(
     recordingId: string,
-    updateId: string,
-    ticked: boolean,
-    version: number,
-): Promise<void> {
-    return send(
-        recordingUrl(recordingId, `/updates/${encodeURIComponent(updateId)}`),
-        { method: "PATCH", json: { ticked, version } },
-    );
+    answer: EarlierTaskAnswerInput,
+): Promise<RecordingTasks> {
+    return send(recordingUrl(recordingId, "/answer"), {
+        method: "PUT",
+        json: answer,
+    });
 }
 
 export function mergeTaskIntoTarget(

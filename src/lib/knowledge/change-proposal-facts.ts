@@ -1,33 +1,33 @@
 import { requireProposalSubject } from "@/lib/knowledge/change-proposals";
-import { organizationFacts } from "@/lib/knowledge/fact-page";
+import { ownedFacts } from "@/lib/knowledge/fact-page";
 
 /**
- * The Organization's facts of a relation, or about a record, that one of its
- * proposals names, as the viewer, a curator, may read them: what Care
- * unfolds under a change. 404 for a proposal or subject it does not name.
+ * The facts of a relation, or about a record, that one of the viewer's
+ * proposals names, of the Almanac it is for and as the viewer may read
+ * them: what unfolds under a change. 404 for a proposal or subject it does not name.
  */
 export async function proposalFacts(
     actorId: string,
     proposalId: string,
     subject: { relation: string } | { record: string },
     limit: number,
-): ReturnType<typeof organizationFacts> {
-    const { orgUserId, recordKind } = await requireProposalSubject(
+): ReturnType<typeof ownedFacts> {
+    const { ownerId, recordKind } = await requireProposalSubject(
         actorId,
         proposalId,
         subject,
     );
     if ("relation" in subject) {
-        return organizationFacts(
+        return ownedFacts(
             actorId,
-            orgUserId,
+            ownerId,
             { relationKey: subject.relation },
             limit,
         );
     }
-    return organizationFacts(
+    return ownedFacts(
         actorId,
-        orgUserId,
+        ownerId,
         recordKind === "person"
             ? { personId: subject.record }
             : { entityId: subject.record },

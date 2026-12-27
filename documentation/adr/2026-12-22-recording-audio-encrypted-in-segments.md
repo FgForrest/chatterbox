@@ -1,11 +1,11 @@
 ---
 title: Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
 date: 2026-12-22
-updated: 2026-12-22 21:55
+updated: 2026-12-27 11:20
 status: partially-implemented
 kind: feature
 issues: [548]
-prs: [556, 558]
+prs: [556, 558, 600]
 areas: [src/lib/encryption/segmented.ts, src/lib/storage/media-storage.ts, src/lib/storage/factory.ts, src/lib/env.ts, docker-compose.yml]
 supersedes: []
 superseded-by: []
@@ -137,3 +137,4 @@ required already. `off` stays for people who read the storage folder with other 
 
 - **2026-12-14**: format and rollout decided
 - **2026-12-22**: writing implemented, waiting for a release that reads the format
+- **2026-12-23**: 2026.45, the first release that reads the format

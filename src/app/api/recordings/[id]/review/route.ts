@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { isLearnAvailableFor } from "@/lib/knowledge/availability";
 import {
+    finishKnownFactsOnly,
     learnQuickFinishPolicy,
     loadReview,
     requestedReviewSource,
     touchLearnReview,
 } from "@/lib/learn/review";
+import { needsLearnReview, withoutKnownFacts } from "@/lib/learn/review-policy";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { requireLearnAccess } from "@/lib/sharing/learn-access";
 
@@ -14,7 +16,9 @@ type IdContext = { params: Promise<{ id: string }> };
 
 /**
  * The latest Learn run in this view and what it proposed: open when ready,
- * with each item's outcome once finished, and why it failed when it did.
+ * with each item's outcome once finished, and why it failed when it did. A
+ * run whose last open facts the Almanac learned elsewhere since has nothing
+ * left to ask, so its actor opening it finishes it.
  */
 export const GET = apiHandler<IdContext>(async (request, context) => {
     const { id } = await (context as IdContext).params;
@@ -41,7 +45,15 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             profile.settings.steps.learn.provider,
         );
     }
-    const review = await loadReview(access, requestedReviewSource(request));
+    const source = requestedReviewSource(request);
+    let review = await loadReview(access, source);
+    if (
+        review.run?.status === "ready" &&
+        review.items.some((item) => item.knownTo === true) &&
+        !withoutKnownFacts(review.items).some(needsLearnReview) &&
+        (await finishKnownFactsOnly(review.run.id, actorUserId))
+    )
+        review = await loadReview(access, source);
     const quickFinish =
         profile && review.run?.status === "ready"
             ? await learnQuickFinishPolicy(access, actorUserId)

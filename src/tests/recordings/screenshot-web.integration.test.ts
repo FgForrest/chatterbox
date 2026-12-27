@@ -35,7 +35,6 @@ import {
 } from "@/db/schema";
 import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { RECORDING_SCREENSHOTS_ENABLED } from "@/lib/recording-sessions/screenshot-config";
 import { loadRecordingContent } from "@/lib/recordings/content";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
 import { insertAttachedScreenshot } from "@/tests/helpers/attached-screenshots";
@@ -275,9 +274,8 @@ describe.skipIf(!testUrl)("recording screenshots over the web", () => {
         expect((await download(recipient, "received")).status).toBe(404);
     });
 
-    it("serves and deletes originals with the gate closed, retaining gaps and a private no-store response", async () => {
-        expect(RECORDING_SCREENSHOTS_ENABLED).toBe(false);
-        const id = "closed-gate";
+    it("serves and deletes originals, retaining gaps and a private no-store response", async () => {
+        const id = "originals";
         const shot = await setup(id);
         await insertAttachedScreenshot(database.db, id, owner, 6, 200);
         const projection = await getContent(id, owner, "private");

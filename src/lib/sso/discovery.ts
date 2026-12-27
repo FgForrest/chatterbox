@@ -27,8 +27,9 @@ export async function withSsoDeadline<T>(
 /**
  * The provider plugin with discovery bounded by `timeoutMs`: past the
  * deadline the instance initializes without the provider, and the late
- * discovery result is discarded. Provider and token validation stay the
- * library's.
+ * discovery result is discarded. The library's own retry during a sign-in is
+ * off: auth retries in the background and no request waits for discovery.
+ * Provider and token validation stay the library's.
  */
 export function boundedSsoProvider(
     config: GenericOAuthConfig & { discoveryUrl: string },
@@ -38,14 +39,22 @@ export function boundedSsoProvider(
     const bounded: typeof plugin = {
         ...plugin,
         async init(context) {
+            let socialProviders = context.socialProviders;
             try {
-                return await withSsoDeadline(plugin.init(context), timeoutMs);
+                const built = await withSsoDeadline(
+                    plugin.init(context),
+                    timeoutMs,
+                );
+                socialProviders = built.context.socialProviders;
             } catch {
                 context.logger.warn("SSO discovery unavailable");
-                return {
-                    context: { socialProviders: context.socialProviders },
-                };
             }
+            return {
+                context: {
+                    socialProviders,
+                    genericOAuthPendingDiscovery: new Map(),
+                },
+            };
         },
     };
     return bounded;

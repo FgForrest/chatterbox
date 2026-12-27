@@ -38,6 +38,9 @@
                 },
                 {
                     "name": "knowledge:curate"
+                },
+                {
+                    "name": "recordings:organize"
                 }
             ]
         }
@@ -261,6 +264,14 @@
                 "include.in.token.scope": "true",
                 "display.on.consent.screen": "true"
             }
+        },
+        {
+            "name": "recordings:organize",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "true"
+            }
         }
     ],
     "clients": [
@@ -354,6 +365,7 @@
                 "email",
                 "knowledge:read",
                 "knowledge:curate",
+                "recordings:organize",
                 "mail:read",
                 "summaries:read",
                 "tasks:read",

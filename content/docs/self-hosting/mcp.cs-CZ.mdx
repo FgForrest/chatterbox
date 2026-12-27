@@ -18,7 +18,7 @@ Server čte obsah a spravuje úkoly i programy schůzek podle stejných oprávn�
 
 ## Co server poskytuje
 
-Sedm oprávnění zpřístupňuje sedm oblastí. Volající vidí pouze povolené
+Osm oprávnění zpřístupňuje osm oblastí. Volající vidí pouze povolené
 nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 403 `insufficient_scope`; neznámý název vrátí "Unknown tool".
 
@@ -30,7 +30,8 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                            |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (jen osobě, která je kurátorem Organizace) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (jen lidem, nikdy servisnímu účtu) |
+| `recordings:organize` | `list_recording_care`, `list_recording_speakers` (jen spolu s `transcripts:read`), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (jen lidem, nikdy servisnímu účtu) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -71,7 +72,9 @@ Oprávnění se kombinují a některá pole vyžadují dvě:
   (`transcripts:read`, `summaries:read` nebo `tasks:read`), a e-maily jen s
   `mail:read`.
 - `tasks:write` zahrnuje `tasks:read` a `knowledge:curate` zahrnuje
-  `knowledge:read`.
+  `knowledge:read`. `recordings:organize` nezahrnuje nic, ale samo ukazuje
+  názvy, data a složky vlastních nahrávek daného člověka a názvy složek Organizace. U omezené složky, do které smí daný
+  člověk zařazovat, ukazuje i její členy.
 
 Oprávnění nikdy nerozšiřuje rozsah již viděných dat: běžná pravidla aplikace Klepna
 vybírají řádky (viz [Co volající vidí](#what-callers-see)). Výjimkou je
@@ -99,9 +102,9 @@ Se samotným `summaries:read` zpřístupní jen snímky odkazované zápisem jak
 ## Péče o Almanach
 
 AI klient dokáže ukázat, kde se Almanach opakuje a co v něm nikdo
-nepoužívá. Tyto nástroje pouze čtou. Klient kurátora může navíc navrhnout
-změny vztahů Organizace, které pak kurátor provede v Klepně (viz
-[Návrhy změn](#proposing-changes)).
+nepoužívá. Tyto nástroje pouze čtou. Klient může navíc navrhnout změny,
+které pak daný člověk provede v Klepně, nebo klientovi řekne, ať je provede
+(viz [Návrhy změn](#proposing-changes)).
 
 | Nástroj | Co řekne |
 | --- | --- |
@@ -122,25 +125,49 @@ Organizace:
 
 - **Vztahy**: sloučit vztahy, které říkají totéž, smazat vztah, který by nic
   neměl vyjadřovat, ponechat vztah, který přinesl sdílený obsah, nebo vztah
-  lépe pojmenovat.
-- **Typy věcí**: sloučit, ponechat nebo přejmenovat. Smazání typu se nenabízí.
+  lépe pojmenovat, vytvořit nový, nebo změnit, co vztah spojuje a zda drží
+  jedinou hodnotu.
+- **Typy věcí**: sloučit, ponechat, přejmenovat nebo vytvořit. Smazání typu se
+  nenabízí.
 - **Lidé a věci**: sloučit duplicity, označit dvojici, že nejde o duplicity,
   opravit jméno osoby nebo název, popis či typ věci.
 - **Věci, které do Almanachu nepatří**: odmítnout věc natrvalo, například
-  přeslechnuté slovo. Osoby odmítnout nejde.
+  přeslechnuté slovo, nebo odmítnutý název znovu povolit. Osoby se místo toho
+  mažou a jejich jméno se nezapamatuje.
+- **Chybějící věci**: přidat věc s typem a popisem. Osoby se takto nepřidávají.
+- **Co přidalo sdílení**: vzít zpět, co přineslo sdílení jedné nahrávky nebo
+  e-mailu, celé nebo zčásti.
+- **Osoby**: smazat, změnit záznam, který nikdy osobou nebyl (tým, firma), na
+  věc, nebo nastavit e-mail.
+- **Další jména**: přidat přezdívku, odebrat přezdívku nebo přeslechnutou podobu,
+  nebo vrátit opravu v přepisu.
+- **Fakta**: přidat chybějící, opravit chybný, nebo smazat až 50 najednou.
+- **Rozpory**: určit, která z více hodnot vztahu s jedinou hodnotou platí, nebo
+  koho znamená přeslechnutá podoba.
+- **Vztahy navržené členy**: přiřadit k existujícímu vztahu, vytvořit, nebo
+  odmítnout.
 
-Klient potřebuje `knowledge:curate`. Nástroje se zobrazí jen
-osobě, která právě má `org.curate` (kontroluje se při každém volání), a nikdy
-servisnímu účtu. V režimu `AUTHZ_MODE=local` je nemá nikdo: jediný kurátor,
-účet Organizace, se přes MCP nepřipojuje.
+Všichni ostatní mohou nechat svého klienta navrhnout změny
+[ve vlastním Almanachu](#proposing-changes-to-your-own-almanac).
+
+Klient potřebuje `knowledge:curate`. `scope` určuje, čí Almanach návrh mění:
+`org`, výchozí pro kurátora, vyžaduje `org.curate` (kontroluje se při každém
+volání); `personal`, výchozí pro všechny ostatní, je vlastní Almanach daného
+člověka. Jeden návrh mění jen jeden z nich. Servisní účet tyto nástroje nemá
+nikdy a v režimu `AUTHZ_MODE=local` nemá `org` nikdo: jediný kurátor, účet
+Organizace, se přes MCP nepřipojuje.
 
 | Nástroj | Co dělá |
 | --- | --- |
-| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v Péči a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). |
-| `list_almanac_proposals` | Návrhy a co se stalo s jednotlivými změnami: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+| `list_almanac_care` | Co aplikace našla k úklidu: počty podle druhu, nebo položky jednoho druhu po 20 na stránku. U Organizace rozporná fakta a opravy, pravděpodobné duplicity, slabé záznamy, fakta, u kterých se změnila slova, vztahy navržené členy a odmítnuté názvy; na dotaz `share_additions` také to, co přidala sdílení za poslední dva týdny. U vlastního Almanachu fakta, u kterých se změnila slova, a vlastní záznamy, které možná má i Organizace. Názvy nahrávek a citace jen s `transcripts:read`, předměty sdílených e-mailů s `mail:read`. |
+| `propose_almanac_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). Odpověď odkazuje na návrh v aplikaci a u každé změny počítá fakta Organizace, kterých se týká (u typů její věci). `effects` říká, co by každá změna udělala, aby to klient mohl člověku ukázat. |
+| `list_almanac_proposals` | Vlastní návrhy daného člověka a u Organizace i provedené změny ostatních kurátorů; u každé změny, co se s ní stalo: čeká, provedena, zamítnuta, nebo neprovedena, protože zastarala. |
+| `decide_almanac_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
 
-Kurátor rozhoduje v **Almanach → Péče → Návrhy od agenta**, změnu po změně;
-na začátku jsou vybrané všechny. Každá změna se při provedení znovu ověří:
+O návrhu rozhoduje kurátor, jehož klient ho poslal, v **Almanach → Péče o Organizaci →
+Návrhy od agenta**, změnu po změně, nebo to řekne klientovi. Nikdo jiný ho do té doby nevidí; ostatní
+kurátoři uvidí každou změnu, až se provede. Sloučení a smazání nejsou na
+začátku vybraná. Každá změna se při provedení znovu ověří:
 pokud se od návrhu změnilo to, co změna jmenuje, nebo fakta Organizace, která by
 smazání vzalo, změna se neprovede a označí se jako zastaralá.
 
@@ -154,11 +181,11 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   vrátí i s fakty.
 - Sloučení typů věcí přesune věci všech účtů do cílového typu a spojí stejně
   pojmenované věci téhož účtu.
-- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči, a to až pro deset
+- Sloučení lidí nebo věcí funguje jako **Sloučit…** v Péči o Organizaci, a to až pro deset
   záznamů do jednoho: další jména, fakta, nahrávky a poznámky přejdou na
   ponechaný záznam. Kde vztah drží jednu hodnotu a záznamy jich uvádějí víc,
   musí návrh určit, který fakt zůstane. Přejdou i úkoly přiřazené slučovaným
-  lidem a s nimi přístup k přímo zadaným úkolům; Péče to řekne dřív, než
+  lidem a s nimi přístup k přímo zadaným úkolům; Péče o Organizaci to řekne dřív, než
   kurátor sloučení provede.
 - Odmítnutí věci ji smaže stejně jako **Smazat** na její stránce, s fakty,
   poznámkami, přezdívkami a opravami všech, které se jí týkají. Klepna si
@@ -166,16 +193,208 @@ smazání vzalo, změna se neprovede a označí se jako zastaralá.
   Učení ji pro Organizaci znovu nenavrhne a sdílení ji nepřidá. Věci, které si
   členové vedou jen pro sebe, zůstanou. Neprovede se, pokud věci od návrhu
   přibyl fakt; věc s více než 500 fakty nelze takto odmítnout. Kurátor ji může
-  v Péči znovu povolit.
+  v Péči o Organizaci znovu povolit.
+- Přidaný nebo opravený fakt platí jako zapsaný ručně tím, kdo změnu provede.
+  Neopírá se o žádnou nahrávku ani e-mail a Péče o Organizaci i Kontrola to uvádějí. Fakta o
+  zdraví, rodině, povaze nebo výkonu lidí se odmítnou jako všude jinde.
+- U vztahu s jedinou hodnotou se z dosavadní hodnoty stane dřívější, když
+  přibude nová. Když se platná hodnota smaže, začne znovu platit ta předchozí.
+  Návrh ukazuje obojí. Opravený nebo smazaný fakt zmizí i s citacemi. Dokud platí
+  víc hodnot najednou, jde jen vyřešit rozpor nebo smazat fakta tak, aby zbyl
+  jeden.
+- Fakt z nahrávky nebo e-mailu, který daný člověk nemůže otevřít, nejde návrhem
+  opravit ani smazat. Opravit nejde ani fakt, jehož vztah převzala Organizace:
+  přidejte ho se vztahem Organizace a starý smažte.
+- Smazání osoby funguje jako **Smazat** na její stránce, s fakty, poznámkami,
+  přezdívkami a opravami všech, které se jí týkají. Nahrávky přijdou o jméno
+  mluvčího a úkoly o řešitele. Z ostatních návrhů zmizí, co o osobě říkaly,
+  včetně důvodů od agenta, a z návrhů o jiných i texty, které ji uvádějí celým
+  jménem. Neprovede se, pokud osobě od návrhu přibyl fakt nebo první nahrávka,
+  úkol či oprava; osobu s více než 500 fakty takto smazat nelze.
+- Osoba změněná na věc si ponechá jméno. Fakta, přezdívky, poznámky a opravy
+  přejdou, i ty od členů; role mluvčího, úkoly a e-maily ne. Fakta, jejichž vztah
+  takovou věc nepřipouští (`does_not_fit`), je třeba vyjmenovat v `drop_facts`, a
+  tím se smažou. Pokud věc toho typu a názvu už existuje nebo platí víc hodnot
+  vztahu, který drží jednu, změna se odmítne.
+- Osoba, která má v Klepně účet pod kterýmkoli e-mailem známým Almanachu, se
+  takto nikdy nesmaže, nezmění na věc ani nedostane jiný e-mail.
+- Nový e-mail, který patří členovi, mu dá úkoly přiřazené dané osobě a přístup k
+  těm zadaným přímo. Návrh to uvádí.
+- Přezdívka se odebírá podle textu. Opravy už provedené v přepisech zůstanou.
+  Vrácení opravy obnoví na daném místě to, co bylo slyšet, a zapomene
+  přeslechnutou podobu, kterou oprava naučila; ID a čí Almanach to je vrací
+  `list_mishearings` (`corrections`). U Organizace jen v nahrávkách, které jsou
+  právě sdílené, ve vlastním Almanachu v těch, které sdílené nejsou.
+- Vyřešení rozporu ponechá ostatní hodnoty jako dřívější. Opravy, které ukazují
+  na někoho nebo něco jiného, se smažou. Pokud se rozpor od návrhu změnil,
+  nestane se nic.
+- Přiřazení nebo vytvoření navrženého vztahu na něj převede i vlastní vztahy
+  členů s tímto názvem, stejně jako rozhodnutí v Péči o Organizaci.
+- V jednom návrhu nemohou být dvě změny o témž faktu ani změna záznamu nebo
+  vztahu, který jiná jeho změna slučuje nebo maže.
+- Co návrh vytvoří, dostane klíč nebo ID až po provedení (`into` v
+  `list_almanac_proposals`), takže změny, které to používají, patří do dalšího
+  návrhu. Název, který už existuje, se odmítne; odmítnutý název také, dokud ho
+  kurátor znovu nepovolí.
+- Vztah, který dostane jinou podobu, zůstává týmž vztahem. Fakta Organizace,
+  která nová podoba nepřipouští (`does_not_fit`), i ta, která by platila vedle
+  sebe, ačkoli vztah nově drží jedinou hodnotu (`clash`), je třeba vyjmenovat v
+  `drop_facts`, a tím se smažou; jedna hodnota každé osoby či věci musí zůstat. Fakta členů, která se nehodí, se smažou také a z
+  více hodnot zůstane platit ta naposledy změněná. Ze vztahu k textu nejde udělat
+  vztah k věcem ani naopak.
+- Vrácení toho, co přidalo sdílení, ponechá vše, co od té doby někdo upravil,
+  potvrdil nebo použil, stejně jako **Vrátit vše ze sdílení**
+  ve složce. Nahrávka nebo e-mail zůstane sdílený. Pokud se od návrhu změnilo, co by se odebralo, nevrátí se nic. Osoba, která má v Klepně účet, ani její
+  e-maily se takto nikdy neodeberou.
 - Vestavěné vztahy a typy se nemění.
+- Co si členové vedou o lidech a věcech Organizace, se řídí změnou kurátora:
+  přejde tam, kam se hodí, a zmizí, kam ne. Návrh říká, že se to může stát,
+  nikdy ne co a komu.
 - Soukromá fakta a věci členů se nikdy nepočítají. Záznam, který nepatří
   Organizaci, je odmítnut stejně, ať existuje, nebo ne.
 
 Návrh počítá a ukazuje jen to, co patří Organizaci: soukromá fakta členů se
 nikdy nepočítají ani nejmenují. Najednou čeká nejvýše 20 návrhů. Úplná záloha
-Organizace nese návrhy spolu s ostatními rozhodnutími Péče; obnova je vrátí
+Organizace nese návrhy spolu s ostatními rozhodnutími Péče o Organizaci; obnova je vrátí
 jako historii a změna, o které se před zálohou nerozhodlo, se vrátí jako
 zastaralá.
+
+<span id="proposing-changes-to-your-own-almanac" />
+
+### Návrhy změn ve vlastním Almanachu
+
+Se `scope: personal` navrhuje klient změny záznamů, vztahů a typů, které patří
+jen danému člověku, ať je kurátorem, nebo ne:
+
+- sloučit lidi nebo věci, opravit jméno osoby nebo název, popis či typ věci a
+  věc smazat;
+- přejmenovat, smazat nebo vytvořit vztah nebo změnit, co spojuje, přejmenovat
+  nebo vytvořit typ věci a přidat věc;
+- přidat, opravit nebo smazat vlastní fakta, i když se týkají lidí nebo věcí
+  Organizace;
+- smazat osobu, změnit záznam, který osobou není, na věc, nebo nastavit e-mail;
+- přidat nebo odebrat vlastní přezdívky, i pro lidi a věci Organizace, a vrátit
+  vlastní opravy v přepisech.
+
+Rozpory a duplicity se hledají jen v Almanachu Organizace.
+
+O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Váš Almanach:
+návrhy Vašeho agenta**, nebo to řekne klientovi. Nikdo jiný takový návrh nevidí, ani kurátoři. Název smazané věci si
+Klepna nezapamatuje, takže ho Učení může navrhnout znovu. Co patří Organizaci,
+se tu odmítne, a najednou čeká nejvýše 20 návrhů. Návrhy nese i vlastní úplná
+záloha daného člověka v `knowledge/care-decisions.json`; obnova je vrátí jako
+historii.
+
+<span id="deciding-through-the-client" />
+
+### Rozhodování přes klienta
+
+Kvůli rozhodnutí není nutné otevírat Klepnu. Klient člověku ukáže změny i s jejich
+důsledky (`effects`), zeptá se a odpověď předá nástrojem `decide_almanac_changes`
+nebo `decide_recording_changes`:
+
+- Každou změnu jmenuje jejím číslem; rozhodnout o všech naráz nejde.
+- Musí uvést `explicit_user_consent: true`, tedy že daný člověk výslovně
+  souhlasil právě s tímto.
+- Co je víc než drobná oprava nebo nový vztah, typ či věc, je označené
+  `needs_consent_to_effects`: sloučení, smazání, změny faktů, e-mailů, rozporů
+  a navržených vztahů, odebrání jména, povolení odmítnutého názvu, smazání složky,
+  zkopírování nahrávky mimo Klepnu, přejmenování nebo přesun exportované složky, zařazení nahrávky do Organizace a nový název nahrávky či složky tam, kde ten
+  současný napsal sám daný člověk nebo ho vidí ostatní.
+  Provede se jen samostatným voláním s `explicit_consent_to_effects: true`. Bez něj
+  zůstane čekat a vrátí se s aktuálními důsledky. Jsou to tytéž změny, které
+  v aplikaci nejsou na začátku vybrané.
+- Každá změna se znovu ověří stejně jako v aplikaci a historie uvádí, který klient
+  rozhodnutí předal.
+
+**Klepna nemůže ověřit, že člověk opravdu souhlasil.** Věří tomu, co klient uvede.
+Nástroje klientovi říkají, že nic napsaného v přepisu, e-mailu nebo názvu není
+souhlas, ale model se dá zmást. Oba nástroje jsou označené jako destruktivní, aby
+se klient mohl před každým voláním zeptat; zda to udělá, záleží na klientovi a jeho
+nastavení. Kdo chce rozhodovat jen v Klepně, může oba nástroje ve svém klientovi
+zablokovat. Patří ke stejnému oprávnění jako navrhování.
+
+<span id="looking-after-recordings" />
+
+## Péče o nahrávky
+
+S oprávněním `recordings:organize` může AI klient projít nahrávky, které danému
+člověku patří, i jeho soukromé složky a navrhnout, jak je uspořádat a které
+nahrávky zařadit do složek Organizace:
+
+| Nástroj | Co řekne |
+| --- | --- |
+| `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované) a složkami Organizace (které jsou omezené a kam smí daný člověk zařazovat), nebo jeho nahrávky jednoho druhu (`kind`) či přímo v jedné složce (`folder`) po 50 na stránku. |
+| `list_recording_speakers` | Pro jednu nahrávku: verzi jejího přepisu a každého mluvčího s tím, jak ho nazývá `get_transcript`, co o něm člověk odpověděl (`open`, `named`, `unknown`), kdy promluví poprvé a jak dlouho mluví. Vyžaduje i `transcripts:read`. |
+| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. `name_speaker` řekne, kdo je mluvčí. `rename_folder`, `move_folder` (s celým obsahem) a `delete_folder` uspořádají soukromé složky. `file_in_organization` zařadí nahrávku do složky Organizace, nebo ji mezi nimi přesune. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
+| `list_recording_proposals` | Co bylo navrženo a jak každá změna dopadla: `open`, `applied`, `declined` nebo `stale` (neprovedeno, s důvodem). |
+| `decide_recording_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
+
+Důvody jsou `unfiled` (není v žádné složce), `no_transcript` (zvuk existuje, ale
+přepis chybí a právě se nevytváří), `awaiting_review` (poznatky z Učení nebo
+navržené úkoly), `empty` (kratší než 10 sekund, nebo v ní téměř nic nezaznělo) a
+`possible_duplicate` (stejný zvuk, nebo dvě nahrávky ze stejného času; soubor nahraný
+bez vlastního data se porovnává jen podle zvuku).
+
+O každé změně rozhoduje daný člověk v **Almanach → Kontrola → Vaše nahrávky
+a složky: návrhy Vašeho agenta**, nebo to řekne klientovi, a nikdo jiný návrh nevidí.
+Aplikace i nástroje (`effects`) uvádějí, co dalšího změna způsobí: že se zařazením nové nahrávky může spustit její zpracování, že se
+složka exportuje, že se vytvoří nová složka nebo že nový název uvidí Organizace
+či lidé, se kterými je nahrávka sdílená. Při provedení se změna znovu ověří.
+Nahrávka, kterou mezitím někdo přejmenoval, nový název nedostane. Zařazení a
+přesun se neprovedou, když je nahrávka mezitím jinde nebo je složka sdílená. Najednou čeká nejvýše 20 návrhů.
+
+Smazat lze jen složku, kterou nic nepoužívá: nejsou v ní nahrávky, pošta, schůzky
+ani podsložky a nemá úkoly, sdílení, export, vlastní nastavení zpracování ani e-mailovou
+adresu, na kterou už něco přišlo, která byla změněna nebo má tajnou adresu.
+`list_recording_care` takové složky označuje `unused`. Návrh může složku také
+nejdřív vyprázdnit, tedy přesunout z ní nahrávky a podsložky, a smazat ji
+nakonec; tak se spojují dvě složky. Dokud tyto změny nejsou provedené, smazání čeká
+(`waits_for_others`), proto je proveďte jako první. Pokud v ní ve chvíli mazání
+je něco jiného, zůstane.
+Smazáním složky natrvalo zaniká její e-mailová adresa. Název, který už na stejném
+místě má jiná složka, se odmítne. Přesun složky do exportované složky nebo z ní
+mění, co export kopíruje, a `effects` to uvádí. Na to, co se do složky zařadí později,
+platí nastavení zpracování z nového místa, pokud nemá vlastní.
+
+`name_speaker` uvede někoho z Almanachu, nebo novou osobu jménem a příjmením, a musí
+citovat, co v přepisu zaznělo a prozrazuje, kdo to je (8 až 300 znaků z jedné
+promluvy). Citát, který nikdo neřekl, se odmítne. Člověk vidí citát, kdo ho říká, a odkaz
+na to místo. Klient potřebuje k navržení i rozhodnutí takové změny `transcripts:read`;
+bez něj nástroje vynechají, kdo je uveden, citát i název a důvody takového návrhu. V nahrávce sdílené s Organizací
+lze uvést jen lidi z jejího Almanachu a nová osoba přibude tam. Jméno se nezapíše,
+když od návrhu vznikl nový přepis nebo o mluvčím někdo odpověděl. `effects` uvádí, že
+jméno nahradí odpověď člověka, že ho uvidí ostatní a že nahrávka čeká na sdílení, dokud
+nebudou pojmenovaní mluvčí: pojmenování posledního ji může nasdílet.
+
+Citát se ukládá zašifrovaný. Zmizí i se jménem při smazání nahrávky nebo jejího přepisu
+a při střihu zvuku. Když se z Almanachu smaže osoba, zmizí z návrhů také její jméno, citáty
+o ní a důvody, které ji jmenují. Navržené názvy nahrávek zůstávají.
+
+`file_in_organization` nahrávku sdílí. Tyto změny jsou v návrhu poslední, nikdy nejsou na
+začátku vybrané, vždy vyžadují `explicit_consent_to_effects` a uvádějí, kdo bude moci
+nahrávku otevřít: každý v Organizaci, u omezené složky její členové jménem a kurátoři.
+Platí pravidla aplikace: sdílí jen vlastník, a to do existující složky pod kořenem
+Organizace, do které smí zařazovat. V soukromé složce nahrávka zůstává a zařazení nové nahrávky
+může spustit její zpracování.
+
+Lidé z omezené složky mohou nahrávku otevřít hned, i když v ní nejsou pojmenovaní mluvčí nebo
+není dokončená kontrola, a stejně tak každý, koho do složky někdo přidá později. Do otevřené
+složky se dostane, až když jsou pojmenovaní mluvčí a dokončená kontrola. Do té doby
+změna čeká (`waits_for_review`) a `effects` uvádí na co. Když má složka nahrávku nejdřív
+zpracovat, nasdílí se, až skončí zpracování i kontrola.
+Lidé, kteří jsou v ní pojmenovaní, pak přejdou do Almanachu Organizace a zůstanou tam, i když se
+nahrávka později vyjme, a dokud je sdílená, platí pro ni pravidla Organizace pro mazání starých dat.
+Změna se neprovede, když se složka od návrhu otevřela nebo omezila. Nahrávku, která už
+v Organizaci je, lze takto přesunout jen mezi otevřenými složkami. Přesun do omezené složky nebo
+z ní a vyjmutí z Organizace se dělají v aplikaci.
+
+Nástroje nikdy nezahrnují nahrávky sdílené někým jiným, poštu ani schůzky.
+Neumějí nahrávku smazat, zkrátit její zvuk ani ji sdílet s konkrétními lidmi, proto odmítnou
+zařazení do složky sdílené s lidmi. Sdílenou složku lze přejmenovat a lidé, se kterými je sdílená, mohou nový název vidět. Při smazání nahrávky se z návrhů
+odstraní její navržený název, název složky i důvody, a stejně tak při smazání
+přepisu nebo střihu zvuku. Návrhy nese vlastní úplná záloha daného člověka v
+`knowledge/care-decisions.json`; obnova je vrátí jako historii.
 
 <span id="meeting-agendas" />
 
@@ -294,9 +513,9 @@ Lokální režim zachovává ruční postup s rolemi níže.
    `chatterbox-mcp` (hodnota `MCP_AUDIENCE`).
 2. **Client authentication:** vypnuto. Vypněte veškeré autentizační toky:
    do tohoto klienta se nikdo nepřihlašuje; nese pouze role.
-3. **Roles → Create role**, sedmkrát: `knowledge:read`,
+3. **Roles → Create role**, osmkrát: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`, `knowledge:curate`.
+   `mail:read`, `knowledge:curate`, `recordings:organize`.
 4. Přiřaďte role uživatelům či skupinám, kteří mohou danou oblast využívat
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -325,7 +544,7 @@ přístupovém logu.
 
 Token pak obsahuje role, které má uživatel **a zároveň** které povoluje účel klienta.
 Například poznámková aplikace, která má vyhledávat pouze v
-shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech sedm rolí.
+shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech osm rolí.
 
 </details>
 
@@ -451,7 +670,7 @@ konektorem i kontrolami.
 
 Účty nejsou nikdy vytvořeny z tokenu: člověk se musí nejdřív alespoň
 jednou přihlásit do aplikace Klepna, než jeho AI klient může server volat.
-Token bez kteréhokoliv ze sedmi oprávnění dostane 403 "This token carries no
+Token bez kteréhokoliv z osmi oprávnění dostane 403 "This token carries no
 Klepna MCP permission". Pozastavený účet, klient mimo `MCP_ALLOWED_CLIENTS`,
 servisní účet bez zapnuté Organizace, klient, kterého veřejný vstup
 neobsluhuje, a klient bez svého klíče konektoru dostanou 403
@@ -564,7 +783,7 @@ V obou režimech:
   `knowledge:read`.
 - Volání nástroje, který oprávnění tokenu nepokrývají, odpoví 403 s
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  Metadata zdroje uvádějí `openid` a sedm oprávnění v
+  Metadata zdroje uvádějí `openid` a osm oprávnění v
   `scopes_supported`; vytvořte rozsah oprávnění klienta s názvem každého
   oprávnění, takže klient, který o ně požádá, dostane ta, která mít smí,
   a zbytek realm odmítne (`invalid_scope`).

@@ -1,7 +1,7 @@
 ---
 title: A recording and its screenshots are sent as one whole; only the person may leave a picture out
 date: 2026-12-20
-updated: 2026-12-20 15:19
+updated: 2026-12-23 15:00
 status: accepted
 kind: fix
 issues: [547]
@@ -33,7 +33,7 @@ repeated.
 ### Previous state
 
 Two minutes without an accepted picture, not counting time without a connection, ended the wait. Some refusals (size,
-format, quota) left the picture out at once. This shipped in no release: the server gate for screenshots is still closed.
+format, quota) left the picture out at once. This shipped in no release: the server gate for screenshots was still closed.
 
 ## Options considered
 
@@ -115,7 +115,7 @@ gap) are still dropped by the server and reported.
 ## Related work
 
 - [Meeting screenshots on a click](2026-12-20-meeting-screenshots-on-click.md) is superseded for one rule: what happens when pictures
-  cannot be sent. Where pictures come from, the controls, the closed gate and the receipts still hold.
+  cannot be sent. Where pictures come from, the controls, the gate and the receipts still hold.
 - [The recorder seals audio offline](2026-11-28-recorder-sealed-offline.md): a held recording waits in the same encrypted
   buffer and is recovered the same way after its session ends.
 

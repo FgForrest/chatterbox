@@ -3,11 +3,11 @@ import type { LearnOutput } from "@/lib/learn/output";
 import {
     currentFactKey,
     factKey,
-    heardAsKey,
     type LearnRunFrame,
     MAX_NEW_FACTS,
     occurrences,
 } from "@/lib/learn/validate";
+import { transcriptionLanguageKey } from "@/lib/transcription/language-key";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 import { validateLearnProposals } from "@/tests/helpers/learn-proposals";
 
@@ -44,7 +44,6 @@ function frame(overrides: Partial<LearnRunFrame> = {}): LearnRunFrame {
         currentRevision: 3,
         turns: TURNS,
         language: "cs",
-        provider: "openai",
         people: new Map([
             ["p-alice", { name: "Alice Dvořák" }],
             ["p-jan", { name: "Jan Novotný" }],
@@ -80,7 +79,6 @@ function frame(overrides: Partial<LearnRunFrame> = {}): LearnRunFrame {
             ],
         ]),
         answeredLabels: new Map([["speaker_0", "p-alice"]]),
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
         ...overrides,
@@ -589,46 +587,6 @@ describe("validateLearnOutput", () => {
             ).toHaveLength(1);
         });
 
-        it("pre-ticks a correction of a non-person a person confirmed before, heard alike by the same provider in the same language", () => {
-            const confirmed = new Set([
-                heardAsKey({ entityId: "e-tavesi" }, "Tavesy", "cs", "openai"),
-            ]);
-            const ticked = validateLearnProposals(
-                output({ corrections: [correctTavesi()] }),
-                frame({ confirmedHeardAs: confirmed }),
-            );
-            expect(ticked.items[0]?.preTicked).toBe(true);
-            const otherProvider = validateLearnProposals(
-                output({ corrections: [correctTavesi()] }),
-                frame({ confirmedHeardAs: confirmed, provider: "elevenlabs" }),
-            );
-            expect(otherProvider.items[0]?.preTicked).toBe(false);
-            // Never a person, whatever was confirmed (namesakes).
-            const person = validateLearnProposals(
-                output({
-                    corrections: [
-                        {
-                            ...at(2, "Honzo"),
-                            kind: "correct",
-                            target: { personId: "p-jan" },
-                            replacement: "Jane",
-                        },
-                    ],
-                }),
-                frame({
-                    confirmedHeardAs: new Set([
-                        heardAsKey(
-                            { personId: "p-jan" },
-                            "Honzo",
-                            "cs",
-                            "openai",
-                        ),
-                    ]),
-                }),
-            );
-            expect(person.items[0]?.preTicked).toBe(false);
-        });
-
         it("keeps a link as spoken, and drops what is not at its place, out of scope, pointless or overlapping", () => {
             const { items, dropped } = validateLearnProposals(
                 output({
@@ -922,25 +880,6 @@ describe("validateLearnOutput", () => {
     });
 
     describe("found in review", () => {
-        const confirmed = new Set([
-            heardAsKey({ entityId: "e-tavesi" }, "Tavesy", "cs", "openai"),
-        ]);
-
-        it("pre-ticks a confirmed correction only when it writes the entity's name", () => {
-            const { items } = validateLearnProposals(
-                output({
-                    corrections: [
-                        {
-                            ...correctTavesi(),
-                            replacement: "Acme Holdings (call +420 111)",
-                        },
-                    ],
-                }),
-                frame({ confirmedHeardAs: confirmed }),
-            );
-            expect(items[0]?.preTicked).toBe(false);
-        });
-
         it("spans the whole line a fact is said in, and drops a span that quotes nothing", () => {
             const { items, dropped } = validateLearnProposals(
                 output({
@@ -1242,12 +1181,10 @@ describe("occurrences", () => {
 });
 
 it("round 1 keeps opaque full language tags and distinguishes null and auto", () => {
-    const key = (language: string | null) =>
-        heardAsKey({ entityId: "e-acme" }, "Ackme", language, "provider");
+    const key = transcriptionLanguageKey;
     expect(key("x-custom-a")).not.toBe(key("x-custom-b"));
     expect(key("x-custom-a")).not.toBe(key("x"));
-    expect(JSON.parse(key(null))[2]).toBe("");
-    expect(JSON.parse(key("auto"))[2]).toBe("auto");
-    expect(key(null)).not.toBe(key("auto"));
+    expect(key(null)).toBe("");
+    expect(key("auto")).toBe("auto");
     expect(key("ces")).toBe(key("cs"));
 });

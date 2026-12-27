@@ -243,6 +243,7 @@ import {
     unshareRecording,
 } from "@/lib/folders/folders";
 import { changeFolderRestriction } from "@/lib/folders/restricted-folders";
+import { listCorrections } from "@/lib/knowledge/corrections";
 import { createEntity, deleteEntity } from "@/lib/knowledge/entities";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
@@ -260,17 +261,20 @@ import {
     type NewTypeSpec,
     seedCoreVocabulary,
 } from "@/lib/knowledge/vocabulary";
-import {
-    learnFingerprintHmac,
-    learnJobHandler,
-} from "@/lib/learn/learn-job-handler";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
+import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import { llmRendering } from "@/lib/learn/llm-input";
 import {
     pendingReviewCount,
     recordingsNeedingReview,
     reviewQueue,
 } from "@/lib/learn/pending";
-import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
+import {
+    decideReviewItem,
+    finishReview,
+    forgetDismissals,
+    loadReview,
+} from "@/lib/learn/review";
 import { measureSpeakerCandidates } from "@/lib/learn/speaker-measurement";
 import { readSpeakerMeasurementArchive } from "@/lib/learn/speaker-measurement-archive";
 import { newRecordFingerprint } from "@/lib/learn/validate-new-records";
@@ -1423,8 +1427,11 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 });
 
                 await expect(runJob(runId)).resolves.toMatchObject({
-                    status: "ready",
-                    items: 1,
+                    status: "finished",
+                    items: 0,
+                });
+                expect((await statusAndStats(runId))?.stats).toMatchObject({
+                    fixed: 1,
                 });
                 expect(notifyItemChanged).toHaveBeenLastCalledWith(REC);
                 expect(createCompletion).toHaveBeenCalledTimes(1);
@@ -1524,7 +1531,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             ]);
         });
 
-        it("stores what holds as review items, encrypted, and is ready for review", async () => {
+        it("writes a misheard name of a known thing without a review, encrypted", async () => {
             const tavesi = (
                 await createEntity(OWNER, {
                     typeKey: "organization",
@@ -1560,28 +1567,39 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
 
             await expect(runJob(runId)).resolves.toMatchObject({
-                status: "ready",
-                items: 1,
+                status: "finished",
+                items: 0,
             });
             expect(await statusAndStats(runId)).toMatchObject({
-                status: "ready",
+                status: "finished",
                 stats: expect.objectContaining({
-                    items_correction: 1,
+                    fixed: 1,
+                    items: 0,
                     dropped_outOfScope: 1,
                 }),
             });
-            const [item] = await db().select().from(learnReviewItems);
-            expect(item).toMatchObject({
-                runId,
+            expect(await db().select().from(learnReviewItems)).toEqual([]);
+            const [row] = await db().select().from(transcriptCorrections);
+            expect(row).toMatchObject({
                 userId: OWNER,
-                kind: "correction",
-                preTicked: false,
+                transcriptionId: transcriptId,
+                kind: "fix",
+                charStart: 19,
+                charEnd: 25,
+                targetEntityId: tavesi,
+                targetPersonId: null,
+                passId: null,
+                createdByUserId: null,
             });
-            expect(JSON.stringify(item?.payload)).not.toContain("Tavesi");
+            expect(row?.replacement).not.toContain("Tavesi");
+            expect(decryptText(row?.replacement ?? "")).toBe("Tavesi");
+            // Only a person's confirmation teaches how a name is heard.
             expect(
-                decryptJsonField<{ anchors: unknown[] }>(item?.payload)
-                    ?.anchors,
-            ).toEqual([{ turnIndex: 0, charStart: 19, charEnd: 25 }]);
+                await db()
+                    .select()
+                    .from(knowledgeAliases)
+                    .where(eq(knowledgeAliases.kind, "heard_as")),
+            ).toEqual([]);
         });
 
         it("tells the model who made the recording, and names them on their role", async () => {
@@ -3855,7 +3873,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 };
             });
             await expect(runJob(runId)).resolves.toMatchObject({
-                status: "ready",
+                status: "finished",
             });
             await expect(writer).resolves.toBeUndefined();
             expect((await statusAndStats(runId))?.stats).toMatchObject({
@@ -3863,162 +3881,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
         }, 30_000);
 
-        it.each([
-            { written: "Tavesiho", preTicked: false },
-            { written: "Tavesi", preTicked: true },
-        ])('matches ces and cs when the confirmed rewrite "$written" names the record exactly', async ({
-            written,
-            preTicked,
-        }) => {
-            const tavesi = (
-                await createEntity(OWNER, {
-                    typeKey: "organization",
-                    name: "Tavesi",
-                })
-            ).id;
-            await db()
-                .update(transcriptions)
-                .set({
-                    detectedLanguage: "ces",
-                    turns: encryptJsonField([
-                        {
-                            speaker: "speaker_0",
-                            startMs: 0,
-                            endMs: 5_000,
-                            text: "Máme tu Tavesy a Tavesy zase.",
-                        },
-                    ]),
-                })
-                .where(eq(transcriptions.id, transcriptId));
-            const confirm = (replacement: string) =>
-                acceptCorrection({
-                    userId: OWNER,
-                    transcriptionId: transcriptId,
-                    revision: 0,
-                    actorUserId: OWNER,
-                    orgUserId,
-                    anchor: {
-                        turnIndex: 0,
-                        charStart: 8,
-                        charEnd: 14,
-                        heard: "Tavesy",
-                    },
-                    kind: "correct",
-                    target: { entityId: tavesi },
-                    replacement,
-                });
-            const proposeSecond = async () => {
-                const { runId } = (await (await learn(OWNER)).json()) as {
-                    runId: string;
-                };
-                reply({ mentions: [{ text: "Tavesy", turn: 0 }] });
-                reply({
-                    speakers: [],
-                    corrections: [
-                        {
-                            turnIndex: 0,
-                            charStart: 17,
-                            charEnd: 23,
-                            heard: "Tavesy",
-                            kind: "correct",
-                            target: { entityId: tavesi },
-                            replacement: "Tavesi",
-                        },
-                    ],
-                    facts: [],
-                });
-                await runJob(runId);
-                const items = await db()
-                    .select({ preTicked: learnReviewItems.preTicked })
-                    .from(learnReviewItems)
-                    .where(eq(learnReviewItems.runId, runId));
-                return items.map((item) => item.preTicked);
-            };
-
-            await confirm(written);
-            await db()
-                .update(transcriptions)
-                .set({ detectedLanguage: "cs" })
-                .where(eq(transcriptions.id, transcriptId));
-            expect(await proposeSecond()).toEqual([preTicked]);
-        });
-
-        it("does not pre-tick on an acceptance in another provider's transcripts", async () => {
-            const tavesi = (
-                await createEntity(OWNER, {
-                    typeKey: "organization",
-                    name: "Tavesi",
-                })
-            ).id;
-            await db()
-                .update(transcriptions)
-                .set({
-                    turns: encryptJsonField([
-                        {
-                            speaker: "speaker_0",
-                            startMs: 0,
-                            endMs: 5_000,
-                            text: "Máme tu Tavesy a Tavesy a Tavesy zase.",
-                        },
-                    ]),
-                })
-                .where(eq(transcriptions.id, transcriptId));
-            const confirm = (charStart: number, replacement: string) =>
-                acceptCorrection({
-                    userId: OWNER,
-                    transcriptionId: transcriptId,
-                    revision: 0,
-                    actorUserId: OWNER,
-                    orgUserId,
-                    anchor: {
-                        turnIndex: 0,
-                        charStart,
-                        charEnd: charStart + 6,
-                        heard: "Tavesy",
-                    },
-                    kind: "correct",
-                    target: { entityId: tavesi },
-                    replacement,
-                });
-            // Word for word, but as another provider hears it.
-            await confirm(8, "Tavesi");
-            await db()
-                .update(knowledgeAliases)
-                .set({ provider: "another-provider" })
-                .where(eq(knowledgeAliases.kind, "heard_as"));
-            // In this transcript's own provider, only in another form.
-            await confirm(17, "Tavesiho");
-            const { runId } = (await (await learn(OWNER)).json()) as {
-                runId: string;
-            };
-            reply({ mentions: [{ text: "Tavesy", turn: 0 }] });
-            reply({
-                speakers: [],
-                corrections: [
-                    {
-                        turnIndex: 0,
-                        charStart: 26,
-                        charEnd: 32,
-                        heard: "Tavesy",
-                        kind: "correct",
-                        target: { entityId: tavesi },
-                        replacement: "Tavesi",
-                    },
-                ],
-                facts: [],
-            });
-            await runJob(runId);
-            expect(
-                (
-                    await db()
-                        .select({ preTicked: learnReviewItems.preTicked })
-                        .from(learnReviewItems)
-                        .where(eq(learnReviewItems.runId, runId))
-                ).map((item) => item.preTicked),
-            ).toEqual([false]);
-        });
-
-        it("pre-ticks the same rewrite the person accepted before", async () => {
+        it("writes the same words again elsewhere, whatever form a person confirmed before", async () => {
             const tavesi = (
                 await createEntity(OWNER, {
                     typeKey: "organization",
@@ -4052,7 +3915,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 },
                 kind: "correct",
                 target: { entityId: tavesi },
-                replacement: "Tavesi",
+                replacement: "Tavesiho",
             });
             const { runId } = (await (await learn(OWNER)).json()) as {
                 runId: string;
@@ -4075,13 +3938,15 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
             await runJob(runId);
             expect(
-                (
-                    await db()
-                        .select({ preTicked: learnReviewItems.preTicked })
-                        .from(learnReviewItems)
-                        .where(eq(learnReviewItems.runId, runId))
-                ).map((item) => item.preTicked),
-            ).toEqual([true]);
+                (await listCorrections(OWNER, transcriptId)).map((row) => [
+                    row.charStart,
+                    row.kind,
+                    row.replacement,
+                ]),
+            ).toEqual([
+                [8, "correct", "Tavesiho"],
+                [17, "fix", "Tavesi"],
+            ]);
         });
 
         it("writes, pre-ticking nothing, when knowledge keeps moving", async () => {
@@ -4163,9 +4028,9 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 })
                 .where(eq(transcriptions.id, transcriptId));
             const tavesi = (
-                await createEntity(OWNER, {
-                    typeKey: "organization",
-                    name: "Tavesi",
+                await createPerson({
+                    userId: OWNER,
+                    displayName: "Jan Tavesi",
                 })
             ).id;
             const { runId } = (await (await learn(OWNER)).json()) as {
@@ -4177,7 +4042,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 charEnd: charStart + 6,
                 heard,
                 kind: "correct",
-                target: { entityId: tavesi },
+                target: { personId: tavesi },
                 replacement: "Tavesi",
             });
             reply({ mentions: [{ text: "Tavesy", turn: 0 }] });
@@ -4322,6 +4187,11 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     userId: OWNER,
                     displayName: "Jitka Dvořáková",
                 });
+                // A person's name is asked about; a thing's would be written.
+                const jan = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jan Tavesi",
+                });
                 const { runId } = (await (await learn(OWNER)).json()) as {
                     runId: string;
                 };
@@ -4335,7 +4205,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                             charEnd: 25,
                             heard: "Tavesy",
                             kind: "correct",
-                            target: { entityId: tavesi },
+                            target: { personId: jan.id },
                             replacement: "Tavesi",
                         },
                     ],
@@ -4352,8 +4222,248 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     ],
                 });
                 await runJob(runId);
-                return { runId, tavesi, jitka };
+                return { runId, tavesi, jitka, jan };
             }
+
+            /** A run whose model answers with these corrections and facts. */
+            async function runWith(
+                corrections: object[],
+                facts: object[] = [],
+            ) {
+                const { runId } = (await (await learn(OWNER)).json()) as {
+                    runId: string;
+                };
+                reply({ mentions: [{ text: "Tavesy", turn: 0 }] });
+                reply({ speakers: [], corrections, facts });
+                await runJob(runId);
+                return runId;
+            }
+            const misheard = (target: object, over: object = {}) => ({
+                turnIndex: 0,
+                charStart: 19,
+                charEnd: 25,
+                heard: "Tavesy",
+                kind: "correct",
+                target,
+                replacement: "Tavesi",
+                ...over,
+            });
+            const thing = async (owner = OWNER) =>
+                (
+                    await createEntity(owner, {
+                        typeKey: "organization",
+                        name: "Tavesi",
+                    })
+                ).id;
+            const undoAt = async (index = 0) => {
+                const listed = await listCorrections(OWNER, transcriptId);
+                const correctionId = listed[index]?.id ?? "";
+                const undone = await route(
+                    deleteCorrectionRoute,
+                    OWNER,
+                    `corrections/${correctionId}`,
+                    { method: "DELETE", params: { correctionId } },
+                );
+                expect(undone.status).toBe(200);
+            };
+
+            it("asks only about the fact once the thing's name is written", async () => {
+                const tavesi = await thing();
+                const jitka = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jitka Dvořáková",
+                });
+                const runId = await runWith(
+                    [misheard({ entityId: tavesi })],
+                    [
+                        {
+                            relationKey: "works_for",
+                            subject: { personId: jitka.id },
+                            object: { entityId: tavesi },
+                            speakerLabel: null,
+                            start: "00:00",
+                            end: "00:05",
+                            sensitivity: "none",
+                        },
+                    ],
+                );
+                expect(await statusAndStats(runId)).toMatchObject({
+                    status: "ready",
+                    stats: { fixed: 1, items: 1, items_fact: 1 },
+                });
+                expect((await llmRendering(transcriptId))?.text).toBe(
+                    "speaker_0: Dobrý den, máme tu Tavesi.",
+                );
+            });
+
+            it("still asks about a person's name and a nickname", async () => {
+                const jan = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jan Tavesi",
+                });
+                await runWith([misheard({ personId: jan.id })]);
+                expect(await db().select().from(transcriptCorrections)).toEqual(
+                    [],
+                );
+                expect(await db().select().from(learnReviewItems)).toHaveLength(
+                    1,
+                );
+                await db().delete(learnRuns);
+                await runWith([
+                    misheard(
+                        { entityId: await thing() },
+                        { kind: "link", replacement: null },
+                    ),
+                ]);
+                expect(await db().select().from(transcriptCorrections)).toEqual(
+                    [],
+                );
+                expect(await db().select().from(learnReviewItems)).toHaveLength(
+                    1,
+                );
+            });
+
+            it("corrects a private recording by the Organization's thing", async () => {
+                const tavesi = await thing(orgUserId);
+                await runWith([misheard({ entityId: tavesi })]);
+                expect(
+                    await db().select().from(transcriptCorrections),
+                ).toMatchObject([
+                    { userId: OWNER, kind: "fix", targetEntityId: tavesi },
+                ]);
+            });
+
+            it("keeps an undone correction undone, until rejections are forgotten", async () => {
+                const tavesi = await thing();
+                await db()
+                    .update(transcriptions)
+                    .set({
+                        turns: encryptJsonField([
+                            {
+                                speaker: "speaker_0",
+                                startMs: 0,
+                                endMs: 5_000,
+                                text: "Dobrý den, máme tu Tavesy a tavesy.",
+                            },
+                        ]),
+                    })
+                    .where(eq(transcriptions.id, transcriptId));
+                const both = [
+                    misheard({ entityId: tavesi }),
+                    misheard(
+                        { entityId: tavesi },
+                        { charStart: 28, charEnd: 34, heard: "tavesy" },
+                    ),
+                ];
+                await runWith(both);
+                expect(await listCorrections(OWNER, transcriptId)).toHaveLength(
+                    2,
+                );
+                await undoAt(1);
+
+                await runWith(both);
+                // The other place stands; the undone one is neither written
+                // nor asked about.
+                expect(
+                    (await listCorrections(OWNER, transcriptId)).map(
+                        (row) => row.charStart,
+                    ),
+                ).toEqual([19]);
+                expect(await db().select().from(learnReviewItems)).toEqual([]);
+
+                // Nor under another record of the same name.
+                const twin = await thing(orgUserId);
+                await runWith([
+                    misheard(
+                        { entityId: twin },
+                        { charStart: 28, charEnd: 34, heard: "tavesy" },
+                    ),
+                ]);
+                expect(await listCorrections(OWNER, transcriptId)).toHaveLength(
+                    1,
+                );
+                expect(await db().select().from(learnReviewItems)).toEqual([]);
+
+                await forgetDismissals(
+                    await requireRecordingView(OWNER, REC, "private"),
+                );
+                await runWith(both);
+                expect(await listCorrections(OWNER, transcriptId)).toHaveLength(
+                    2,
+                );
+            });
+
+            it("makes an earlier summary again once, when the review beside the correction ends", async () => {
+                await setAutomaticSummary({ correctAfterLearn: false });
+                const tavesi = await thing();
+                const jitka = await createPerson({
+                    userId: OWNER,
+                    displayName: "Jitka Dvořáková",
+                });
+                reply({
+                    summary: "Tavesy came.",
+                    keyPoints: [],
+                    actionItems: [],
+                });
+                await generateSummaryForRecording(OWNER, REC);
+                createCompletion.mockReset();
+                const summaryJobs = () =>
+                    db()
+                        .select()
+                        .from(asyncJobs)
+                        .where(eq(asyncJobs.kind, "summary"));
+                await runWith(
+                    [misheard({ entityId: tavesi })],
+                    [
+                        {
+                            relationKey: "works_for",
+                            subject: { personId: jitka.id },
+                            object: { entityId: tavesi },
+                            speakerLabel: null,
+                            start: "00:00",
+                            end: "00:05",
+                            sensitivity: "none",
+                        },
+                    ],
+                );
+                await advance();
+                expect(await summaryJobs()).toEqual([]);
+
+                const [fact] = await db().select().from(learnReviewItems);
+                const finished = await route(
+                    postFinishRoute,
+                    OWNER,
+                    "review/finish",
+                    {
+                        method: "POST",
+                        body: { versions: { [fact?.id ?? ""]: 0 } },
+                    },
+                );
+                expect(finished.status).toBe(200);
+                await advance();
+                expect(await summaryJobs()).toMatchObject([
+                    { userId: OWNER, status: "pending" },
+                ]);
+            });
+
+            it("makes an earlier summary again from the corrected words", async () => {
+                await setAutomaticSummary({ correctAfterLearn: false });
+                const tavesi = await thing();
+                reply({
+                    summary: "Tavesy came.",
+                    keyPoints: [],
+                    actionItems: [],
+                });
+                await generateSummaryForRecording(OWNER, REC);
+                createCompletion.mockReset();
+                await runWith([misheard({ entityId: tavesi })]);
+                expect(
+                    await db()
+                        .select()
+                        .from(asyncJobs)
+                        .where(eq(asyncJobs.kind, "summary")),
+                ).toMatchObject([{ userId: OWNER, status: "pending" }]);
+            });
 
             it("finishes a ready review after its personal profile is permanently deleted", async () => {
                 await setAutomaticSummary({ correctAfterLearn: false });
@@ -4406,7 +4516,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             });
 
             it("shows its items to the owner with the names they refer to, and to nobody else", async () => {
-                const { tavesi, jitka } = await readyRun();
+                const { tavesi, jitka, jan } = await readyRun();
                 const review = await route(getReviewRoute, OWNER, "review");
                 const body = (await review.json()) as {
                     run: { status: string };
@@ -4421,6 +4531,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 expect(body.names).toEqual({
                     [tavesi]: "Tavesi",
                     [jitka.id]: "Jitka Dvořáková",
+                    [jan.id]: "Jan Tavesi",
                 });
                 expect(
                     (await route(getReviewRoute, BOB, "review")).status,
@@ -4584,7 +4695,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                             heard: "Tavesy",
                             kind: "correct",
                             replacement: "Tavesi",
-                            meaning: "Tavesi",
+                            meaning: "Jan Tavesi",
                         },
                     ],
                 });

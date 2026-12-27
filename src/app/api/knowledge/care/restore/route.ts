@@ -2,17 +2,22 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireApiSession } from "@/lib/auth-server";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
-import { requireCareCurator } from "@/lib/knowledge/care-access";
 import {
     CARE_RESTORE_MAX_BYTES,
     careArchiveSchema,
 } from "@/lib/knowledge/care-archive";
-import { restoreCareArchive } from "@/lib/knowledge/restore-care";
+import {
+    restoreCareArchive,
+    restoreMemberProposals,
+} from "@/lib/knowledge/restore-care";
 import { jsonBody } from "@/lib/knowledge/route-helpers";
 
+/**
+ * Restore `knowledge/care-decisions.json` of a backup: the Organization's as
+ * its curator, a member's own (`archive.scope`) as the caller's proposals.
+ */
 export const POST = apiHandler(async (request) => {
     const session = await requireApiSession(request);
-    await requireCareCurator(session.user.id);
     const body = z
         .object({
             archive: careArchiveSchema,
@@ -27,11 +32,11 @@ export const POST = apiHandler(async (request) => {
             "Invalid Care archive",
             400,
         );
+    const restore =
+        body.data.archive.scope === "personal"
+            ? restoreMemberProposals
+            : restoreCareArchive;
     return NextResponse.json(
-        await restoreCareArchive(
-            session.user.id,
-            body.data.archive,
-            body.data.idMap,
-        ),
+        await restore(session.user.id, body.data.archive, body.data.idMap),
     );
 });

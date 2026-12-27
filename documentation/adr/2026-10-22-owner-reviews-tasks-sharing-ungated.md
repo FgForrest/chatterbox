@@ -1,14 +1,14 @@
 ---
 title: The owner reviews a summary's tasks, the assignee never has to accept anything, and sharing does not wait for the review
 date: 2026-10-22
-updated: 2026-11-18 21:03
+updated: 2026-12-23 09:20
 status: superseded
 kind: fix
 issues: []
 prs: [238]
 areas: [src/lib/tasks, src/lib/sharing/share-gate.ts, src/lib/pipeline/plan.ts]
 supersedes: [2026-10-21-tasks-accepted-automatically, 2026-10-07-tasks-from-summaries, 2026-10-19-processing-profiles-and-workflow]
-superseded-by: [2026-11-02-quick-finish-of-reviews, 2026-11-18-owner-review-before-share]
+superseded-by: [2026-11-02-quick-finish-of-reviews, 2026-11-18-owner-review-before-share, 2026-12-23-one-question-per-earlier-task]
 relates: []
 ---
 
@@ -20,6 +20,8 @@ from quoted mail and suggested matches to earlier tasks unticked; ambiguous matc
 choices with "Keep as new". What the previous day's change got right stays: sharing does not wait
 for the task review, and an accepted task reaches its assignee directly. Nobody but the owner
 accepts anything; there is no acceptance step for the person a task is assigned to.
+
+**Superseded in part** by [one question per earlier task](2026-12-23-one-question-per-earlier-task.md). A match that is only a mention starts selected, and "Keep as new" became one of five choices on every card. The owner still reviews everything and nothing changes without them.
 
 **Superseded in part** by [owner review before sharing](2026-11-18-owner-review-before-share.md). First-time Organization recording shares wait for task review where applicable. Source review remains with the owner and accepted tasks still reach their assignees directly. Mail still shares without task approval.
 

@@ -20,6 +20,7 @@ export const MCP_PERMISSIONS = [
     "tasks:write",
     "mail:read",
     "knowledge:curate",
+    "recordings:organize",
 ] as const;
 
 /** One of {@link MCP_PERMISSIONS}. */
@@ -59,7 +60,9 @@ export const GRANT_DESCRIPTIONS: Readonly<Record<Grant, string>> = {
     "tasks:write": "MCP: change tasks",
     "mail:read": "MCP: read mail",
     "knowledge:curate":
-        "MCP: propose changes to the Organization's knowledge (curators only)",
+        "MCP: propose changes to one's own knowledge, and as a curator to the Organization's, and apply them with the person's consent",
+    "recordings:organize":
+        "MCP: look over one's own recordings and folders, propose how to order them, who speaks in them and which to file into the Organization's folders, and do so with the person's consent",
 };
 
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);

@@ -117,7 +117,7 @@ import {
 } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { ensureRootFolders } from "@/lib/folders/folders";
-import { listCorrections } from "@/lib/knowledge/corrections";
+import { listCorrections, revertCorrection } from "@/lib/knowledge/corrections";
 import { createEntity } from "@/lib/knowledge/entities";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
@@ -679,6 +679,59 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
         const prompt = JSON.stringify(createCompletion.mock.calls[0]?.[0]);
         expect(prompt).toContain("Orion");
         expect(prompt).toContain("sklat");
+    });
+
+    it("does not write again what was undone, a name or plain words", async () => {
+        const fixes = [
+            {
+                turn: 0,
+                heard: "Oryon",
+                replacement: "Orion",
+                context: "",
+                target: { entityId: orion },
+            },
+            {
+                turn: 0,
+                heard: "sklat",
+                replacement: "sklad",
+                context: "",
+                target: null,
+            },
+        ];
+        await finish();
+        const first = await passJob();
+        createCompletion.mockResolvedValueOnce(reply({ fixes }));
+        await runPass(
+            (first?.payload as { passId: string }).passId,
+            first?.id ?? "",
+        );
+        const written = await listCorrections(OWNER, transcriptId);
+        expect(written.length).toBeGreaterThan(1);
+        for (const { id } of written)
+            await revertCorrection({
+                userId: OWNER,
+                transcriptionId: transcriptId,
+                actorUserId: OWNER,
+                orgUserId: null,
+                correctionId: id,
+            });
+
+        await db()
+            .delete(asyncJobs)
+            .where(eq(asyncJobs.kind, LEARN_CORRECT_JOB_KIND));
+        await finish();
+        const second = await passJob();
+        // The model may name the thing this time and not the next.
+        createCompletion.mockResolvedValueOnce(
+            reply({ fixes: fixes.map((fix) => ({ ...fix, target: null })) }),
+        );
+        await expect(
+            runPass(
+                (second?.payload as { passId: string }).passId,
+                second?.id ?? "",
+            ),
+        ).resolves.toMatchObject({ status: "finished", written: 0 });
+        expect(await listCorrections(OWNER, transcriptId)).toEqual([]);
     });
 
     it.each([

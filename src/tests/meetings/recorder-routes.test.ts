@@ -230,7 +230,13 @@ describe("recorder agenda API", () => {
                 alg: "ECDH-P256-HKDF-SHA256-A256GCM",
                 publicKey: "test-public-key",
             },
+            limits: {
+                max_screenshots: 100,
+                max_screenshot_bytes: 3 * 1024 * 1024,
+                max_session_screenshot_bytes: 64 * 1024 * 1024,
+            },
             features: {
+                screenshots: 1,
                 agendas: true,
                 nextMeeting: true,
                 agendaLive: true,

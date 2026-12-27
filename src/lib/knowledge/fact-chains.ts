@@ -32,6 +32,53 @@ export function factGroupOf(fact: {
     return `${fact.userId}|${fact.subjectKey}|${fact.relationKey}`;
 }
 
+/** The first fact after `id` in its chain (`next`) that stays when `going` go, or null when none does. */
+function survivorAfter(
+    id: string,
+    next: ReadonlyMap<string, string | null>,
+    going: ReadonlySet<string>,
+): string | null {
+    const seen = new Set<string>();
+    let at = next.get(id) ?? null;
+    while (at && going.has(at)) {
+        if (seen.has(at)) return null;
+        seen.add(at);
+        at = next.get(at) ?? null;
+    }
+    return at;
+}
+
+/**
+ * Which facts of one subject and relation (`group`, all of them, in the
+ * database's order of ids, which decides between equal times) are current
+ * once `factIds` are deleted, as `deleteFactsInTx` leaves them: what a person
+ * is shown before deleting.
+ */
+export function factsCurrentAfterDeleting(
+    group: readonly {
+        id: string;
+        replacedByFactId: string | null;
+        updatedAt: Date;
+    }[],
+    factIds: readonly string[],
+    keepsOne: boolean,
+): string[] {
+    const going = new Set(factIds);
+    const next = new Map(group.map((fact) => [fact.id, fact.replacedByFactId]));
+    const staying = group.filter((fact) => !going.has(fact.id));
+    const current = staying.filter(
+        (fact) =>
+            fact.replacedByFactId === null ||
+            (going.has(fact.replacedByFactId) &&
+                survivorAfter(fact.id, next, going) === null),
+    );
+    if (!keepsOne) return current.map((fact) => fact.id);
+    const [latest] = [...(current.length > 0 ? current : staying)].sort(
+        (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
+    );
+    return latest ? [latest.id] : [];
+}
+
 /** Delete `factIds` (evidence and all), keeping their chains whole. */
 export async function deleteFactsInTx(
     tx: Tx,
@@ -53,21 +100,10 @@ export async function deleteFactsInTx(
 
     const going = new Set(doomed);
     const next = new Map(rows.map((row) => [row.id, row.replacedByFactId]));
-    // The first fact after `id` that stays, or null when none does.
-    const survivorAfter = (id: string): string | null => {
-        const seen = new Set<string>();
-        let at = next.get(id) ?? null;
-        while (at && going.has(at)) {
-            if (seen.has(at)) return null;
-            seen.add(at);
-            at = next.get(at) ?? null;
-        }
-        return at;
-    };
     for (const row of rows) {
         await tx
             .update(knowledgeFacts)
-            .set({ replacedByFactId: survivorAfter(row.id) })
+            .set({ replacedByFactId: survivorAfter(row.id, next, going) })
             .where(
                 and(
                     eq(knowledgeFacts.replacedByFactId, row.id),

@@ -123,7 +123,7 @@ When Learn has corrected a misheard name, the transcript reads corrected. Correc
 | ![Corrected transcript](images/transcript-corrected.png) | ![Original transcript](images/transcript-original.png) |
 
 - Turn on **Original text** at the end of the chapter bar to read what the provider heard; turn it off to return to the corrected text. The switch appears only when Learn has corrections, even if there are no topics. On a narrow card its label is **Original**, and the header keeps download and copy as direct icon buttons.
-- Click a corrected word to undo that one correction.
+- Click a corrected word to undo that one correction. An automatic correction (underlined in amber) you undo is not made again on that recording.
 - Summaries, topics, search, exports and the API all use the corrected text.
 
 See [Learn](learn.md) for where corrections come from.

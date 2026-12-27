@@ -1,16 +1,8 @@
 "use client";
 
-import {
-    Ban,
-    CircleCheck,
-    Combine,
-    ListChecks,
-    Loader2,
-    UserRoundPen,
-    X,
-} from "lucide-react";
+import { Combine, ListChecks, Loader2, X } from "lucide-react";
 import { useExtracted } from "next-intl";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { HelpLink } from "@/components/help/help-button";
 import {
     WorkflowWidget,
@@ -22,7 +14,10 @@ import {
     AssigneePicker,
     type SpeakerChoice,
 } from "@/components/tasks/assignee-picker";
+import { EarlierTaskCard } from "@/components/tasks/earlier-task-card";
+import { plainAnswer } from "@/components/tasks/earlier-task-cards";
 import { MergeTaskPicker } from "@/components/tasks/merge-task-picker";
+import { ProvenanceNote } from "@/components/tasks/provenance-note";
 import type { TaskMergeOptions } from "@/components/tasks/task-api";
 import {
     REVIEW_EVIDENCE_LEAD_IN_MS,
@@ -37,30 +32,9 @@ import { Button } from "@/components/ui/button";
 import { GroupCheckbox } from "@/components/ui/group-checkbox";
 import { HeadingCount } from "@/components/ui/heading-count";
 import type { WorkflowWidgetFrame } from "@/lib/pipeline/workflow-widgets";
-import type {
-    TaskMatchView,
-    TaskUpdateView,
-    TaskView,
-} from "@/lib/tasks/tasks";
+import type { EarlierTaskAnswerKind } from "@/lib/tasks/review-answers";
+import type { TaskView } from "@/lib/tasks/tasks";
 import { cn } from "@/lib/utils";
-
-function evidenceKey(value: {
-    quote: string | null;
-    evidenceStartMs: number | null;
-    evidenceText: {
-        segmentIndex: number;
-        charStart: number;
-        charEnd: number;
-    } | null;
-}) {
-    return JSON.stringify([
-        value.quote,
-        value.evidenceStartMs,
-        value.evidenceText?.segmentIndex ?? null,
-        value.evidenceText?.charStart ?? null,
-        value.evidenceText?.charEnd ?? null,
-    ]);
-}
 
 /**
  * The proposed tasks of a recording, the way Learn's findings are: a link
@@ -70,7 +44,6 @@ function evidenceKey(value: {
  */
 export function TaskReviewLink({
     state,
-    itemKind = "audio",
     speakers,
     organizationOnly,
     allowAdd = true,
@@ -80,7 +53,6 @@ export function TaskReviewLink({
     skipped = false,
 }: {
     state: RecordingTasksState;
-    itemKind?: "audio" | "mail";
     /** People attributed to the recording's speakers, offered first. */
     speakers: readonly SpeakerChoice[];
     /** The Organization view: assignees come from the Organization only. */
@@ -96,6 +68,7 @@ export function TaskReviewLink({
     const [open, setOpen] = useState(false);
     const [merging, setMerging] = useState<string[] | null>(null);
     const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
+    const playback = usePlayback();
     const { data, waiting } = state;
     const reviewing = skipped
         ? Boolean(data?.canEdit && data.taskReviewSkipped && waiting > 0)
@@ -146,79 +119,38 @@ export function TaskReviewLink({
         if (added) setFocusTaskId(added.id);
     };
 
-    const actionableUpdateTaskIds = new Set(
-        data.updates
-            .filter((update) => !update.earlierMention)
-            .map((update) => update.task.id),
-    );
-    const earlierMentionTaskIds = new Set(
-        data.updates
-            .filter((update) => update.earlierMention)
-            .map((update) => update.task.id),
-    );
-    const matchOnlyTaskIds = new Set(
-        data.matches
-            .filter(
-                (match) =>
-                    !actionableUpdateTaskIds.has(match.candidate.id) &&
-                    !earlierMentionTaskIds.has(match.candidate.id),
-            )
-            .map((match) => match.candidate.id),
-    );
-    const tickedFollowUps = [...actionableUpdateTaskIds].filter(
-        (taskId) =>
-            data.updates.some(
-                (update) => update.task.id === taskId && update.ticked,
-            ) ||
-            data.matches.some(
-                (match) => match.candidate.id === taskId && match.ticked,
-            ),
-    ).length;
-    const ticked =
-        new Set(
-            data.proposals.filter((task) => task.ticked).map((task) => task.id),
-        ).size +
-        [...matchOnlyTaskIds].filter((taskId) =>
-            data.matches.some(
-                (match) => match.candidate.id === taskId && match.ticked,
-            ),
-        ).length +
-        tickedFollowUps;
-    const updatesByTaskId = new Map<string, TaskUpdateView[]>();
-    for (const update of data.updates) {
-        const updates = updatesByTaskId.get(update.task.id) ?? [];
-        updates.push(update);
-        updatesByTaskId.set(update.task.id, updates);
-    }
-    const ambiguous = new Map<
-        string,
-        { matches: TaskMatchView[]; proposal: TaskView | null }
-    >();
-    for (const match of data.matches.filter((row) => row.ambiguous)) {
-        const key = evidenceKey(match);
-        const group = ambiguous.get(key) ?? {
-            matches: [],
-            proposal:
-                data.proposals.find(
-                    (proposal) => evidenceKey(proposal) === key,
-                ) ?? null,
-        };
-        group.matches.push(match);
-        ambiguous.set(key, group);
-    }
-    const ambiguousMatchIds = new Set(
-        [...ambiguous.values()].flatMap((group) =>
-            group.matches.map((match) => match.id),
+    const { cards } = state;
+    const cardByProposal = new Map(
+        cards.flatMap((card) =>
+            card.proposal ? [[card.proposal.id, card] as const] : [],
         ),
     );
-    const pairedProposalIds = new Set(
-        [...ambiguous.values()].flatMap((group) =>
-            group.proposal ? [group.proposal.id] : [],
-        ),
-    );
+    // A card's own new task is listed once "Create a new one" is chosen there.
+    // One the reviewer worked on stays listed, so that work is not lost.
     const visibleProposals = data.proposals.filter(
-        (proposal) => !pairedProposalIds.has(proposal.id),
+        (task) =>
+            task.ticked ||
+            task.source === "manual" ||
+            !cardByProposal.has(task.id),
     );
+    /** Ticking a card's new task answers the card. */
+    const changeProposal = (
+        task: TaskView,
+        ...[change, optimistic]: Parameters<TaskRowChange>
+    ) => {
+        const card = cardByProposal.get(task.id);
+        if (card && change.ticked !== undefined)
+            state.answer(
+                card,
+                plainAnswer(
+                    card.candidates.length === 1
+                        ? card.candidates[0]
+                        : undefined,
+                    change.ticked ? "new" : "none",
+                ),
+            );
+        else state.update(task, change, optimistic);
+    };
     const editableProposals = visibleProposals.filter((task) => task.canEdit);
     const selectedProposals = editableProposals.filter(
         (task) => task.ticked,
@@ -226,12 +158,47 @@ export function TaskReviewLink({
     const allProposalsSelected =
         editableProposals.length > 0 &&
         selectedProposals === editableProposals.length;
-    const matchedTaskIds = new Set(
-        data.matches.map((match) => match.candidate.id),
-    );
-    const standaloneUpdates = [...updatesByTaskId.entries()].filter(
-        ([taskId]) => !matchedTaskIds.has(taskId),
-    );
+    const earlierMentions = data.updates.filter((row) => row.earlierMention);
+    const answered = (kind: EarlierTaskAnswerKind) =>
+        cards.filter((card) => card.answer.answer === kind).length;
+    const newTasks = visibleProposals.filter((task) => task.ticked).length;
+    const unanswered = cards.filter(
+        (card) => card.answer.answer === null,
+    ).length;
+    const changesSomething =
+        newTasks > 0 ||
+        cards.some(
+            ({ answer }) =>
+                answer.answer === "done" ||
+                answer.answer === "drop" ||
+                answer.answer === "new" ||
+                answer.dueChanged ||
+                answer.assigneeChanged,
+        );
+    const outcome = [
+        answered("done") > 0 &&
+            i18n("{count} done", {
+                count: String(answered("done")),
+            }),
+        answered("drop") > 0 &&
+            i18n("{count} cancelled", {
+                count: String(answered("drop")),
+            }),
+        answered("open") > 0 &&
+            i18n("{count} kept open", {
+                count: String(answered("open")),
+            }),
+        i18n("{count} new", {
+            count: String(newTasks),
+        }),
+        answered("none") > 0 &&
+            i18n("{count} unchanged", {
+                count: String(answered("none")),
+            }),
+    ]
+        .filter(Boolean)
+        .join(", ");
+    const summary = `${outcome.charAt(0).toLocaleUpperCase()}${outcome.slice(1)}.`;
 
     return (
         <>
@@ -301,14 +268,16 @@ export function TaskReviewLink({
                               "Select the tasks that are one. They become the first one selected.",
                           )
                         : i18n(
-                              "What the summary found to do. Untick what is not a task, correct who and when, then apply the selected changes. Unticked ones are not proposed again.",
+                              "What the summary found to do. Say what happens to earlier tasks, untick what is not a task and correct who and when. Unticked ones are not proposed again.",
                           )
                 }
                 footer={{
-                    status: i18n("{ticked} of {count} will be applied", {
-                        ticked: String(ticked),
-                        count: String(waiting),
-                    }),
+                    status: unanswered
+                        ? `${summary} ${i18n(
+                              "{count} without a choice, nothing changes there.",
+                              { count: String(unanswered) },
+                          )}`
+                        : summary,
                     actions: (
                         <Button
                             disabled={state.accepting || merging !== null}
@@ -317,9 +286,9 @@ export function TaskReviewLink({
                             {state.accepting && (
                                 <Loader2 className="size-4 animate-spin" />
                             )}
-                            {ticked === 0
-                                ? i18n("Finish without tasks")
-                                : i18n("Apply selected changes")}
+                            {changesSomething
+                                ? i18n("Save")
+                                : i18n("Finish without tasks")}
                         </Button>
                     ),
                 }}
@@ -344,124 +313,33 @@ export function TaskReviewLink({
                 }
             >
                 <div className="space-y-8">
-                    {data.matches.length > 0 && (
+                    {cards.length > 0 && (
                         <section className="space-y-2">
                             <SectionTitle
-                                title={i18n("Suggested matches")}
-                                count={data.matches.length}
-                            />
-                            <ul className="space-y-2">
-                                {data.matches
-                                    .filter(
-                                        (match) =>
-                                            !ambiguousMatchIds.has(match.id),
-                                    )
-                                    .map((match) => (
-                                        <SuggestedMatchRow
-                                            key={match.id}
-                                            match={match}
-                                            updates={
-                                                updatesByTaskId.get(
-                                                    match.candidate.id,
-                                                ) ?? []
-                                            }
-                                            itemId={state.itemId}
-                                            itemKind={itemKind}
-                                            onNavigate={() => setOpen(false)}
-                                            onToggle={(ticked) => {
-                                                state.tickMatch(match, ticked);
-                                                if (!ticked) {
-                                                    for (const update of updatesByTaskId.get(
-                                                        match.candidate.id,
-                                                    ) ?? []) {
-                                                        if (
-                                                            !update.earlierMention
-                                                        ) {
-                                                            state.tickUpdate(
-                                                                update,
-                                                                false,
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            }}
-                                            onToggleUpdate={(
-                                                update,
-                                                ticked,
-                                            ) => {
-                                                if (ticked) {
-                                                    state.tickMatch(
-                                                        match,
-                                                        true,
-                                                    );
-                                                }
-                                                state.tickUpdate(
-                                                    update,
-                                                    ticked,
-                                                );
-                                            }}
-                                        />
-                                    ))}
-                                {[...ambiguous.entries()].map(
-                                    ([key, group]) => (
-                                        <AmbiguousMatchRow
-                                            key={key}
-                                            matches={group.matches}
-                                            proposal={group.proposal}
-                                            itemId={state.itemId}
-                                            onNavigate={() => setOpen(false)}
-                                            updatesByTaskId={updatesByTaskId}
-                                            onChoose={(selected) => {
-                                                for (const match of group.matches) {
-                                                    state.tickMatch(
-                                                        match,
-                                                        selected === match.id,
-                                                    );
-                                                }
-                                                if (group.proposal) {
-                                                    const keep =
-                                                        selected === "new";
-                                                    state.update(
-                                                        group.proposal,
-                                                        { ticked: keep },
-                                                        { ticked: keep },
-                                                    );
-                                                }
-                                            }}
-                                            onMerge={state.mergeInto}
-                                            onToggleUpdate={(
-                                                match,
-                                                update,
-                                                ticked,
-                                            ) => {
-                                                if (ticked) {
-                                                    for (const candidate of group.matches) {
-                                                        state.tickMatch(
-                                                            candidate,
-                                                            candidate.id ===
-                                                                match.id,
-                                                        );
-                                                    }
-                                                    if (group.proposal) {
-                                                        state.update(
-                                                            group.proposal,
-                                                            {
-                                                                ticked: false,
-                                                            },
-                                                            {
-                                                                ticked: false,
-                                                            },
-                                                        );
-                                                    }
-                                                }
-                                                state.tickUpdate(
-                                                    update,
-                                                    ticked,
-                                                );
-                                            }}
-                                        />
-                                    ),
+                                title={i18n(
+                                    "You spoke of tasks you already have",
                                 )}
+                                count={cards.length}
+                            />
+                            <p className="text-xs text-muted-foreground">
+                                {i18n(
+                                    "The first three choices are about that earlier task, and the quote is saved with it. Where you choose nothing, nothing changes.",
+                                )}
+                            </p>
+                            <ul className="space-y-2">
+                                {cards.map((card) => (
+                                    <EarlierTaskCard
+                                        key={card.key}
+                                        card={card}
+                                        itemId={state.itemId}
+                                        speakers={speakers}
+                                        disabled={
+                                            state.accepting || !data.canEdit
+                                        }
+                                        onAnswer={state.answer}
+                                        onNavigate={() => setOpen(false)}
+                                    />
+                                ))}
                             </ul>
                         </section>
                     )}
@@ -489,7 +367,7 @@ export function TaskReviewLink({
                                                           "Untick all: {group}",
                                                           {
                                                               group: i18n(
-                                                                  "Tasks",
+                                                                  "New tasks",
                                                               ),
                                                           },
                                                       )
@@ -497,7 +375,7 @@ export function TaskReviewLink({
                                                           "Tick all: {group}",
                                                           {
                                                               group: i18n(
-                                                                  "Tasks",
+                                                                  "New tasks",
                                                               ),
                                                           },
                                                       )
@@ -507,7 +385,7 @@ export function TaskReviewLink({
                                                     !allProposalsSelected;
                                                 for (const task of editableProposals)
                                                     if (task.ticked !== next)
-                                                        state.update(
+                                                        changeProposal(
                                                             task,
                                                             { ticked: next },
                                                             { ticked: next },
@@ -516,7 +394,7 @@ export function TaskReviewLink({
                                         />
                                     )}
                                     <SectionTitle
-                                        title={i18n("Tasks")}
+                                        title={i18n("New tasks")}
                                         count={visibleProposals.length}
                                     />
                                     <span className="text-xs tabular-nums text-muted-foreground">
@@ -606,7 +484,7 @@ export function TaskReviewLink({
                                             }
                                             onTouch={state.touch}
                                             onChange={(change, optimistic) =>
-                                                state.update(
+                                                changeProposal(
                                                     task,
                                                     change,
                                                     optimistic,
@@ -621,23 +499,43 @@ export function TaskReviewLink({
                             )}
                         </section>
                     )}
-                    {standaloneUpdates.length > 0 && (
+                    {earlierMentions.length > 0 && (
                         <section className="space-y-2">
                             <SectionTitle
-                                title={i18n("Heard about earlier tasks")}
-                                count={standaloneUpdates.length}
+                                title={i18n("Earlier mention")}
+                                count={earlierMentions.length}
                             />
-                            <ul className="space-y-2">
-                                {standaloneUpdates.map(([taskId, updates]) => (
-                                    <StandaloneUpdateGroup
-                                        key={taskId}
-                                        taskId={taskId}
-                                        updates={updates}
-                                        itemId={state.itemId}
-                                        itemKind={itemKind}
-                                        onNavigate={() => setOpen(false)}
-                                        onToggleUpdate={state.tickUpdate}
-                                    />
+                            <p className="text-xs text-muted-foreground">
+                                {i18n(
+                                    "No action is offered because newer information already set this field.",
+                                )}
+                            </p>
+                            <ul className="space-y-1 text-sm">
+                                {earlierMentions.map((row) => (
+                                    <li
+                                        key={row.id}
+                                        className="flex flex-wrap items-center gap-x-2"
+                                    >
+                                        <span>{row.task.text}</span>
+                                        <TaskEvidenceLink
+                                            evidence={{
+                                                itemId: state.itemId,
+                                                itemKind: row.evidenceText
+                                                    ? "mail"
+                                                    : "audio",
+                                                audioAvailable:
+                                                    playback !== null,
+                                                startMs: row.evidenceStartMs,
+                                                text: row.evidenceText,
+                                            }}
+                                            quote={row.quote}
+                                            currentItemId={state.itemId}
+                                            onNavigate={() => setOpen(false)}
+                                            leadInMs={
+                                                REVIEW_EVIDENCE_LEAD_IN_MS
+                                            }
+                                        />
+                                    </li>
                                 ))}
                             </ul>
                         </section>
@@ -792,739 +690,4 @@ function ProposalRow({
             </div>
         </li>
     );
-}
-
-/** Why a proposal read in a mail is worth a second look. */
-function ProvenanceNote({
-    provenance,
-}: {
-    provenance: TaskView["evidenceProvenance"];
-}) {
-    const i18n = useExtracted();
-    if (!provenance) return null;
-    return (
-        <span className="text-xs text-amber-700 dark:text-amber-400">
-            {provenance === "quoted"
-                ? i18n("From an earlier message quoted in the mail")
-                : provenance === "unverified"
-                  ? i18n("From a sender nothing verified")
-                  : i18n("Its words were not found in the mail")}
-        </span>
-    );
-}
-
-function CandidateDetails({ match }: { match: TaskMatchView }) {
-    const i18n = useExtracted();
-    const status =
-        match.candidate.status === "open"
-            ? i18n({ id: "task-status-open", message: "Open" })
-            : match.candidate.status === "done"
-              ? i18n("Done")
-              : match.candidate.status === "dropped"
-                ? i18n("No longer needed")
-                : i18n("Proposed");
-    return (
-        <div className="space-y-1">
-            <p className="font-medium">{match.candidate.text}</p>
-            <p className="text-xs text-muted-foreground">
-                {match.candidate.assignee?.name ?? i18n("Unassigned")} ·{" "}
-                {match.candidate.dueDate ??
-                    match.candidate.duePhrase ??
-                    i18n("No due date")}{" "}
-                · {status}
-            </p>
-            <p className="text-xs text-muted-foreground">
-                {match.candidate.homeItem
-                    ? i18n("From {recording}", {
-                          recording: match.candidate.homeItem.title,
-                      })
-                    : i18n("Task without a recording")}
-            </p>
-        </div>
-    );
-}
-
-function CurrentEvidence({
-    value,
-    itemId,
-    onNavigate,
-    showQuote = false,
-}: {
-    value: Pick<TaskUpdateView, "quote" | "evidenceStartMs" | "evidenceText">;
-    itemId: string;
-    onNavigate?: () => void;
-    showQuote?: boolean;
-}) {
-    const playback = usePlayback();
-    return (
-        <TaskEvidenceLink
-            evidence={{
-                itemId,
-                itemKind: value.evidenceText ? "mail" : "audio",
-                audioAvailable: playback !== null,
-                startMs: value.evidenceStartMs,
-                text: value.evidenceText,
-            }}
-            quote={value.quote}
-            currentItemId={itemId}
-            onNavigate={onNavigate}
-            showQuote={showQuote}
-            leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
-        />
-    );
-}
-
-type StatusUpdate = TaskUpdateView & { kind: "done" | "drop" };
-type StatusChoice = "apply" | "attach" | "different";
-
-function findStatusProposal(updates: readonly TaskUpdateView[]) {
-    return updates.find(
-        (update): update is StatusUpdate =>
-            !update.earlierMention &&
-            (update.kind === "done" || update.kind === "drop"),
-    );
-}
-
-function StatusProposalHeading({
-    kind,
-    itemKind,
-}: {
-    kind: StatusUpdate["kind"];
-    itemKind: "audio" | "mail";
-}) {
-    const i18n = useExtracted();
-    const Icon = kind === "done" ? CircleCheck : Ban;
-    let heading: string;
-    if (kind === "done") {
-        heading =
-            itemKind === "mail"
-                ? i18n("This message suggests an earlier task is done")
-                : i18n("This recording suggests an earlier task is done");
-    } else {
-        heading =
-            itemKind === "mail"
-                ? i18n(
-                      "This message suggests an earlier task is no longer needed",
-                  )
-                : i18n(
-                      "This recording suggests an earlier task is no longer needed",
-                  );
-    }
-    return (
-        <p className="flex items-start gap-2 font-medium">
-            <Icon
-                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-            />
-            {heading}
-        </p>
-    );
-}
-
-function StatusProposalQuestion({
-    update,
-    matchTicked,
-    onChoose,
-}: {
-    update: StatusUpdate;
-    matchTicked?: boolean;
-    onChoose: (choice: StatusChoice) => void;
-}) {
-    const i18n = useExtracted();
-    const id = useId();
-    const [different, setDifferent] = useState(false);
-    let selected: StatusChoice | null = null;
-    if (update.ticked) selected = "apply";
-    else if (matchTicked) selected = "attach";
-    else if (different) selected = "different";
-    const options: [StatusChoice, string][] = [
-        [
-            "apply",
-            update.kind === "done"
-                ? i18n("Yes, and it is done")
-                : i18n("Yes, and it is no longer needed"),
-        ],
-    ];
-    if (matchTicked !== undefined) {
-        options.push([
-            "attach",
-            update.kind === "done"
-                ? i18n("Yes, but it is not done yet")
-                : i18n("Yes, but it is still needed"),
-        ]);
-    }
-    options.push(["different", i18n("No, it is a different task")]);
-    return (
-        <div
-            role="radiogroup"
-            aria-labelledby={id}
-            className="space-y-1.5 border-t pt-3"
-        >
-            <p id={id} className="font-medium">
-                {i18n("Is it the same task?")}
-            </p>
-            {options.map(([choice, label]) => (
-                <label key={choice} className="flex items-center gap-2">
-                    <input
-                        type="radio"
-                        name={id}
-                        className="size-4 shrink-0 accent-primary"
-                        checked={selected === choice}
-                        onChange={() => {
-                            setDifferent(choice === "different");
-                            onChoose(choice);
-                        }}
-                    />
-                    <span>{label}</span>
-                </label>
-            ))}
-        </div>
-    );
-}
-
-function TaskComparison({
-    earlier,
-    children,
-}: {
-    earlier: ReactNode;
-    children: ReactNode;
-}) {
-    const i18n = useExtracted();
-    return (
-        <div className="grid gap-3 sm:grid-cols-2">
-            <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
-                <h4 className="text-xs font-semibold text-muted-foreground">
-                    {i18n("Earlier task")}
-                </h4>
-                {earlier}
-            </section>
-            <section className="min-w-0 space-y-2 rounded-md bg-muted/40 p-3">
-                <h4 className="text-xs font-semibold text-muted-foreground">
-                    {i18n("Said now")}
-                </h4>
-                {children}
-            </section>
-        </div>
-    );
-}
-
-function SuggestedMatchRow({
-    match,
-    updates,
-    itemId,
-    itemKind,
-    onNavigate,
-    onToggle,
-    onToggleUpdate,
-}: {
-    match: TaskMatchView;
-    updates: readonly TaskUpdateView[];
-    itemId: string;
-    itemKind: "audio" | "mail";
-    onNavigate: () => void;
-    onToggle: (ticked: boolean) => void;
-    onToggleUpdate: (update: TaskUpdateView, ticked: boolean) => void;
-}) {
-    const i18n = useExtracted();
-    const actionable =
-        updates.length === 0 ||
-        updates.some((update) => !update.earlierMention);
-    const status = findStatusProposal(updates);
-    const remaining = updates.filter((update) => update !== status);
-    return (
-        <li
-            data-task-review-card={match.candidate.id}
-            className="-mx-2 space-y-3 rounded-md border px-3 py-3 text-sm"
-        >
-            {status ? (
-                <StatusProposalHeading kind={status.kind} itemKind={itemKind} />
-            ) : (
-                actionable && (
-                    <label className="flex items-start gap-2">
-                        <input
-                            type="checkbox"
-                            className="mt-1 size-4 shrink-0"
-                            checked={match.ticked}
-                            onChange={(event) => onToggle(event.target.checked)}
-                            aria-label={i18n(
-                                "Apply suggested match to {task}",
-                                {
-                                    task: match.candidate.text,
-                                },
-                            )}
-                        />
-                        <span>
-                            <span className="block font-medium">
-                                {i18n("Same task: attach this mention")}
-                            </span>
-                            <span className="block text-xs text-muted-foreground">
-                                {i18n(
-                                    "Accepting this match changes nothing else on the task.",
-                                )}
-                            </span>
-                        </span>
-                    </label>
-                )
-            )}
-            <TaskComparison
-                earlier={
-                    <>
-                        <CandidateDetails match={match} />
-                        {match.candidate.homeItem && (
-                            <TaskEvidenceLink
-                                evidence={{
-                                    itemId: match.candidate.homeItem.id,
-                                    itemKind: match.candidate.homeItem.kind,
-                                    audioAvailable:
-                                        match.candidate.homeItem.audioAvailable,
-                                    startMs: match.candidate.evidenceStartMs,
-                                    text: match.candidate.evidenceText,
-                                }}
-                                quote={match.candidate.quote}
-                                onNavigate={onNavigate}
-                                showQuote
-                                leadInMs={REVIEW_EVIDENCE_LEAD_IN_MS}
-                            />
-                        )}
-                    </>
-                }
-            >
-                {status && (
-                    <StatusEvidence
-                        update={status}
-                        itemId={itemId}
-                        onNavigate={onNavigate}
-                    />
-                )}
-                {(!status || evidenceKey(match) !== evidenceKey(status)) && (
-                    <CurrentEvidence
-                        value={match}
-                        itemId={itemId}
-                        onNavigate={onNavigate}
-                        showQuote
-                    />
-                )}
-            </TaskComparison>
-            {status && (
-                <StatusProposalQuestion
-                    key={status.id}
-                    update={status}
-                    matchTicked={match.ticked}
-                    onChoose={(choice) => {
-                        if (choice === "different") {
-                            onToggle(false);
-                        } else if (choice === "attach") {
-                            onToggle(true);
-                            onToggleUpdate(status, false);
-                        } else {
-                            onToggleUpdate(status, true);
-                        }
-                    }}
-                />
-            )}
-            {remaining.length > 0 && (
-                <div className="space-y-2 border-t pt-3">
-                    {remaining.map((update) => (
-                        <UpdateRow
-                            key={update.id}
-                            update={update}
-                            itemId={itemId}
-                            showTaskSource={false}
-                            onNavigate={onNavigate}
-                            onToggle={(ticked) =>
-                                onToggleUpdate(update, ticked)
-                            }
-                        />
-                    ))}
-                </div>
-            )}
-        </li>
-    );
-}
-
-function StandaloneUpdateGroup({
-    taskId,
-    updates,
-    itemId,
-    itemKind,
-    onNavigate,
-    onToggleUpdate,
-}: {
-    taskId: string;
-    updates: readonly TaskUpdateView[];
-    itemId: string;
-    itemKind: "audio" | "mail";
-    onNavigate: () => void;
-    onToggleUpdate: (update: TaskUpdateView, ticked: boolean) => void;
-}) {
-    const status = findStatusProposal(updates);
-    return (
-        <li
-            data-task-review-card={taskId}
-            className={cn(
-                "-mx-2 rounded-md border px-3 text-sm",
-                status ? "space-y-3 py-3" : "space-y-2 py-2",
-            )}
-        >
-            {status && (
-                <>
-                    <StatusProposalHeading
-                        kind={status.kind}
-                        itemKind={itemKind}
-                    />
-                    <TaskComparison
-                        earlier={
-                            <div className="space-y-1">
-                                <p className="font-medium">
-                                    {status.task.text}
-                                </p>
-                                <p className="text-xs text-muted-foreground">
-                                    <UpdateTaskSource task={status.task} />
-                                </p>
-                            </div>
-                        }
-                    >
-                        <StatusEvidence
-                            update={status}
-                            itemId={itemId}
-                            onNavigate={onNavigate}
-                        />
-                    </TaskComparison>
-                    <StatusProposalQuestion
-                        key={status.id}
-                        update={status}
-                        onChoose={(choice) =>
-                            onToggleUpdate(status, choice === "apply")
-                        }
-                    />
-                </>
-            )}
-            {updates
-                .filter((update) => update !== status)
-                .map((update) => (
-                    <UpdateRow
-                        key={update.id}
-                        update={update}
-                        itemId={itemId}
-                        onNavigate={onNavigate}
-                        onToggle={(ticked) => onToggleUpdate(update, ticked)}
-                    />
-                ))}
-        </li>
-    );
-}
-
-function StatusEvidence({
-    update,
-    itemId,
-    onNavigate,
-}: {
-    update: StatusUpdate;
-    itemId: string;
-    onNavigate: () => void;
-}) {
-    return (
-        <div className="space-y-1">
-            <CurrentEvidence
-                value={update}
-                itemId={itemId}
-                onNavigate={onNavigate}
-                showQuote
-            />
-            {update.evidenceProvenance && (
-                <div>
-                    <ProvenanceNote provenance={update.evidenceProvenance} />
-                </div>
-            )}
-        </div>
-    );
-}
-
-function AmbiguousMatchRow({
-    matches,
-    proposal,
-    itemId,
-    onNavigate,
-    updatesByTaskId,
-    onChoose,
-    onMerge,
-    onToggleUpdate,
-}: {
-    matches: readonly TaskMatchView[];
-    proposal: TaskView | null;
-    itemId: string;
-    onNavigate: () => void;
-    updatesByTaskId: ReadonlyMap<string, readonly TaskUpdateView[]>;
-    onChoose: (selected: string | "new") => void;
-    onMerge: RecordingTasksState["mergeInto"];
-    onToggleUpdate: (
-        match: TaskMatchView,
-        update: TaskUpdateView,
-        ticked: boolean,
-    ) => void;
-}) {
-    const i18n = useExtracted();
-    const selected =
-        matches.find((match) => match.ticked)?.id ??
-        (proposal?.ticked ? "new" : "");
-    return (
-        <li className="-mx-2 rounded-md border px-3 py-2 text-sm">
-            <fieldset className="space-y-2">
-                <legend className="text-xs font-semibold text-muted-foreground">
-                    {i18n("Choose a task match")}
-                </legend>
-                <div role="radiogroup" aria-label={i18n("Choose a task match")}>
-                    {matches.map((match) => (
-                        <div
-                            key={match.id}
-                            data-task-review-card={match.candidate.id}
-                            className="space-y-2 py-1"
-                        >
-                            <label className="flex items-start gap-2">
-                                <input
-                                    type="radio"
-                                    name={`match-${matches[0]?.id}`}
-                                    checked={selected === match.id}
-                                    onChange={() => onChoose(match.id)}
-                                    aria-label={match.candidate.text}
-                                />
-                                <CandidateDetails match={match} />
-                            </label>
-                            {(updatesByTaskId.get(match.candidate.id) ?? [])
-                                .length > 0 && (
-                                <div className="ml-5 space-y-2 border-l pl-3">
-                                    {(
-                                        updatesByTaskId.get(
-                                            match.candidate.id,
-                                        ) ?? []
-                                    ).map((update) => (
-                                        <UpdateRow
-                                            key={update.id}
-                                            update={update}
-                                            itemId={itemId}
-                                            showTaskSource={false}
-                                            onNavigate={onNavigate}
-                                            onToggle={(ticked) =>
-                                                onToggleUpdate(
-                                                    match,
-                                                    update,
-                                                    ticked,
-                                                )
-                                            }
-                                        />
-                                    ))}
-                                </div>
-                            )}
-                        </div>
-                    ))}
-                    {proposal && (
-                        <label className="flex items-center gap-2 py-1">
-                            <input
-                                type="radio"
-                                name={`match-${matches[0]?.id}`}
-                                checked={selected === "new"}
-                                readOnly
-                                onClick={() => onChoose("new")}
-                                aria-label={i18n("Keep as new")}
-                            />
-                            {i18n("Keep as new")}
-                        </label>
-                    )}
-                </div>
-                {matches[0] && (
-                    <CurrentEvidence
-                        value={matches[0]}
-                        itemId={itemId}
-                        onNavigate={onNavigate}
-                        showQuote
-                    />
-                )}
-                {proposal?.canEdit && (
-                    <MergeTaskPicker
-                        itemId={proposal.recordingId}
-                        sourceTaskId={proposal.id}
-                        label={i18n("Merge into an earlier task")}
-                        searchLabel={i18n("Search earlier tasks")}
-                        onMerge={(targetTaskId, options) =>
-                            onMerge(proposal.id, targetTaskId, options)
-                        }
-                    />
-                )}
-            </fieldset>
-        </li>
-    );
-}
-
-function UpdateRow({
-    update,
-    itemId,
-    showTaskSource = true,
-    onNavigate,
-    onToggle,
-}: {
-    update: TaskUpdateView;
-    itemId: string;
-    showTaskSource?: boolean;
-    onNavigate: () => void;
-    onToggle: (ticked: boolean) => void;
-}) {
-    const i18n = useExtracted();
-    const evidence = (
-        <CurrentEvidence
-            value={update}
-            itemId={itemId}
-            onNavigate={onNavigate}
-        />
-    );
-    if (update.earlierMention) {
-        return (
-            <div className="space-y-1 text-sm">
-                <p className="font-medium">{i18n("Earlier mention")}</p>
-                <p>{update.task.text}</p>
-                <p className="text-xs text-muted-foreground">
-                    {i18n(
-                        "No action is offered because newer information already set this field.",
-                    )}
-                </p>
-                {evidence}
-            </div>
-        );
-    }
-    const statusChange = update.kind === "done" || update.kind === "drop";
-    const StatusIcon = update.kind === "done" ? CircleCheck : Ban;
-    return (
-        <div className="text-sm">
-            {statusChange ? (
-                <label className="flex items-start gap-2">
-                    <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0"
-                        checked={update.ticked}
-                        onChange={(event) => onToggle(event.target.checked)}
-                        aria-label={
-                            update.kind === "done"
-                                ? i18n("Confirm task completion")
-                                : i18n("Confirm task is no longer needed")
-                        }
-                    />
-                    <span>
-                        <span className="flex items-center gap-1 font-medium">
-                            <StatusIcon
-                                className="size-3.5"
-                                aria-hidden="true"
-                            />
-                            {update.kind === "done"
-                                ? i18n("Mark done")
-                                : i18n("No longer needed")}
-                        </span>
-                        {update.task.text}
-                    </span>
-                </label>
-            ) : update.kind === "assignee" ? (
-                <label className="flex items-start gap-2">
-                    <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0"
-                        checked={update.ticked}
-                        onChange={(event) => onToggle(event.target.checked)}
-                        aria-label={i18n("Confirm new assignee")}
-                    />
-                    <span>
-                        <span className="flex items-center gap-1 font-medium">
-                            <UserRoundPen className="size-3.5" />
-                            {i18n("Handed to someone else")}
-                        </span>
-                        <span>{update.task.text}</span>
-                        <span
-                            className={cn(
-                                "block text-xs text-muted-foreground",
-                                (update.proposedAssigneeCheck ||
-                                    update.proposedAssigneeHint) &&
-                                    "text-amber-700 dark:text-amber-400",
-                            )}
-                            title={
-                                update.proposedAssigneeHint
-                                    ? i18n(
-                                          "Heard {name}, who is not in Almanac.",
-                                          {
-                                              name: update.proposedAssigneeHint,
-                                          },
-                                      )
-                                    : update.proposedAssigneeCheck
-                                      ? i18n("Check this assignment")
-                                      : undefined
-                            }
-                        >
-                            {update.task.assigneeName ?? i18n("Unassigned")} →{" "}
-                            {update.proposedAssignee?.name ??
-                                (update.proposedAssigneeHint
-                                    ? `${update.proposedAssigneeHint}?`
-                                    : i18n("Unassigned"))}
-                        </span>
-                    </span>
-                </label>
-            ) : (
-                <fieldset className="space-y-1">
-                    <legend className="font-medium">{update.task.text}</legend>
-                    <label className="flex items-center gap-2">
-                        <input
-                            type="radio"
-                            name={`deadline-${update.id}`}
-                            checked={!update.ticked}
-                            onChange={() => onToggle(false)}
-                            aria-label={i18n("Keep the current deadline")}
-                        />
-                        <span>
-                            <span className="block text-xs text-muted-foreground">
-                                {i18n("Current deadline")}
-                            </span>
-                            {update.task.dueDate ??
-                                update.task.duePhrase ??
-                                i18n("No due date")}
-                        </span>
-                    </label>
-                    <label className="flex items-center gap-2">
-                        <input
-                            type="radio"
-                            name={`deadline-${update.id}`}
-                            checked={update.ticked}
-                            onChange={() => onToggle(true)}
-                            aria-label={i18n("Use the proposed deadline")}
-                        />
-                        <span>
-                            <span className="block text-xs text-muted-foreground">
-                                {i18n("Proposed deadline")}
-                            </span>
-                            {update.dueDate ??
-                                update.duePhrase ??
-                                i18n("No due date")}
-                        </span>
-                    </label>
-                </fieldset>
-            )}
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                {showTaskSource && (
-                    <span>
-                        <UpdateTaskSource task={update.task} />
-                    </span>
-                )}
-                {evidence}
-                <ProvenanceNote provenance={update.evidenceProvenance} />
-            </div>
-        </div>
-    );
-}
-
-function UpdateTaskSource({ task }: { task: TaskUpdateView["task"] }) {
-    const i18n = useExtracted();
-    if (!task.recordingTitle)
-        return task.assigneeName ?? i18n("Task without a recording");
-    return task.assigneeName
-        ? i18n("{name}, from {recording}", {
-              name: task.assigneeName,
-              recording: task.recordingTitle,
-          })
-        : i18n("From {recording}", {
-              recording: task.recordingTitle,
-          });
 }

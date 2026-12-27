@@ -101,7 +101,11 @@ import type {
 } from "@/lib/learn/mail-candidates";
 import { refsIn } from "@/lib/learn/new-refs";
 import type { SpeakerProposalContext } from "@/lib/learn/output";
-import { needsLearnReview } from "@/lib/learn/review-policy";
+import {
+    type FactKnownTo,
+    needsLearnReview,
+    withoutKnownFacts,
+} from "@/lib/learn/review-policy";
 import type { SpeakerCandidate } from "@/lib/learn/speaker-candidates";
 import type { MailDetail } from "@/lib/mail/detail";
 import { invalidateItemProcessing } from "@/lib/pipeline/item-processing-events";
@@ -159,6 +163,8 @@ interface ItemView {
     dependsOnLabel: string | null;
     /** Once the review is finished: what became of it. */
     outcome?: string | null;
+    /** On a waiting fact: the Almanac holds it, or would for these people. */
+    knownTo?: FactKnownTo;
     // The shape follows the kind; read field by field below.
     payload: Record<string, unknown>;
 }
@@ -554,8 +560,9 @@ export function LearnWidget({
                     i18n(
                         "Learn found {count, plural, one {# suggestion} other {# suggestions}} to review",
                         {
-                            count: (next?.items ?? []).filter(needsLearnReview)
-                                .length,
+                            count: withoutKnownFacts(next?.items ?? []).filter(
+                                needsLearnReview,
+                            ).length,
                         },
                     ),
                 );
@@ -815,13 +822,16 @@ export function LearnWidget({
                         { count: result.applied },
                     ),
                 );
+                const asked = withoutKnownFacts(seen.items);
                 for (const skipped of result.skipped) {
-                    const item = state.items.find(
+                    const item = asked.find(
                         (other) => other.id === skipped.itemId,
                     );
+                    // Known facts were never shown, linked or not.
+                    if (!item) continue;
                     toast.warning(
                         i18n("{item}: {why}", {
-                            item: item ? describeItem(item) : "?",
+                            item: describeItem(item),
                             why: skipReason(skipped.code),
                         }),
                     );
@@ -1017,8 +1027,14 @@ export function LearnWidget({
             return samples;
         };
     }, [turns, durationMs]);
+    // What the reviewer is asked about: a fact the Almanac holds for the
+    // speaker as named now leaves the review, and comes back if they change.
+    const reviewItems = useMemo(
+        () => withoutKnownFacts(state?.items ?? []),
+        [state],
+    );
     const groups = useMemo(() => {
-        const items = state?.items ?? [];
+        const items = reviewItems;
         return {
             language: items.filter((item) => item.kind === "language"),
             records: items.filter((item) => item.kind === "new_record"),
@@ -1034,7 +1050,7 @@ export function LearnWidget({
             corrections: items.filter((item) => item.kind === "correction"),
             facts: items.filter((item) => item.kind === "fact"),
         };
-    }, [state, stats]);
+    }, [reviewItems, stats]);
     const speakerItems = useMemo(
         () =>
             new Map(
@@ -1075,8 +1091,8 @@ export function LearnWidget({
     const stopped = status === "cancelled" || status === "superseded";
     const failed =
         status === "failed" || (stopped && !showTrigger && !ownerSkipped);
-    const count = (state?.items ?? []).filter(needsLearnReview).length;
-    const selectionTotal = (state?.items ?? []).filter(
+    const count = reviewItems.filter(needsLearnReview).length;
+    const selectionTotal = reviewItems.filter(
         (item) =>
             item.kind !== "known_fact" &&
             !(item.kind === "speaker" && speakerPerson(item) === null),
@@ -1301,7 +1317,7 @@ export function LearnWidget({
         );
     };
 
-    const selected = (state?.items ?? []).filter(
+    const selected = reviewItems.filter(
         (item) =>
             item.kind !== "known_fact" &&
             ticked(item) &&

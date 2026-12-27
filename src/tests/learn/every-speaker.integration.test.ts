@@ -96,10 +96,8 @@ import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
 import { readItemKnowledge } from "@/lib/knowledge/read-item-knowledge";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { releaseAutoLearnHold } from "@/lib/learn/auto-learn";
-import {
-    learnFingerprintHmac,
-    learnJobHandler,
-} from "@/lib/learn/learn-job-handler";
+import { learnFingerprintHmac } from "@/lib/learn/fingerprint-hmac";
+import { learnJobHandler } from "@/lib/learn/learn-job-handler";
 import {
     pendingReviewCount,
     recordingsNeedingReview,
@@ -265,12 +263,10 @@ const turns = [0, 1].map((n) => ({
         transcriptKey: `${transcriptId}@0`,
         turns,
         language: "en",
-        provider: null,
         people: new Map(),
         entities: new Map(),
         relations: new Map(),
         answeredLabels: new Map(),
-        confirmedHeardAs: new Set(),
         knownFacts: new Map(),
         dismissed: new Set(),
     });

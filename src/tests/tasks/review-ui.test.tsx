@@ -13,6 +13,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
 import { openWidget } from "@/components/pipeline/workflow-widget";
 import { PlaybackProvider } from "@/components/playback/playback-context";
+import {
+    type EarlierTaskAnswer,
+    earlierTaskCards,
+    suggestedOpenAnswer,
+} from "@/components/tasks/earlier-task-cards";
 import { RecordingTasks as RecordingTasksList } from "@/components/tasks/recording-tasks";
 import { TaskReviewLink } from "@/components/tasks/task-review-dialog";
 import type { RecordingTasksState } from "@/components/tasks/use-recording-tasks";
@@ -117,6 +122,10 @@ function match(overrides: Partial<TaskMatchView> = {}): TaskMatchView {
         evidenceText: null,
         evidenceProvenance: null,
         candidate: {
+            shared: false,
+            heldUntilShared: false,
+            canEdit: true,
+            canClose: true,
             id: "existing-1",
             status: "open",
             text: "Send the contract",
@@ -153,14 +162,19 @@ function update(overrides: Partial<TaskUpdateView> = {}): TaskUpdateView {
         earlierMention: false,
         ticked: false,
         version: 3,
+        reviewerChoice: false,
         task: {
+            shared: false,
+            heldUntilShared: false,
+            canEdit: true,
+            canClose: true,
             id: "existing-1",
             recordingId: "earlier-item",
             recordingTitle: "Contract planning",
             text: "Send the contract",
             dueDate: "2026-10-20",
             duePhrase: null,
-            assigneeName: "Ada",
+            assignee: { personId: "person-1", name: "Ada" },
         },
         ...overrides,
     };
@@ -179,8 +193,8 @@ function state(data: RecordingTasks): RecordingTasksState {
         merge: vi.fn(async () => true),
         mergeInto: vi.fn(async () => true),
         undoMatch: vi.fn(async () => {}),
-        tickUpdate: vi.fn(),
-        tickMatch: vi.fn(),
+        cards: earlierTaskCards(data),
+        answer: vi.fn(),
         accept: vi.fn(async () => true),
     };
 }
@@ -245,43 +259,32 @@ function openReview(data: Partial<RecordingTasks>, organizationOnly = false) {
     return current;
 }
 
-function ReviewWithTicks({
+/** Shows each answer the way the hook does while it is being stored. */
+function ReviewWithAnswers({
     initialData,
     frame,
-    itemKind,
-    tickMatch,
-    tickUpdate,
+    onAnswer,
 }: {
     initialData: RecordingTasks;
     frame: "inline" | "dialog";
-    itemKind: "audio" | "mail";
-    tickMatch: RecordingTasksState["tickMatch"];
-    tickUpdate: RecordingTasksState["tickUpdate"];
+    onAnswer: RecordingTasksState["answer"];
 }) {
-    const [data, setData] = useState(initialData);
-    const current = state(data);
-    current.tickMatch = (match, ticked) => {
-        tickMatch(match, ticked);
-        setData((value) => ({
-            ...value,
-            matches: value.matches.map((row) =>
-                row.id === match.id ? { ...row, ticked } : row,
-            ),
-        }));
-    };
-    current.tickUpdate = (update, ticked) => {
-        tickUpdate(update, ticked);
-        setData((value) => ({
-            ...value,
-            updates: value.updates.map((row) =>
-                row.id === update.id ? { ...row, ticked } : row,
-            ),
-        }));
+    const [answers, setAnswers] = useState<Record<string, EarlierTaskAnswer>>(
+        {},
+    );
+    const current = state(initialData);
+    current.cards = current.cards.map((card) => ({
+        ...card,
+        answer: answers[card.key] ?? card.answer,
+    }));
+    current.answer = (card, chosen, change) => {
+        if (change) onAnswer(card, chosen, change);
+        else onAnswer(card, chosen);
+        setAnswers((value) => ({ ...value, [card.key]: chosen }));
     };
     return (
         <TaskReviewLink
             state={current}
-            itemKind={itemKind}
             speakers={[]}
             organizationOnly={false}
             frame={frame}
@@ -379,28 +382,30 @@ describe.each([
     "inline",
     "dialog",
 ] as const)("task review behavior in the %s frame", (frame) => {
-    function openStatusReview(
-        data: Partial<RecordingTasks>,
-        itemKind: "audio" | "mail" = "audio",
-    ) {
-        const tickMatch = vi.fn<RecordingTasksState["tickMatch"]>();
-        const tickUpdate = vi.fn<RecordingTasksState["tickUpdate"]>();
-        function open() {
+    function openCards(data: Partial<RecordingTasks>) {
+        const onAnswer = vi.fn<RecordingTasksState["answer"]>();
+        render(
+            <ReviewWithAnswers
+                initialData={reviewData(data)}
+                frame={frame}
+                onAnswer={onAnswer}
+            />,
+        );
+        if (frame === "dialog")
             fireEvent.click(
                 screen.getByRole("button", { name: /Review tasks/ }),
             );
-        }
-        render(
-            <ReviewWithTicks
-                initialData={reviewData(data)}
-                frame={frame}
-                itemKind={itemKind}
-                tickMatch={tickMatch}
-                tickUpdate={tickUpdate}
-            />,
+        return onAnswer;
+    }
+
+    function choice(name: string | RegExp) {
+        return screen.getByRole("radio", { name }) as HTMLInputElement;
+    }
+
+    function checkedChoices() {
+        return (screen.getAllByRole("radio") as HTMLInputElement[]).filter(
+            (radio) => radio.checked,
         );
-        if (frame === "dialog") open();
-        return { tickMatch, tickUpdate, open };
     }
 
     async function openFrame(current: RecordingTasksState) {
@@ -422,7 +427,7 @@ describe.each([
         await screen.findByRole("heading", { name: "Task review" });
     }
 
-    it("keeps the title icon and comparison labels neutral", async () => {
+    it("keeps the title icon neutral", async () => {
         await openFrame(
             state({
                 canEdit: true,
@@ -444,20 +449,6 @@ describe.each([
         expect(title.querySelector("svg")?.getAttribute("class")).not.toMatch(
             /text-(tasks|primary)/,
         );
-        for (const label of [
-            "Earlier task",
-            "Said now",
-            "Choose a task match",
-        ]) {
-            const element = screen
-                .getAllByText(label)
-                .find((node) => ["H4", "LEGEND"].includes(node.tagName));
-            expect(element?.classList.contains("text-muted-foreground")).toBe(
-                true,
-            );
-            expect(element?.classList.contains("font-semibold")).toBe(true);
-            expect(element?.className).not.toMatch(/text-(tasks|primary)/);
-        }
     });
 
     it("ticks, edits, and applies a proposal", async () => {
@@ -492,9 +483,7 @@ describe.each([
             { text: "Send the final contract" },
         );
 
-        fireEvent.click(
-            screen.getByRole("button", { name: "Apply selected changes" }),
-        );
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
         expect(current.accept).toHaveBeenCalledTimes(1);
     });
 
@@ -545,7 +534,7 @@ describe.each([
         });
         await openFrame(current);
         const group = screen.getByRole("checkbox", {
-            name: `${editableTicked ? "Untick" : "Tick"} all: Tasks`,
+            name: `${editableTicked ? "Untick" : "Tick"} all: New tasks`,
         });
         expect(group).toHaveProperty("checked", editableTicked);
         expect(group).toHaveProperty("indeterminate", false);
@@ -570,7 +559,7 @@ describe.each([
             matches: [],
         });
         await openFrame(current);
-        const group = screen.getByRole("checkbox", { name: /all: Tasks/ });
+        const group = screen.getByRole("checkbox", { name: /all: New tasks/ });
         expect(group).toHaveProperty("disabled", true);
         expect(group).toHaveProperty("checked", false);
         expect(screen.getByText("0 of 0 selected")).toBeTruthy();
@@ -593,7 +582,9 @@ describe.each([
             matches: [],
         });
         await openFrame(current);
-        const group = screen.getByRole("checkbox", { name: "Tick all: Tasks" });
+        const group = screen.getByRole("checkbox", {
+            name: "Tick all: New tasks",
+        });
         expect(group).toHaveProperty("indeterminate", true);
         expect(screen.getByText("1 of 2 selected")).toBeTruthy();
         fireEvent.click(group);
@@ -636,7 +627,7 @@ describe.each([
 
         const add = await screen.findByRole("button", { name: "Add task" });
         const footer = screen
-            .getByRole("button", { name: "Apply selected changes" })
+            .getByRole("button", { name: "Save" })
             .closest("footer");
         expect(footer).toBeTruthy();
         expect(
@@ -663,7 +654,7 @@ describe.each([
         ).toBe("new-proposal");
     });
 
-    it("keeps Add task in the Tasks section when the list is empty", async () => {
+    it("keeps Add task in the New tasks section when the list is empty", async () => {
         await openFrame(
             state({
                 canEdit: true,
@@ -679,7 +670,7 @@ describe.each([
         const section = add.closest("section");
         expect(
             within(section as HTMLElement).getByRole("heading", {
-                name: /^Tasks/,
+                name: /^New tasks/,
             }),
         ).toBeTruthy();
         expect(section?.querySelector("ul")).toBeNull();
@@ -709,255 +700,212 @@ describe.each([
         expect(screen.getByRole("button", { name: "Add task" })).toBeTruthy();
     });
 
-    it("asks about completion and applies each choice to the match and updates", () => {
-        const suggested = match();
-        const done = update({
-            kind: "done",
-            quote: "The contract has been sent",
-            evidenceStartMs: 25_000,
-            evidenceText: null,
+    it("offers the same five choices for every earlier task and selects no suggested change", () => {
+        openCards({
+            matches: [match()],
+            updates: [
+                update({ kind: "done", quote: "The contract has been sent" }),
+            ],
         });
-        const due = update({
-            id: "due",
-            evidenceProvenance: "quoted",
-        });
-        const otherStatus = update({ id: "drop", kind: "drop" });
-        const earlier = update({
-            id: "old",
-            kind: "done",
-            earlierMention: true,
-        });
-        const { tickMatch, tickUpdate, open } = openStatusReview({
-            matches: [suggested],
-            updates: [done, due, otherStatus, earlier],
-        });
-
         expect(
-            screen.getByText("This recording suggests an earlier task is done"),
+            screen.getByText("You spoke of tasks you already have"),
         ).toBeTruthy();
-        const saidNow = screen
-            .getByText("Said now")
-            .closest("section") as HTMLElement;
         expect(
-            within(saidNow).getByText(/The contract has been sent/),
-        ).toBeTruthy();
-        expect(within(saidNow).getByText("00:25")).toBeTruthy();
-        expect(
-            within(saidNow).getByText(/I will send the revised contract/),
-        ).toBeTruthy();
-        expect(within(saidNow).getByText("00:12")).toBeTruthy();
-        expect(
-            screen.queryByRole("checkbox", { name: /Apply suggested match/ }),
-        ).toBeNull();
-        expect(
-            screen.queryByRole("checkbox", { name: "Confirm task completion" }),
-        ).toBeNull();
-        expect(screen.queryByText("Ada, from Contract planning")).toBeNull();
-        expect(
-            screen.getByText("From an earlier message quoted in the mail"),
-        ).toBeTruthy();
-        expect(screen.getByText("Earlier mention")).toBeTruthy();
-        expect(
-            screen.getByRole("checkbox", {
-                name: "Confirm task is no longer needed",
-            }),
-        ).toHaveProperty("checked", false);
-
-        const question = within(
-            screen.getByRole("radiogroup", { name: "Is it the same task?" }),
-        );
-        const radios = question.getAllByRole("radio");
-        const yes = question.getByRole("radio", {
-            name: "Yes, and it is done",
-        });
-        const attach = question.getByRole("radio", {
-            name: "Yes, but it is not done yet",
-        });
-        const no = question.getByRole("radio", {
-            name: "No, it is a different task",
-        });
-        expect(radios).toHaveLength(3);
-        for (const radio of radios)
-            expect(radio).toHaveProperty("checked", false);
-        expect(screen.getByText("0 of 1 will be applied")).toBeTruthy();
-        expect(tickMatch).not.toHaveBeenCalled();
-        expect(tickUpdate).not.toHaveBeenCalled();
-
-        fireEvent.click(yes);
-        expect(tickMatch).toHaveBeenCalledExactlyOnceWith(suggested, true);
-        expect(tickUpdate).toHaveBeenCalledExactlyOnceWith(done, true);
-        expect(yes).toHaveProperty("checked", true);
-        expect(screen.getByText("1 of 1 will be applied")).toBeTruthy();
-
-        fireEvent.click(attach);
-        expect(tickMatch).toHaveBeenLastCalledWith(
-            { ...suggested, ticked: true },
-            true,
-        );
-        expect(tickUpdate).toHaveBeenLastCalledWith(
-            { ...done, ticked: true },
-            false,
-        );
-        expect(attach).toHaveProperty("checked", true);
-        expect(yes).toHaveProperty("checked", false);
-        expect(screen.getByText("1 of 1 will be applied")).toBeTruthy();
-
-        fireEvent.click(
-            screen.getByRole("radio", { name: "Use the proposed deadline" }),
-        );
-        fireEvent.click(yes);
-        tickMatch.mockClear();
-        tickUpdate.mockClear();
-        fireEvent.click(no);
-        expect(tickMatch).toHaveBeenCalledExactlyOnceWith(
-            { ...suggested, ticked: true },
-            false,
-        );
-        expect(tickUpdate.mock.calls).toEqual([
-            [{ ...done, ticked: true }, false],
-            [{ ...due, ticked: true }, false],
-            [otherStatus, false],
+            screen
+                .getAllByRole("radio")
+                .map((radio) => radio.closest("label")?.textContent),
+        ).toEqual([
+            "Keep open",
+            "Mark as done (suggested)",
+            "Cancel task",
+            "Create a new one",
+            "Do nothing",
         ]);
-        expect(no).toHaveProperty("checked", true);
-        expect(yes).toHaveProperty("checked", false);
-        expect(screen.getByText("0 of 1 will be applied")).toBeTruthy();
+        expect(checkedChoices()).toEqual([]);
+        expect(
+            screen.getByText("Chatterbox suggests marking the task as done."),
+        ).toBeTruthy();
+        expect(screen.getByText(/The contract has been sent/)).toBeTruthy();
+        expect(
+            screen.getByText(
+                "0 new. 1 without a choice, nothing changes there.",
+            ),
+        ).toBeTruthy();
         expect(
             screen.getByRole("button", { name: "Finish without tasks" }),
         ).toBeTruthy();
-
-        if (frame === "dialog") {
-            fireEvent.click(
-                screen.getByRole("button", { name: "Save and continue later" }),
-            );
-            open();
-            const reopened = within(
-                screen.getByRole("radiogroup", {
-                    name: "Is it the same task?",
-                }),
-            );
-            for (const radio of reopened.getAllByRole("radio")) {
-                expect(radio).toHaveProperty("checked", false);
-            }
-        }
     });
 
-    it("uses the drop wording and shows identical evidence only once", () => {
-        const suggested = match();
-        openStatusReview({
-            matches: [suggested],
-            updates: [
-                update({
-                    kind: "drop",
-                    quote: suggested.quote,
-                    evidenceStartMs: suggested.evidenceStartMs,
-                    evidenceText: suggested.evidenceText,
-                    ticked: true,
+    it("says what each choice does and counts it", () => {
+        const onAnswer = openCards({
+            matches: [match()],
+            updates: [update({ kind: "done" })],
+        });
+        const outcomes: [string | RegExp, string, string][] = [
+            [/Mark as done/, "This task is marked as done.", "1 done, 0 new."],
+            [
+                "Cancel task",
+                "This task is cancelled and leaves the open ones.",
+                "1 cancelled, 0 new.",
+            ],
+            [
+                "Do nothing",
+                "Nothing is created and nothing changes.",
+                "0 new, 1 unchanged.",
+            ],
+            [
+                "Create a new one",
+                "A new task is made from the quote. The earlier one does not change.",
+                "0 new.",
+            ],
+        ];
+        for (const [name, result, summary] of outcomes) {
+            fireEvent.click(choice(name));
+            expect(checkedChoices()).toEqual([choice(name)]);
+            expect(screen.getByText(result)).toBeTruthy();
+            expect(screen.getByText(summary)).toBeTruthy();
+        }
+        expect(onAnswer.mock.calls.map(([, chosen]) => chosen.answer)).toEqual([
+            "done",
+            "drop",
+            "none",
+            "new",
+        ]);
+        expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    });
+
+    it("starts a merely mentioned task as kept open and still finishes without tasks", () => {
+        openCards({ matches: [match({ ticked: true })] });
+        expect(checkedChoices()).toEqual([choice("Keep open")]);
+        expect(screen.getByText("1 kept open, 0 new.")).toBeTruthy();
+        expect(
+            screen.getByRole("button", { name: "Finish without tasks" }),
+        ).toBeTruthy();
+    });
+
+    it("puts the suggested due date in when the task stays open, and lets it go", () => {
+        const onAnswer = openCards({ matches: [match()], updates: [update()] });
+        expect(
+            screen.getByText("Chatterbox suggests a new due date: 2026-10-29."),
+        ).toBeTruthy();
+        fireEvent.click(choice(/Keep open/));
+        const due = screen.getByLabelText("Due date") as HTMLInputElement;
+        expect(due.value).toBe("2026-10-29");
+        expect(screen.getByText("(new)")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+
+        fireEvent.change(due, { target: { value: "2026-10-20" } });
+        expect(onAnswer).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ answer: "open", dueChanged: false }),
+            { dueDate: "2026-10-20" },
+        );
+        expect(screen.queryByText("(new)")).toBeNull();
+    });
+
+    it("asks which of several similar tasks was meant before it can change", () => {
+        const second = match({
+            id: "match-b",
+            ambiguous: true,
+            candidate: {
+                ...match().candidate,
+                id: "existing-2",
+                text: "Send the addendum",
+            },
+        });
+        const onAnswer = openCards({
+            proposals: [task({ id: "keep-new", ticked: false })],
+            alternatives: ["keep-new"],
+            matches: [match({ ambiguous: true }), second],
+        });
+        // The words of the card stay out of the list until a new task is chosen.
+        expect(
+            document.querySelector('[data-task-review-card="keep-new"]'),
+        ).toBeNull();
+        for (const name of ["Keep open", "Mark as done", "Cancel task"])
+            expect(choice(name).disabled).toBe(true);
+        expect(choice("Create a new one").disabled).toBe(false);
+        expect(choice("Do nothing").disabled).toBe(false);
+
+        fireEvent.change(
+            screen.getByRole("combobox", { name: "Which task was it about?" }),
+            { target: { value: "existing-2" } },
+        );
+        expect(checkedChoices()).toEqual([]);
+        fireEvent.click(choice("Mark as done"));
+        expect(onAnswer).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ taskId: "existing-2", answer: "done" }),
+        );
+        expect(screen.getByText(/This task is marked as done\./)).toBeTruthy();
+    });
+
+    it("shows a card's new task among the new ones, and unticking it answers the card", () => {
+        const onAnswer = openCards({
+            proposals: [task({ id: "from-card", source: "manual" })],
+            alternatives: ["from-card"],
+            matches: [match({ ambiguous: true })],
+        });
+        expect(checkedChoices()).toEqual([choice("Create a new one")]);
+        fireEvent.click(
+            screen.getByRole("checkbox", { name: "Keep this task" }),
+        );
+        expect(onAnswer).toHaveBeenLastCalledWith(
+            expect.objectContaining({ key: "existing-1" }),
+            expect.objectContaining({ answer: "none" }),
+        );
+    });
+
+    it("asks the same about a task heard again without a new mention", () => {
+        openCards({ updates: [update({ kind: "drop" })] });
+        expect(screen.getAllByRole("radio")).toHaveLength(5);
+        expect(
+            screen.getByText("Chatterbox suggests cancelling the task."),
+        ).toBeTruthy();
+    });
+
+    it("says when a change waits for sharing or for someone else", () => {
+        openCards({
+            matches: [
+                match({
+                    candidate: { ...match().candidate, heldUntilShared: true },
                 }),
             ],
         });
-
+        fireEvent.click(choice("Mark as done"));
+        expect(
+            screen.getByText("It is marked as done once you share this item."),
+        ).toBeTruthy();
+        cleanup();
+        openCards({
+            matches: [
+                match({ candidate: { ...match().candidate, canEdit: false } }),
+            ],
+        });
+        fireEvent.click(choice("Cancel task"));
         expect(
             screen.getByText(
-                "This recording suggests an earlier task is no longer needed",
+                "Whoever decides about this task gets the proposal.",
             ),
         ).toBeTruthy();
-        expect(
-            screen.getAllByText(/I will send the revised contract/),
-        ).toHaveLength(1);
-        expect(
-            screen.getByRole("radio", {
-                name: "Yes, and it is no longer needed",
-            }),
-        ).toHaveProperty("checked", true);
-        expect(
-            screen.getByRole("radio", { name: "Yes, but it is still needed" }),
-        ).toHaveProperty("checked", false);
     });
 
-    it("shows a standalone status proposal with two options", () => {
-        const done = update({ kind: "done", quote: "It is done" });
-        const { tickMatch, tickUpdate } = openStatusReview({ updates: [done] });
-        expect(screen.getByText("Heard about earlier tasks")).toBeTruthy();
-        const earlier = screen
-            .getByText("Earlier task")
-            .closest("section") as HTMLElement;
-        expect(within(earlier).getByText("Send the contract")).toBeTruthy();
-        expect(
-            within(earlier).getByText("Ada, from Contract planning"),
-        ).toBeTruthy();
-        const saidNow = screen
-            .getByText("Said now")
-            .closest("section") as HTMLElement;
-        expect(within(saidNow).getByText(/It is done/)).toBeTruthy();
-        expect(
-            within(saidNow).getByRole("link", {
-                name: "Show evidence in mail",
-            }),
-        ).toBeTruthy();
-
-        const question = within(
-            screen.getByRole("radiogroup", { name: "Is it the same task?" }),
-        );
-        expect(question.getAllByRole("radio")).toHaveLength(2);
-        const yes = question.getByRole("radio", {
-            name: "Yes, and it is done",
+    it("shows a cut quote whole on a press", () => {
+        openCards({ matches: [match()] });
+        const quote = screen.getByRole("button", {
+            name: "“I will send the revised contract”",
         });
-        const no = question.getByRole("radio", {
-            name: "No, it is a different task",
-        });
-        expect(yes).toHaveProperty("checked", false);
-        expect(no).toHaveProperty("checked", false);
-        expect(screen.getByText("0 of 1 will be applied")).toBeTruthy();
-
-        fireEvent.click(yes);
-        expect(tickUpdate).toHaveBeenCalledExactlyOnceWith(done, true);
-        expect(yes).toHaveProperty("checked", true);
-        expect(screen.getByText("1 of 1 will be applied")).toBeTruthy();
-        fireEvent.click(no);
-        expect(tickUpdate).toHaveBeenLastCalledWith(
-            { ...done, ticked: true },
-            false,
-        );
-        expect(no).toHaveProperty("checked", true);
-        expect(screen.getByText("0 of 1 will be applied")).toBeTruthy();
-        expect(tickMatch).not.toHaveBeenCalled();
-    });
-
-    it.each([
-        "done",
-        "drop",
-    ] as const)("describes a %s proposal from mail as a message even without located evidence", (kind) => {
-        openStatusReview(
-            { updates: [update({ kind, evidenceText: null })] },
-            "mail",
-        );
-        expect(
-            screen.getByText(
-                kind === "done"
-                    ? "This message suggests an earlier task is done"
-                    : "This message suggests an earlier task is no longer needed",
-            ),
-        ).toBeTruthy();
+        expect(quote.getAttribute("aria-expanded")).toBe("false");
+        fireEvent.click(quote);
+        expect(quote.getAttribute("aria-expanded")).toBe("true");
+        fireEvent.keyDown(quote, { key: "Escape" });
+        // Only the text closes, not the dialog around it.
+        expect(screen.getAllByRole("radio")).toHaveLength(5);
+        expect(quote.getAttribute("aria-expanded")).toBe("false");
     });
 });
 
 describe("task review rows", () => {
-    it("renders the Czech Open state on a task candidate", () => {
-        locale.current = "cs-CZ";
-        render(
-            <TaskReviewLink
-                state={state(reviewData({ matches: [match()] }))}
-                itemKind="audio"
-                speakers={[]}
-                organizationOnly={false}
-                frame="inline"
-                showTrigger={false}
-            />,
-        );
-        expect(screen.getByText(/· Otevřený$/)).toBeTruthy();
-        expect(screen.queryByText(/· Otevřít$/)).toBeNull();
-    });
-
     it("shows non-curators read-only task controls", () => {
         const current = state({
             canEdit: false,
@@ -1030,7 +978,7 @@ describe("task review rows", () => {
         expect(screen.queryByText("Private Pat")).toBeNull();
     });
 
-    it("compares an unticked suggested match and toggles its timed evidence", async () => {
+    it("plays the words each card is about, one at a time", async () => {
         const listeners = new Set<
             (state: {
                 ms: number;
@@ -1076,17 +1024,18 @@ describe("task review rows", () => {
                         text: "Confirm contract delivery",
                         dueDate: "2026-10-18",
                         duePhrase: null,
-                        assigneeName: "Dana",
+                        assignee: { personId: "person-2", name: "Dana" },
+                        shared: false,
+                        heldUntilShared: false,
+                        canEdit: true,
+                        canClose: true,
                     },
                 }),
             ],
             matches: [
                 match({
                     evidenceStartMs: 40_000,
-                    candidate: {
-                        ...match().candidate,
-                        evidenceStartMs: 70_000,
-                    },
+                    candidate: { ...match().candidate, id: "existing-2" },
                 }),
             ],
         });
@@ -1101,32 +1050,13 @@ describe("task review rows", () => {
         );
         fireEvent.click(screen.getByRole("button", { name: /Review tasks/ }));
 
-        expect(screen.getByText("Earlier task")).toBeTruthy();
-        expect(screen.getByText("Said now")).toBeTruthy();
-        expect(screen.getByText("Same task: attach this mention")).toBeTruthy();
-        expect(
-            screen.getByText(
-                "Accepting this match changes nothing else on the task.",
-            ),
-        ).toBeTruthy();
-        expect(screen.getByText("Send the contract")).toBeTruthy();
-        expect(screen.getByText(/Ada/)).toBeTruthy();
-        expect(screen.getByText(/2026-10-20/)).toBeTruthy();
-        expect(screen.getByText(/Contract planning/)).toBeTruthy();
-        expect(
-            screen.getByText(/I will send the revised contract/),
-        ).toBeTruthy();
-        expect(
-            screen
-                .getByRole("link", { name: "Show in recording" })
-                .getAttribute("href"),
-        ).toBe("/dashboard?recording=earlier-item&playFrom=55000");
-        expect(screen.getByText("01:10")).toBeTruthy();
-        expect(
-            screen.getByRole("checkbox", {
-                name: "Apply suggested match to Send the contract",
-            }),
-        ).toHaveProperty("checked", false);
+        const origin = screen.getByText(/^Ada · 2026-10-20$/);
+        expect(origin.getAttribute("title")).toContain(
+            "From Contract planning",
+        );
+        expect(origin.getAttribute("title")).toContain(
+            "“I will send the contract”",
+        );
         fireEvent.click(
             screen.getByRole("button", { name: "Play from 00:40" }),
         );
@@ -1187,156 +1117,210 @@ describe("task review rows", () => {
             ],
         });
 
-        const saidNow = screen.getByText("Said now").closest("section");
-        expect(saidNow).toBeTruthy();
-        expect(
-            within(saidNow as HTMLElement).getByText(
-                /A completely paraphrased commitment/,
-            ),
-        ).toBeTruthy();
-        expect(
-            within(saidNow as HTMLElement).getByText(
-                "not found in the transcript",
-            ),
-        ).toBeTruthy();
-        expect(within(saidNow as HTMLElement).queryByRole("link")).toBeNull();
-        expect(within(saidNow as HTMLElement).queryByRole("button")).toBeNull();
-    });
-
-    it("shows one card for a match, its field changes, and earlier evidence", () => {
-        const suggested = match({ ticked: false });
-        const due = update();
-        const earlier = update({
-            id: "earlier-update",
-            kind: "done",
-            earlierMention: true,
-            quote: "It had already been done",
-        });
-        const current = openReview({
-            matches: [suggested],
-            updates: [due, earlier],
-        });
-
-        const cards = document.querySelectorAll(
+        const card = document.querySelector<HTMLElement>(
             '[data-task-review-card="existing-1"]',
         );
-        expect(cards).toHaveLength(1);
-        expect(screen.getByText("Earlier task")).toBeTruthy();
-        expect(screen.getByText("Said now")).toBeTruthy();
-        expect(screen.getByText("Current deadline")).toBeTruthy();
-        expect(screen.getByText("Earlier mention")).toBeTruthy();
-        expect(screen.queryByText("Heard about earlier tasks")).toBeNull();
-        expect(screen.getByText("0 of 1 will be applied")).toBeTruthy();
-
-        fireEvent.click(
-            screen.getByRole("radio", { name: "Use the proposed deadline" }),
-        );
-        expect(current.tickMatch).toHaveBeenCalledWith(suggested, true);
-        expect(current.tickUpdate).toHaveBeenCalledWith(due, true);
-    });
-
-    it("offers ambiguous candidates and Keep as new as one choice", () => {
-        const keep = task({ id: "keep-new" });
-        const first = match({ id: "match-a", ambiguous: true, ticked: false });
-        const second = match({
-            id: "match-b",
-            ambiguous: true,
-            ticked: false,
-            candidate: {
-                ...match().candidate,
-                id: "existing-2",
-                text: "Send the addendum",
-            },
-        });
-        const current = openReview({
-            proposals: [keep],
-            matches: [first, second],
-        });
-
+        expect(card).toBeTruthy();
+        const shown = within(card as HTMLElement);
         expect(
-            screen.getByRole("radiogroup", { name: "Choose a task match" }),
+            shown.getByText(/A completely paraphrased commitment/),
         ).toBeTruthy();
-        fireEvent.click(screen.getByRole("radio", { name: "Keep as new" }));
-        expect(current.tickMatch).toHaveBeenCalledWith(first, false);
-        expect(current.tickMatch).toHaveBeenCalledWith(second, false);
-        expect(current.update).toHaveBeenCalledWith(
-            keep,
-            { ticked: true },
-            { ticked: true },
-        );
+        expect(shown.getByText("not found in the transcript")).toBeTruthy();
+        expect(shown.queryByRole("link")).toBeNull();
     });
 
-    it("shows current and proposed deadlines, including a vague phrase", () => {
+    it("asks once about a match with a change and only lists an earlier mention", () => {
         openReview({
+            matches: [match()],
+            updates: [
+                update(),
+                update({
+                    id: "earlier-update",
+                    kind: "done",
+                    earlierMention: true,
+                    quote: "It had already been done",
+                }),
+            ],
+        });
+        expect(screen.getAllByRole("radiogroup")).toHaveLength(1);
+        expect(screen.getByText("Earlier mention")).toBeTruthy();
+        expect(
+            screen.getByText("Chatterbox suggests a new due date: 2026-10-29."),
+        ).toBeTruthy();
+    });
+
+    it("suggests a vague deadline and an unsure assignee without choosing them", () => {
+        openReview({
+            matches: [
+                match({
+                    candidate: { ...match().candidate, id: "existing-2" },
+                }),
+            ],
             updates: [
                 update({
                     kind: "due_phrase",
                     dueDate: null,
                     duePhrase: "after the client replies",
                 }),
-            ],
-        });
-
-        expect(screen.getByText("Current deadline")).toBeTruthy();
-        expect(screen.getByText("2026-10-20")).toBeTruthy();
-        expect(screen.getByText("Proposed deadline")).toBeTruthy();
-        expect(screen.getByText("after the client replies")).toBeTruthy();
-        expect(
-            screen.getByRole("radio", { name: /Keep the current deadline/ }),
-        ).toHaveProperty("checked", true);
-    });
-
-    it("labels completion under an ambiguous candidate as Mark done", () => {
-        const suggested = match({ ambiguous: true });
-        const done = update({
-            kind: "done",
-            quote: "It is done",
-            evidenceProvenance: "unverified",
-        });
-        const current = openReview({ matches: [suggested], updates: [done] });
-
-        const label = screen.getByText("Mark done");
-        expect(label.querySelector("svg")?.getAttribute("class")).toContain(
-            "circle-check",
-        );
-        expect(screen.queryByText("Ada, from Contract planning")).toBeNull();
-        expect(screen.getByText("From a sender nothing verified")).toBeTruthy();
-        expect(
-            screen.getByRole("link", { name: "Show evidence in mail" }),
-        ).toBeTruthy();
-        const checkbox = screen.getByRole("checkbox", {
-            name: "Confirm task completion",
-        });
-        expect(checkbox).toHaveProperty("checked", false);
-        fireEvent.click(checkbox);
-        expect(current.tickMatch).toHaveBeenCalledExactlyOnceWith(
-            suggested,
-            true,
-        );
-        expect(current.tickUpdate).toHaveBeenCalledExactlyOnceWith(done, true);
-    });
-
-    it("labels reassignment, shows current to new, and leaves it unselected", () => {
-        openReview({
-            updates: [
                 update({
                     id: "assignee-1",
                     kind: "assignee",
                     dueDate: null,
-                    proposedAssignee: { personId: "person-2", name: "Dana" },
-                    proposedAssigneeCheck: true,
+                    proposedAssigneeHint: "Dana",
+                    task: { ...update().task, id: "existing-2" },
                     quote: "Dana took this over",
+                    evidenceProvenance: "unverified",
                 }),
             ],
         });
-
-        expect(screen.getByText("Handed to someone else")).toBeTruthy();
-        expect(screen.getByText("Ada → Dana")).toBeTruthy();
-        expect(screen.getByText("Ada, from Contract planning")).toBeTruthy();
-        expect(screen.getByTitle("Check this assignment")).toBeTruthy();
         expect(
-            screen.getByRole("checkbox", { name: "Confirm new assignee" }),
-        ).toHaveProperty("checked", false);
+            screen.getByText(
+                "Chatterbox suggests a new due date: after the client replies.",
+            ),
+        ).toBeTruthy();
+        expect(
+            screen.getByText("Chatterbox suggests a new assignee: Dana."),
+        ).toBeTruthy();
+        expect(screen.getByText("From a sender nothing verified")).toBeTruthy();
+        for (const radio of screen.getAllByRole("radio"))
+            expect(radio).toHaveProperty("checked", false);
+    });
+
+    it("leaves an unsure name out of a task kept open", () => {
+        const [card] = earlierTaskCards(
+            reviewData({
+                updates: [
+                    update({
+                        kind: "assignee",
+                        proposedAssigneeHint: "Dana",
+                    }),
+                ],
+            }),
+        );
+        if (!card?.candidates[0]) throw new Error("missing card");
+        expect(suggestedOpenAnswer(card.candidates[0])).toMatchObject({
+            assignee: { name: "Ada" },
+            assigneeChanged: false,
+        });
+    });
+
+    it("pairs a card only with the task made for it", () => {
+        const [card] = earlierTaskCards(
+            reviewData({ proposals: [task()], matches: [match()] }),
+        );
+        expect(card?.proposal).toBeNull();
+        expect(card?.answer.answer).toBeNull();
+        const [offered] = earlierTaskCards(
+            reviewData({
+                proposals: [task()],
+                alternatives: ["proposal-1"],
+                matches: [match()],
+            }),
+        );
+        expect(offered?.answer.answer).toBe("new");
+    });
+
+    it("shows the earlier task's answer over a new task that is also ticked", () => {
+        const [card] = earlierTaskCards(
+            reviewData({
+                proposals: [task()],
+                alternatives: ["proposal-1"],
+                matches: [match({ ticked: true })],
+                updates: [update({ kind: "done", ticked: true })],
+            }),
+        );
+        expect(card?.answer.answer).toBe("done");
+    });
+
+    it("asks separately about two tasks finished in one sentence", () => {
+        const other = { ...match().candidate, id: "existing-2" };
+        const both = {
+            matches: [
+                match({ ambiguous: true }),
+                match({ id: "match-2", ambiguous: true, candidate: other }),
+            ],
+            updates: [
+                update({ kind: "done" }),
+                update({
+                    id: "update-2",
+                    kind: "done",
+                    task: { ...update().task, id: "existing-2" },
+                }),
+            ],
+        };
+        const cards = earlierTaskCards(
+            reviewData({
+                ...both,
+                proposals: [task()],
+                alternatives: ["proposal-1"],
+            }),
+        );
+        expect(cards.map((card) => card.key)).toEqual([
+            "existing-1",
+            "existing-2",
+        ]);
+        // Neither may claim the new task said with the words of both.
+        for (const card of cards)
+            expect(card).toMatchObject({
+                words: null,
+                proposal: null,
+                answer: { answer: null },
+            });
+        expect(
+            earlierTaskCards(
+                reviewData({ ...both, updates: both.updates.slice(0, 1) }),
+            ),
+        ).toHaveLength(1);
+    });
+
+    it("shows the words a new task is made from", () => {
+        openReview({
+            proposals: [task({ source: "manual" })],
+            alternatives: ["proposal-1"],
+            matches: [match()],
+            updates: [update({ kind: "done", quote: "That is done" })],
+        });
+        expect(screen.queryByText("“That is done”")).toBeNull();
+        expect(
+            screen.getByRole("button", {
+                name: "“I will send the revised contract”",
+            }),
+        ).toBeTruthy();
+    });
+
+    it("keeps an unticked card task listed and ticks it through the card", () => {
+        const current = openReview({
+            proposals: [task({ source: "manual", ticked: false })],
+            alternatives: ["proposal-1"],
+            matches: [match()],
+        });
+        fireEvent.click(
+            screen.getByRole("checkbox", { name: "Keep this task" }),
+        );
+        expect(current.answer).toHaveBeenCalledWith(
+            expect.objectContaining({ key: "existing-1" }),
+            expect.objectContaining({ answer: "new" }),
+        );
+    });
+
+    it("says that a new value waits for someone else", () => {
+        openReview({
+            matches: [
+                match({
+                    ticked: true,
+                    candidate: { ...match().candidate, canEdit: false },
+                }),
+            ],
+            updates: [
+                update({
+                    ticked: true,
+                    task: { ...update().task, canEdit: false },
+                }),
+            ],
+        });
+        expect(screen.getByText("(proposal)").getAttribute("title")).toBe(
+            "Whoever decides about this task gets the proposal.",
+        );
     });
 
     it("shows an earlier mention without an action", () => {

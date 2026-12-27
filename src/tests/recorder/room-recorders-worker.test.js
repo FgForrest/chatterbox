@@ -26,6 +26,7 @@ beforeEach(() => {
     vi.spyOn(performance, "now").mockImplementation(() => now - wallStart);
     h.tabs.get(tabId).active = true;
     h.local.serverDefaults.roomRecorders = 1;
+    h.local.serverDefaults.fetchedAt = new Date(wallStart).toISOString();
     h.local.encryptedApiKey.nonce = [1];
     h.listeners.storage({ encryptedApiKey: {} }, "local");
     h.lookupRoomRecorders

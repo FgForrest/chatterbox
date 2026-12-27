@@ -195,7 +195,6 @@ describe("roster email matching", () => {
             revision: 0,
             currentRevision: 0,
             language: "en",
-            provider: null,
             turns: [
                 {
                     speaker: "speaker_0",
@@ -211,7 +210,6 @@ describe("roster email matching", () => {
             entities: new Map(),
             relations: new Map(),
             answeredLabels: new Map(),
-            confirmedHeardAs: new Set(),
             knownFacts: new Map(),
             dismissed: new Set(),
             speakerCandidates: result.attendees,

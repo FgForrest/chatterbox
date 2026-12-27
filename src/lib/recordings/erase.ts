@@ -46,6 +46,7 @@ import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
 import type { PlaudClient } from "@/lib/plaud/client";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import { sidecarKey } from "@/lib/recordings/storage-files";
 import { isRecordingShared } from "@/lib/sharing/shared";
 import { recordingJobSubject } from "@/lib/sharing/view";
@@ -308,6 +309,19 @@ export async function eraseLocalArtifact(
                     recordingId,
                     shared,
                 ));
+            const erasedAsWhole =
+                (scope === "audio" || locked.audioReapedAt !== null) &&
+                (scope === "transcript" || locked.contentReapedAt !== null) &&
+                (scope === "summary" || locked.summaryReapedAt !== null);
+            // Before the changes proposed to tasks: deleting a person takes them in this order.
+            if (
+                scope === "transcript" &&
+                (suppressTranscription || erasedAsWhole)
+            ) {
+                await forgetRecordingInProposalsInTx(tx, userId, recordingId, {
+                    deleted: false,
+                });
+            }
             if (orgUserId && shared) {
                 for (const scope of await withdrawRecordingInTx(
                     tx,
@@ -320,10 +334,6 @@ export async function eraseLocalArtifact(
                 withdrew = true;
             }
 
-            const erasedAsWhole =
-                (scope === "audio" || locked.audioReapedAt !== null) &&
-                (scope === "transcript" || locked.contentReapedAt !== null) &&
-                (scope === "summary" || locked.summaryReapedAt !== null);
             if (erasesScreenshots) {
                 removedScreenshots = await releaseRecordingScreenshotsInTx(
                     tx,

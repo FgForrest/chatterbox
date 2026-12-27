@@ -648,7 +648,6 @@ input[type="checkbox"] {
 }
 .action-popup .agenda-empty + #view-recording { margin-top: 12px; }
 .action-popup #recording-folder-row > :is(.hint, .error):empty { display: none; }
-#recording-shortcuts { margin: 12px 0 0; }
 #screenshot-stop-status { margin: 12px 0; }
 #view-completed > a { margin-inline-end: 10px; color: var(--primary); }
 

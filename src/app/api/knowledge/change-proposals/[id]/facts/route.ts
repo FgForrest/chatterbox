@@ -15,8 +15,9 @@ const subjectSchema = z.union([
 ]);
 
 /**
- * `?relation=<key>` or `?record=<id>`: the Organization's facts of a relation,
- * or about a person or thing, that the proposal names, as the curator may read them, with where each was said.
+ * `?relation=<key>` or `?record=<id>`: the facts of a relation, or about a
+ * person or thing, that the caller's proposal names, of the Almanac it is for
+ * and as the caller may read them, with where each was said.
  */
 export const GET = apiHandler<ProposalContext>(async (request, context) => {
     const session = await requireApiSession(request);

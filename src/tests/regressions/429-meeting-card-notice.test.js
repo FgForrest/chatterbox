@@ -178,7 +178,7 @@ describe("meeting card", () => {
         expect(root.host.isConnected).toBe(false);
     });
 
-    it("acknowledges shortcut consent only when it shows the shortcut wording", () => {
+    it("acknowledges shortcut consent only on a card that offers to record and an assigned shortcut", () => {
         const { render } = mountCard();
         const prompt = { pinned: true, shortcut: "Alt+Shift+R" };
         expect(render("prompt", { ...prompt, disconnected: true })).toEqual({
@@ -516,7 +516,7 @@ describe("meeting tab worker", () => {
         expect(chrome.runtime.openOptionsPage).not.toHaveBeenCalled();
     });
 
-    it("reports a connection error if the server goes offline after the shortcut wording was shown", async () => {
+    it("reports a connection error if the server goes offline after the notice was shown", async () => {
         await arm();
         expect(h.session.armedTabs[7].consentShown).toBe(true);
         h.session.serverConnection = {

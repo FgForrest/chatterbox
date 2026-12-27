@@ -619,8 +619,8 @@ describe.each([
             merge: vi.fn(async () => true),
             mergeInto: vi.fn(async () => true),
             undoMatch: vi.fn(async () => {}),
-            tickUpdate: vi.fn(),
-            tickMatch: vi.fn(),
+            cards: [],
+            answer: vi.fn(),
             accept: vi.fn(async () => true),
         };
         const id = `${kind === "mail" ? "mail" : "recording"}-task-review-${data.itemId}`;
