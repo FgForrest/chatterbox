@@ -309,6 +309,19 @@ export async function eraseLocalArtifact(
                     recordingId,
                     shared,
                 ));
+            const erasedAsWhole =
+                (scope === "audio" || locked.audioReapedAt !== null) &&
+                (scope === "transcript" || locked.contentReapedAt !== null) &&
+                (scope === "summary" || locked.summaryReapedAt !== null);
+            // Before the changes proposed to tasks: deleting a person takes them in this order.
+            if (
+                scope === "transcript" &&
+                (suppressTranscription || erasedAsWhole)
+            ) {
+                await forgetRecordingInProposalsInTx(tx, userId, recordingId, {
+                    deleted: false,
+                });
+            }
             if (orgUserId && shared) {
                 for (const scope of await withdrawRecordingInTx(
                     tx,
@@ -321,10 +334,6 @@ export async function eraseLocalArtifact(
                 withdrew = true;
             }
 
-            const erasedAsWhole =
-                (scope === "audio" || locked.audioReapedAt !== null) &&
-                (scope === "transcript" || locked.contentReapedAt !== null) &&
-                (scope === "summary" || locked.summaryReapedAt !== null);
             if (erasesScreenshots) {
                 removedScreenshots = await releaseRecordingScreenshotsInTx(
                     tx,
@@ -485,9 +494,6 @@ export async function eraseLocalArtifact(
                     );
                 await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
                 await purgeItemLearnSeenSourcesInTx(tx, userId, recordingId);
-                await forgetRecordingInProposalsInTx(tx, userId, recordingId, {
-                    deleted: false,
-                });
                 await touchRecording(tx, recordingId, userId, now);
                 await tx
                     .update(chatterItems)

@@ -98,6 +98,7 @@ vi.mock("@/lib/knowledge/availability", () => ({
 }));
 
 vi.mock("@/lib/knowledge/speaker-label-rules", () => ({
+    MAX_SPEAKER_LABEL_LENGTH: 64,
     speakerVersionOf: vi.fn().mockReturnValue({ labels: [] }),
 }));
 

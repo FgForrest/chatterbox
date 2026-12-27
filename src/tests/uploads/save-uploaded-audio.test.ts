@@ -34,6 +34,7 @@ vi.mock("@/lib/pipeline/trigger", () => ({
     }),
 }));
 vi.mock("@/lib/recordings/filename", () => ({
+    MAX_RECORDING_TITLE_LENGTH: 200,
     buildRecordingStagingPath: vi.fn(() => "user-1/recording-1/audio.mp3"),
 }));
 vi.mock("@/lib/recordings/storage-reconciliation-job", () => ({

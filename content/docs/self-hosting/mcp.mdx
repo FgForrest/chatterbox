@@ -29,7 +29,7 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (to people, never to a service account) |
-| `recordings:organize` | `list_recording_care`, `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (to people, never to a service account) |
+| `recordings:organize` | `list_recording_care`, `list_recording_speakers` (with `transcripts:read` too), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -314,7 +314,8 @@ that person owns and their private folders, and propose how to order them:
 | Tool | What it says |
 | --- | --- |
 | `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported), or the recordings of one `kind` or directly in one private `folder`, 50 per page. |
-| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
+| `list_recording_speakers` | For one recording: the version of its transcript, and each speaker with how `get_transcript` calls them, the answer a person gave (`open`, `named`, `unknown`), when they first speak and for how long. Needs `transcripts:read` as well. |
+| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `name_speaker` says who a speaker is. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
 | `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
 | `decide_recording_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
@@ -345,8 +346,24 @@ A name another folder in the same place has is refused. Moving a folder into or
 out of an exported one changes what the export copies, and `effects` says so. Processing settings of the new
 place apply to what is filed in the folder later, unless it has its own.
 
+`name_speaker` names somebody of the Almanac, or a new person by first name and
+surname, and must quote what is said in the transcript that tells who it is
+(8 to 300 characters from one turn). A quote nobody says is refused. The person sees the
+quote, who says it and a link to that moment. A client needs `transcripts:read`
+to propose or decide such a change; without it, the tools leave out who is named, the
+quote, and the title and reasons of that proposal. In a recording shared with the Organization only people of its Almanac can be
+named, and a new person is added there. A name is not written when the transcript was
+made again, or somebody answered about the speaker, since the proposal. `effects`
+says when a name replaces a person's answer, when others will see it, and when the
+recording waits to be shared until its speakers are named: naming the last one may share it.
+
+The quote is stored encrypted. It is removed, with the name, when the recording or its
+transcript is deleted, or its audio cut. When a person is deleted from the Almanac, their name,
+the quotes about them and reasons that name them are removed from the proposals too.
+Proposed titles of recordings stay.
+
 The tools never cover recordings shared by others, mail or meetings. They cannot
-delete a recording, cut its audio or change who sees it, so filing into folders shared with
+delete a recording, cut its audio or share it, so filing into folders shared with
 people is refused, and so is anything with the Organization's folders. A shared folder can be renamed, which its people may see. When a recording is deleted,
 its proposed title, folder name and reasons are removed from the proposals, and
 so are they when its transcript is erased or its audio cut. The person's own full

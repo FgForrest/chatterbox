@@ -7,6 +7,7 @@ import { useExtracted, useFormatter } from "next-intl";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { announceLearnReviewsChanged } from "@/components/learn/review-events";
+import { useSpeakerLabel } from "@/components/people/use-speaker-label";
 import { Button } from "@/components/ui/button";
 import { parseApiError } from "@/lib/api-errors";
 import { formatDurationMs } from "@/lib/format-duration";
@@ -14,6 +15,7 @@ import { itemDetailHref } from "@/lib/item-detail";
 import {
     isFolderChangeView,
     isHarmlessRecordingChange,
+    isSpeakerChangeView,
 } from "@/lib/recordings/change-consent";
 import type { RecordingChangeOutcome } from "@/lib/recordings/change-proposal-store";
 import type {
@@ -21,6 +23,7 @@ import type {
     ItemChangeView,
     RecordingChangeView,
     RecordingProposalView,
+    SpeakerChangeView,
 } from "@/lib/recordings/change-proposals";
 
 /** What a person's agent proposed for their own recordings and private folders, for them to apply or decline change by change. */
@@ -46,24 +49,26 @@ export function RecordingProposalList({
 
 interface ChangeGroup {
     key: string;
-    kind: "into" | "rename" | "folders";
+    kind: "into" | "rename" | "speakers" | "folders";
     /** Where recordings go. */
     folder: RecordingChangeView["folder"];
     changes: RecordingChangeView[];
 }
 
-const GROUP_ORDER = ["into", "rename", "folders"];
+const GROUP_ORDER = ["into", "rename", "speakers", "folders"];
 
-/** Recordings by the folder they go to, then their new titles, then what happens to folders. */
+function kindOf(change: RecordingChangeView): ChangeGroup["kind"] {
+    if (isFolderChangeView(change)) return "folders";
+    if (isSpeakerChangeView(change)) return "speakers";
+    return change.folder ? "into" : "rename";
+}
+
+/** Recordings by the folder they go to, then their new titles, who speaks in them, and what happens to folders. */
 function groupsOf(changes: readonly RecordingChangeView[]): ChangeGroup[] {
     const groups = new Map<string, ChangeGroup>();
     for (const change of changes) {
         const folder = isFolderChangeView(change) ? null : change.folder;
-        const kind = isFolderChangeView(change)
-            ? "folders"
-            : folder
-              ? "into"
-              : "rename";
+        const kind = kindOf(change);
         const key = folder
             ? `folder ${folder.id ?? folder.path?.join("/").toLocaleLowerCase()}`
             : kind;
@@ -335,6 +340,7 @@ function Group({
     const open = changes.filter((change) => change.state === "open");
     function title(): string {
         if (kind === "folders") return i18n("Your private folders");
+        if (kind === "speakers") return i18n("Who is speaking");
         if (!folder) return i18n("Rename");
         return folder.path
             ? i18n("Into {folder}", { folder: folder.path.join(" / ") })
@@ -365,13 +371,25 @@ function Group({
                         checked: selected.has(change.index),
                         onToggle: (on) => onToggle([change.index], on),
                     };
-                    return isFolderChangeView(change) ? (
-                        <FolderRow
-                            key={change.index}
-                            {...row}
-                            change={change}
-                        />
-                    ) : (
+                    if (isFolderChangeView(change)) {
+                        return (
+                            <FolderRow
+                                key={change.index}
+                                {...row}
+                                change={change}
+                            />
+                        );
+                    }
+                    if (isSpeakerChangeView(change)) {
+                        return (
+                            <SpeakerRow
+                                key={change.index}
+                                {...row}
+                                change={change}
+                            />
+                        );
+                    }
+                    return (
                         <ItemRow key={change.index} {...row} change={change} />
                     );
                 })}
@@ -462,6 +480,139 @@ function ItemRow({ change, ...row }: RowProps & { change: ItemChangeView }) {
                 </>
             }
             notes={notes}
+            staleText={staleText()}
+        />
+    );
+}
+
+function SpeakerRow({
+    change,
+    ...row
+}: RowProps & { change: SpeakerChangeView }) {
+    const i18n = useExtracted();
+    const format = useFormatter();
+    const speakerLabel = useSpeakerLabel();
+    const { recording, speaker, person, quote } = change;
+    const open = change.state === "open";
+    const recordedAt =
+        recording.recordedAt &&
+        format.dateTime(new Date(recording.recordedAt), {
+            dateStyle: "medium",
+            timeStyle: "short",
+        });
+    function shownNotes(): string[] {
+        if (!open) return [];
+        const { name } = person;
+        if (name === null) {
+            return [i18n("The person is no longer in the Almanac.")];
+        }
+        return [
+            speaker.name &&
+                i18n("A person already confirmed {name} here.", {
+                    name: speaker.name,
+                }),
+            speaker.markedUnknown &&
+                i18n("A person already answered that nobody knows them."),
+            person.isNew &&
+                (recording.inOrganization
+                    ? i18n(
+                          "{name} will be added to the Organization's Almanac, unless somebody of that name is there.",
+                          { name },
+                      )
+                    : i18n(
+                          "{name} will be added to your Almanac, unless somebody of that name is there.",
+                          { name },
+                      )),
+            recording.inOrganization &&
+                i18n("The Organization will see the name in the transcript."),
+            recording.sharedWithPeople &&
+                i18n(
+                    "People you share it with will see the name in the transcript.",
+                ),
+            change.waitsToBeShared &&
+                i18n(
+                    "The recording waits to be shared with the Organization until its speakers are named. This may let everyone there open it.",
+                ),
+        ].filter((note) => typeof note === "string");
+    }
+    function staleText(): string {
+        switch (change.staleReason) {
+            case "conflict":
+                return i18n(
+                    "Not applied: this person cannot be named in the recording now, or several people have that name.",
+                );
+            case "gone":
+                return i18n(
+                    "Not applied: the recording, its transcript or the person was deleted.",
+                );
+            default:
+                return i18n(
+                    "Not applied: the transcript, or the answer about this speaker, changed since the proposal.",
+                );
+        }
+    }
+    return (
+        <ChangeRow
+            {...row}
+            change={change}
+            title={speaker.name ?? speakerLabel(speaker.label)}
+            newTitle={person.name}
+            facts={
+                <>
+                    {[
+                        recording.title ?? i18n("A deleted recording"),
+                        recordedAt,
+                    ]
+                        .filter(Boolean)
+                        .join(", ")}
+                    {recording.title !== null && (
+                        <>
+                            {", "}
+                            <Link
+                                href={itemDetailHref(recording.id, {
+                                    view: "private",
+                                })}
+                                className="text-primary hover:underline"
+                            >
+                                {i18n("open")}
+                            </Link>
+                        </>
+                    )}
+                </>
+            }
+            quote={
+                quote && (
+                    <blockquote className="border-l-2 pl-2 text-xs">
+                        <p>{quote.text}</p>
+                        <footer className="text-muted-foreground">
+                            {quote.label ? speakerLabel(quote.label) : null}
+                            {quote.startMs !== null && (
+                                <>
+                                    {quote.label && ", "}
+                                    {recording.title === null ? (
+                                        formatDurationMs(quote.startMs)
+                                    ) : (
+                                        <Link
+                                            href={itemDetailHref(recording.id, {
+                                                view: "private",
+                                                playFrom: quote.startMs,
+                                            })}
+                                            className="text-primary hover:underline"
+                                        >
+                                            {i18n("play from {time}", {
+                                                time: formatDurationMs(
+                                                    quote.startMs,
+                                                ),
+                                            })}
+                                        </Link>
+                                    )}
+                                </>
+                            )}
+                        </footer>
+                    </blockquote>
+                )
+            }
+            notes={shownNotes()}
             staleText={staleText()}
         />
     );
@@ -578,14 +729,17 @@ function ChangeRow({
     title,
     newTitle,
     facts,
+    quote,
     notes,
     staleText,
 }: RowProps & {
     change: RecordingChangeView;
     title: string;
-    /** What an open change would call it. */
+    /** What it would be called, or was once the change was applied. */
     newTitle: string | null;
     facts: ReactNode;
+    /** The words of the recording the change rests on. */
+    quote?: ReactNode;
     notes: string[];
     /** Why it was not applied, when it was not. */
     staleText: string;
@@ -644,6 +798,7 @@ function ChangeRow({
                 </label>
                 <div id={`${inputId}-facts`}>
                     <p className="text-xs text-muted-foreground">{facts}</p>
+                    {quote}
                     {notes.length > 0 && (
                         <p className="text-xs">{notes.join(" ")}</p>
                     )}

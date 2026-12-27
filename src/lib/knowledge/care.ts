@@ -20,6 +20,7 @@ import {
     people,
     transcriptCorrections,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptJsonField } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
@@ -350,97 +351,111 @@ export async function fixCareProblem(
     optionId?: string,
 ): Promise<void> {
     const scope = await requireCareCurator(actorId);
-    await db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
-        await requireCareCurator(actorId);
-        const problem = (await detectCareProblems(scope, tx)).find(
-            (p) => p.key === key,
-        );
-        if (!problem)
-            throw new AppError(
-                ErrorCode.CONFLICT,
-                "The problem changed; reload",
-                409,
+    await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            await lockOrgPeople(tx);
+            await requireCareCurator(actorId);
+            const problem = (await detectCareProblems(scope, tx)).find(
+                (p) => p.key === key,
             );
-        const scopes = new Set([scope]);
-        if (action === "dismiss") {
-            await tx
-                .insert(almanacDuplicateDismissals)
-                .values({
-                    userId: scope,
-                    kind: problem.kind,
-                    problemKey: problem.key,
-                    problemData: encryptJsonField(careProblemContent(problem)),
-                    dismissedByUserId: actorId,
-                })
-                .onConflictDoNothing();
-        } else if (problem.kind === "thin" && action === "delete") {
-            const target = problem.records[0];
-            if (!target)
+            if (!problem)
                 throw new AppError(
                     ErrorCode.CONFLICT,
                     "The problem changed; reload",
                     409,
                 );
-            await lockRecordingsNaming(tx, {
-                personIds: target.kind === "person" ? [target.id] : [],
-                entityIds: target.kind === "entity" ? [target.id] : [],
-            });
-            await lockCareRecords(
-                tx,
-                scope,
-                target.kind === "person" ? [target.id] : [],
-                target.kind === "entity" ? [target.id] : [],
-            );
-            const current = (
-                await thinCareRecords(
-                    scope,
-                    new Date(Date.now() - THIN_IDLE_MS),
+            const scopes = new Set([scope]);
+            if (action === "dismiss") {
+                await tx
+                    .insert(almanacDuplicateDismissals)
+                    .values({
+                        userId: scope,
+                        kind: problem.kind,
+                        problemKey: problem.key,
+                        problemData: encryptJsonField(
+                            careProblemContent(problem),
+                        ),
+                        dismissedByUserId: actorId,
+                    })
+                    .onConflictDoNothing();
+            } else if (problem.kind === "thin" && action === "delete") {
+                const target = problem.records[0];
+                if (!target)
+                    throw new AppError(
+                        ErrorCode.CONFLICT,
+                        "The problem changed; reload",
+                        409,
+                    );
+                await lockRecordingsNaming(tx, {
+                    personIds: target.kind === "person" ? [target.id] : [],
+                    entityIds: target.kind === "entity" ? [target.id] : [],
+                });
+                await lockCareRecords(
                     tx,
-                )
-            ).find((row) => row.id === target.id && row.kind === target.kind);
-            if (
-                !current ||
-                (await shareRecordWasMerged(
-                    tx,
                     scope,
-                    target.kind,
-                    target.id,
-                )) ||
-                (await shareRecordHasOtherSources(tx, {
-                    scope,
-                    kind: target.kind,
-                    id: target.id,
-                    itemId: current.item_id,
-                    since: new Date(),
-                    facts: [],
-                    corrections: [],
-                    aliases: [],
-                    emails: [],
-                    allowOrganizationForms: true,
-                }))
-            )
-                throw new AppError(
-                    ErrorCode.CONFLICT,
-                    "Record kept: other dependencies",
-                    409,
+                    target.kind === "person" ? [target.id] : [],
+                    target.kind === "entity" ? [target.id] : [],
                 );
-            if (target.kind === "person")
-                for (const s of await deletePersonInTx(tx, actorId, target.id))
-                    scopes.add(s);
-            else
-                for (const s of await deleteEntityInTx(tx, actorId, target.id))
-                    scopes.add(s);
-        } else if (problem.kind !== "thin" && action === "keep") {
-            await settleConflictInTx(tx, scope, problem, optionId);
-        } else
-            throw new AppError(
-                ErrorCode.INVALID_INPUT,
-                "Invalid Care action",
-                400,
-            );
-        await bumpScopeInTx(tx, scopes);
-    });
+                const current = (
+                    await thinCareRecords(
+                        scope,
+                        new Date(Date.now() - THIN_IDLE_MS),
+                        tx,
+                    )
+                ).find(
+                    (row) => row.id === target.id && row.kind === target.kind,
+                );
+                if (
+                    !current ||
+                    (await shareRecordWasMerged(
+                        tx,
+                        scope,
+                        target.kind,
+                        target.id,
+                    )) ||
+                    (await shareRecordHasOtherSources(tx, {
+                        scope,
+                        kind: target.kind,
+                        id: target.id,
+                        itemId: current.item_id,
+                        since: new Date(),
+                        facts: [],
+                        corrections: [],
+                        aliases: [],
+                        emails: [],
+                        allowOrganizationForms: true,
+                    }))
+                )
+                    throw new AppError(
+                        ErrorCode.CONFLICT,
+                        "Record kept: other dependencies",
+                        409,
+                    );
+                if (target.kind === "person")
+                    for (const s of await deletePersonInTx(
+                        tx,
+                        actorId,
+                        target.id,
+                    ))
+                        scopes.add(s);
+                else
+                    for (const s of await deleteEntityInTx(
+                        tx,
+                        actorId,
+                        target.id,
+                    ))
+                        scopes.add(s);
+            } else if (problem.kind !== "thin" && action === "keep") {
+                await settleConflictInTx(tx, scope, problem, optionId);
+            } else
+                throw new AppError(
+                    ErrorCode.INVALID_INPUT,
+                    "Invalid Care action",
+                    400,
+                );
+            await bumpScopeInTx(tx, scopes);
+        }),
+    );
 }
 
 /**

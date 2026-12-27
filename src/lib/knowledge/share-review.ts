@@ -18,6 +18,7 @@ import {
     transcriptCorrections,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { requireCareCurator } from "@/lib/knowledge/care-access";
@@ -33,6 +34,7 @@ import { deletePersonInTx } from "@/lib/knowledge/people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { type ShareRow, shareRowsInTx } from "@/lib/knowledge/share-provenance";
 import { vocabularyVisibleTo } from "@/lib/knowledge/vocabulary";
+import { forgetPeopleInRecordingProposalsInTx } from "@/lib/recordings/change-proposal-erasure";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Reader = Pick<typeof db, "select" | "execute">;
@@ -702,18 +704,20 @@ export async function undoShareAdditions(
     additionId?: string,
 ): Promise<ShareUndoResult> {
     const scope = await requireCareCurator(actorId);
-    return db.transaction(async (tx) => {
-        await lockOrgPeople(tx);
-        await requireCareCurator(actorId);
-        const { result } = await undoShareAdditionsInTx(
-            tx,
-            scope,
-            actorId,
-            eventId,
-            additionId ? [additionId] : null,
-        );
-        return result;
-    });
+    return retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            await lockOrgPeople(tx);
+            await requireCareCurator(actorId);
+            const { result } = await undoShareAdditionsInTx(
+                tx,
+                scope,
+                actorId,
+                eventId,
+                additionId ? [additionId] : null,
+            );
+            return result;
+        }),
+    );
 }
 
 /**
@@ -797,13 +801,11 @@ export async function undoShareAdditionsInTx(
     );
     const { removable, reasons } = await planUndo(tx, scope, event, selected);
     // Before their nicknames and facts go, by which it finds what proposals say of them.
-    await forgetProposedNamesInTx(
-        tx,
-        null,
-        [...removable.values()].flatMap((row) =>
-            row.kind === "person" ? [row.targetId] : [],
-        ),
+    const forgotten = [...removable.values()].flatMap((row) =>
+        row.kind === "person" ? [row.targetId] : [],
     );
+    await forgetProposedNamesInTx(tx, null, forgotten);
+    await forgetPeopleInRecordingProposalsInTx(tx, null, forgotten);
     const scopes = new Set([scope]);
     for (const kind of [
         "alias",

@@ -446,6 +446,10 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);
             }
+            // Before the changes proposed to tasks: deleting a person takes them in this order.
+            await forgetRecordingInProposalsInTx(tx, userId, id, {
+                deleted: true,
+            });
             // While the rows that say who receives it still exist.
             await notifyItemReceiversInTx(tx, userId, id);
             await releaseRecordingScreenshotsInTx(
@@ -528,9 +532,6 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                 .delete(learnDismissals)
                 .where(eq(learnDismissals.itemId, id));
             await purgeItemLearnSeenSourcesInTx(tx, userId, id);
-            await forgetRecordingInProposalsInTx(tx, userId, id, {
-                deleted: true,
-            });
 
             if (orgUserId) {
                 const orgFolderIds = tx

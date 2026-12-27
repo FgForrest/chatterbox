@@ -21,6 +21,7 @@ import {
     transcriptSpeakers,
     users,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { addFormerNameInTx } from "@/lib/knowledge/aliases";
@@ -57,6 +58,7 @@ import {
     scopesNamingInTx,
 } from "@/lib/knowledge/scope-generation";
 import { isInternalMailAddress } from "@/lib/mail/internal-address";
+import { forgetPeopleInRecordingProposalsInTx } from "@/lib/recordings/change-proposal-erasure";
 
 /** The bound on `people.displayName`, shared by every route that writes it. */
 export const MAX_DISPLAY_NAME_LENGTH = MAX_ALMANAC_NAME_LENGTH;
@@ -994,10 +996,12 @@ export async function deletePerson(
     actorId: string,
     personId: string,
 ): Promise<void> {
-    await db.transaction(async (tx) => {
-        const scopes = await deletePersonInTx(tx, actorId, personId);
-        await bumpScopeInTx(tx, scopes);
-    });
+    await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            const scopes = await deletePersonInTx(tx, actorId, personId);
+            await bumpScopeInTx(tx, scopes);
+        }),
+    );
 }
 
 /**
@@ -1034,6 +1038,13 @@ export async function deletePersonInTx(
     await lockRecordingsNaming(tx, {
         personIds: doomed.map((person) => person.id),
     });
+    if (!becameThing) {
+        await forgetPeopleInRecordingProposalsInTx(
+            tx,
+            row.ownerRole === "org" ? null : row.userId,
+            doomed.map((person) => person.id),
+        );
+    }
     const scopes = await scopesNamingInTx(tx, {
         personIds: doomed.map((person) => person.id),
     });

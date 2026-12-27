@@ -40,6 +40,10 @@ import {
     privateFolderUse,
 } from "@/lib/folders/private-folder-use";
 import { lookupHash } from "@/lib/knowledge/lookup-hash";
+import { normalizeName } from "@/lib/knowledge/name-match";
+import { lockOrgPeopleShared } from "@/lib/knowledge/org-people";
+import { speakerKey } from "@/lib/knowledge/speaker-label-rules";
+import { cleanNewPersonName } from "@/lib/learn/new-record-names";
 import { isOrgAccount } from "@/lib/org/config";
 import {
     ownRecordingDetails,
@@ -69,6 +73,22 @@ import {
 } from "@/lib/recordings/change-proposal-store";
 import { normalizeRecordingTitle } from "@/lib/recordings/filename";
 import { renameRecording } from "@/lib/recordings/rename";
+import { answerRecordingSpeaker } from "@/lib/recordings/speaker-answer";
+import {
+    answerKey,
+    findQuote,
+    namedPeopleVisible,
+    recordingsWaitingToBeShared,
+    type SpeakerChange,
+    type SpeakerCheckContext,
+    speakerAnswerInTx,
+    speakerAnswers,
+    speakerCheckContext,
+    speakerProblem,
+    speakerStaleness,
+    visiblePeopleNames,
+} from "@/lib/recordings/speaker-proposals";
+import { sharingOrgUserId } from "@/lib/sharing/writer";
 
 /** A person's proposals that may wait for them at once. */
 export const MAX_OPEN_RECORDING_PROPOSALS = 20;
@@ -97,7 +117,14 @@ export interface RecordingChangeIssue {
         | "inside_itself"
         | "folder_in_use"
         | "folder_deleted"
-        | "claimed_twice";
+        | "claimed_twice"
+        | "transcript_changed"
+        | "speaker_not_found"
+        | "already_named"
+        | "person_not_found"
+        | "private_person"
+        | "person_exists"
+        | "quote_not_found";
     message: string;
 }
 
@@ -107,9 +134,11 @@ interface CheckContext {
     /** What the folders to delete hold. */
     use: ReadonlyMap<string, PrivateFolderUse>;
     changes: readonly RecordingChange[];
+    speakers: SpeakerCheckContext;
 }
 
-type ItemChange = Exclude<RecordingChange, FolderChange>;
+/** One about a recording as a whole. */
+type ItemChange = Exclude<RecordingChange, FolderChange | SpeakerChange>;
 type Problem = Omit<RecordingChangeIssue, "change">;
 
 function folderProblem(
@@ -291,7 +320,7 @@ function folderChangeProblem(
 }
 
 function changeProblem(
-    change: ItemChange,
+    change: ItemChange | SpeakerChange,
     context: CheckContext,
 ): Problem | null {
     const recording = context.details.get(change.recording);
@@ -300,6 +329,9 @@ function changeProblem(
             reason: "recording_not_found",
             message: `${change.recording} is not a recording of the person's own`,
         };
+    }
+    if (change.op === "name_speaker") {
+        return speakerProblem(change, recording, context.speakers);
     }
     if (change.op === "rename") {
         if (!change.title) {
@@ -344,6 +376,19 @@ function cleaned(change: RecordingChange): RecordingChange {
         };
     }
     if (change.op === "delete_folder") return { ...change, reason };
+    if (change.op === "name_speaker") {
+        const { person } = change;
+        return {
+            ...change,
+            label: speakerKey(change.label),
+            person:
+                "id" in person
+                    ? person
+                    : { name: cleanNewPersonName(person.name) },
+            quote: oneLine(change.quote),
+            reason,
+        };
+    }
     if (change.op === "rename_folder") {
         return { ...change, name: oneLine(change.name), reason };
     }
@@ -365,6 +410,8 @@ function claimsOf(change: RecordingChange): string[] {
             return [`place ${change.recording}`];
         case "rename":
             return [`title ${change.recording}`];
+        case "name_speaker":
+            return [`speaker ${change.label} of ${change.recording}`];
         case "rename_folder":
             return [`folder name ${change.subject}`];
         case "move_folder":
@@ -443,6 +490,7 @@ export async function proposeRecordingChanges(input: {
             ),
         ),
         changes,
+        speakers: await speakerCheckContext(userId, changes, details),
     };
     const issues: RecordingChangeIssue[] = [];
     const claimed = new Set<string>();
@@ -480,6 +528,19 @@ export async function proposeRecordingChanges(input: {
                   }
                 : { change };
         }
+        if (change.op === "name_speaker") {
+            const { transcripts, answers } = context.speakers;
+            const transcript = transcripts.get(change.recording);
+            const answered = answers.get(
+                answerKey(change.transcript, change.label),
+            );
+            const quoted = transcript && findQuote(transcript, change.quote);
+            return {
+                change,
+                ...(answered ? { answered } : {}),
+                ...(quoted ? { quoted } : {}),
+            };
+        }
         const recording = details.get(change.recording);
         return change.op === "rename" && recording
             ? { change, titleHash: titleHashOf(recording.title) }
@@ -487,6 +548,11 @@ export async function proposeRecordingChanges(input: {
     });
     const recordingIds = recordingIdsOf(stored);
     const id = await db.transaction(async (tx) => {
+        // Deleting a person takes what is said of them out of proposals under
+        // this lock, so none is stored that names someone deleted meanwhile.
+        if (changes.some(({ op }) => op === "name_speaker")) {
+            await lockOrgPeopleShared(tx);
+        }
         // First, as deleting the account does: one proposal at a time, so the
         // limit below holds.
         await tx
@@ -508,6 +574,13 @@ export async function proposeRecordingChanges(input: {
             )
             .orderBy(asc(recordings.id))
             .for("share");
+        if (!(await namedPeopleVisible(tx, userId, changes))) {
+            throw new AppError(
+                ErrorCode.CONFLICT,
+                "The Almanac changed meanwhile; read it again and propose anew",
+                409,
+            );
+        }
         if (live.length !== recordingIds.length) {
             throw new AppError(
                 ErrorCode.CONFLICT,
@@ -570,25 +643,52 @@ interface ChangeStateView {
     decidedVia: string | null;
 }
 
+interface RecordingView {
+    id: string;
+    /** Null when it is gone. */
+    title: string | null;
+    titledByPerson: boolean;
+    inOrganization: boolean;
+    /** Particular people can open it, or are invited to. */
+    sharedWithPeople: boolean;
+    recordedAt: string | null;
+    durationMs: number | null;
+}
+
 /** A change to a recording, with what is true of it now. */
 export interface ItemChangeView extends ChangeStateView {
     op: ItemChange["op"];
-    recording: {
-        id: string;
-        /** Null when it is gone. */
-        title: string | null;
-        titledByPerson: boolean;
-        inOrganization: boolean;
-        /** Particular people can open it, or are invited to. */
-        sharedWithPeople: boolean;
-        recordedAt: string | null;
-        durationMs: number | null;
-    };
+    recording: RecordingView;
     from: string[] | null;
     folder: FilingTargetView | null;
     newTitle: string | null;
     /** It waits for a folder: filing it may start its processing. */
     startsProcessing: boolean;
+}
+
+/** A name for a speaker of a recording, with what is true of both now. */
+export interface SpeakerChangeView extends ChangeStateView {
+    op: SpeakerChange["op"];
+    recording: RecordingView;
+    folder: null;
+    speaker: {
+        /** The label of the transcript, as "speaker_1". */
+        label: string;
+        /** Who a person said it is, while the change is open. */
+        name: string | null;
+        /** A person said nobody knows them, while the change is open. */
+        markedUnknown: boolean;
+    };
+    person: {
+        /** Null when they are gone, or were forgotten. */
+        name: string | null;
+        /** Applying makes them, unless somebody of that name is there by then. */
+        isNew: boolean;
+    };
+    /** What is said that tells who it is; null when forgotten. */
+    quote: { text: string; label: string; startMs: number | null } | null;
+    /** The recording waits to be shared with the Organization, which named speakers may let happen. */
+    waitsToBeShared: boolean;
 }
 
 /** A change to a private folder, with what is true of it now. */
@@ -616,7 +716,10 @@ export interface FolderChangeView extends ChangeStateView {
 }
 
 /** One change of a proposal. */
-export type RecordingChangeView = ItemChangeView | FolderChangeView;
+export type RecordingChangeView =
+    | ItemChangeView
+    | SpeakerChangeView
+    | FolderChangeView;
 
 export interface RecordingProposalView {
     id: string;
@@ -666,6 +769,28 @@ async function viewsOf(
                 : [],
         ),
     );
+    const named = read.flatMap(({ changes }) =>
+        changes.flatMap(({ change, answered }) =>
+            change.op === "name_speaker" ? { change, answered } : [],
+        ),
+    );
+    const [answers, waiting] = await Promise.all([
+        speakerAnswers(
+            db,
+            userId,
+            named.map(({ change }) => change.transcript),
+        ),
+        recordingsWaitingToBeShared(
+            userId,
+            named.map(({ change }) => change.recording),
+        ),
+    ]);
+    const peopleNames = await visiblePeopleNames(userId, [
+        ...named.flatMap(({ change: { person } }) =>
+            "id" in person ? person.id : (person.made ?? []),
+        ),
+        ...[...answers.values()].flatMap(({ person }) => person ?? []),
+    ]);
     const [details, folderList, use, facts] = await Promise.all([
         ownRecordingDetails(userId, ids),
         privateFolders(userId),
@@ -760,6 +885,53 @@ async function viewsOf(
         };
     }
 
+    function speakerChangeView(
+        { change, quoted }: { change: SpeakerChange } & StoredChange,
+        state: ChangeStateView,
+        recording: RecordingView,
+    ): SpeakerChangeView {
+        const { person, label } = change;
+        const open = state.state === "open";
+        const answered = open
+            ? answers.get(answerKey(change.transcript, label))
+            : undefined;
+        const id = "id" in person ? person.id : person.made;
+        const known = id ? peopleNames.get(id) : undefined;
+        // One made as the person's own is made again for what the Organization has.
+        const isNew =
+            "name" in person &&
+            person.name !== "" &&
+            (!person.made ||
+                (open &&
+                    recording.inOrganization &&
+                    known?.organization === false));
+        return {
+            ...state,
+            op: change.op,
+            recording,
+            folder: null,
+            speaker: {
+                label,
+                name: answered?.person
+                    ? (peopleNames.get(answered.person)?.name ?? null)
+                    : null,
+                markedUnknown: answered?.unknown ?? false,
+            },
+            person: {
+                name: isNew ? person.name : (known?.name ?? null),
+                isNew,
+            },
+            quote: change.quote
+                ? {
+                      text: change.quote,
+                      label: quoted?.label ?? "",
+                      startMs: quoted?.ms ?? null,
+                  }
+                : null,
+            waitsToBeShared: open && waiting.has(change.recording),
+        };
+    }
+
     return read.map(({ row, changes, outcomes }) => {
         return {
             id: row.id,
@@ -782,18 +954,26 @@ async function viewsOf(
                 }
                 const detail = details.get(change.recording);
                 const fact = detail ? known.get(change.recording) : undefined;
+                const recording: RecordingView = {
+                    id: change.recording,
+                    title: detail?.title ?? null,
+                    titledByPerson: detail?.titledByPerson ?? false,
+                    inOrganization: detail?.inOrganization ?? false,
+                    sharedWithPeople: detail?.sharedWithPeople ?? false,
+                    recordedAt: fact?.recordedAt.toISOString() ?? null,
+                    durationMs: fact?.durationMs ?? null,
+                };
+                if (change.op === "name_speaker") {
+                    return speakerChangeView(
+                        { ...stored, change },
+                        state,
+                        recording,
+                    );
+                }
                 return {
                     ...state,
                     op: change.op,
-                    recording: {
-                        id: change.recording,
-                        title: detail?.title ?? null,
-                        titledByPerson: detail?.titledByPerson ?? false,
-                        inOrganization: detail?.inOrganization ?? false,
-                        sharedWithPeople: detail?.sharedWithPeople ?? false,
-                        recordedAt: fact?.recordedAt.toISOString() ?? null,
-                        durationMs: fact?.durationMs ?? null,
-                    },
+                    recording,
                     from:
                         change.op === "move"
                             ? pathOf(folders, change.from)
@@ -1010,6 +1190,47 @@ async function writeOutcomeInTx(
         );
 }
 
+/**
+ * Remember the person made for a new name in every change of the proposal
+ * that has it, so the next one is about them whatever they are called by then.
+ */
+async function rememberPersonInTx(
+    tx: Tx,
+    userId: string,
+    proposalId: string,
+    index: number,
+    personId: string,
+): Promise<void> {
+    const { id, changes, stored } = await readChange(
+        tx,
+        userId,
+        proposalId,
+        index,
+        true,
+    );
+    const { change } = stored;
+    if (change.op !== "name_speaker" || "id" in change.person) return;
+    const name = normalizeName(change.person.name);
+    for (const { change: other } of changes) {
+        if (
+            other.op === "name_speaker" &&
+            "name" in other.person &&
+            normalizeName(other.person.name) === name
+        ) {
+            other.person.made = personId;
+        }
+    }
+    await tx
+        .update(recordingChangeProposals)
+        .set({ changes: storedChanges(changes) })
+        .where(
+            and(
+                eq(recordingChangeProposals.id, id),
+                eq(recordingChangeProposals.userId, userId),
+            ),
+        );
+}
+
 /** Record what became of a change that changes nothing; one decided already keeps its outcome. */
 async function settle(
     userId: string,
@@ -1082,7 +1303,7 @@ async function folderStaleness(
 async function staleness(
     executor: Pick<typeof db, "select">,
     userId: string,
-    { change, titleHash, was }: StoredChange,
+    { change, titleHash, was, answered }: StoredChange,
     folderId: string | null,
 ): Promise<StaleReason | null> {
     if (isFolderChange(change)) {
@@ -1101,6 +1322,9 @@ async function staleness(
         )
         .limit(1);
     if (!recording) return "gone";
+    if (change.op === "name_speaker") {
+        return speakerStaleness(executor, userId, { change, answered });
+    }
     if (change.op === "rename") {
         if (!change.title) return "gone";
         return titleHashOf(decryptText(recording.title)) === titleHash
@@ -1176,7 +1400,7 @@ async function applyChange(
         const stale = await staleness(db, userId, stored, known);
         if (stale === "not_empty") assertNotEmptiedLater(proposal, index);
         if (stale) throw new NotApplied(outcomeNow("stale", stale));
-        const guarded = (folderId: string | null) => async (tx: Tx) => {
+        const decide = (folderId: string | null) => async (tx: Tx) => {
             const current = await readChange(
                 tx,
                 userId,
@@ -1191,6 +1415,10 @@ async function applyChange(
             if (stale) throw new NotApplied(outcomeNow("stale", stale));
             await writeOutcomeInTx(tx, userId, current, index, applied);
             written = true;
+            return current;
+        };
+        const guarded = (folderId: string | null) => async (tx: Tx) => {
+            await decide(folderId)(tx);
         };
         if (change.op === "rename") {
             await renameRecording({
@@ -1200,6 +1428,43 @@ async function applyChange(
                 title: change.title,
                 origin,
                 guard: guarded(null),
+            });
+            return applied;
+        }
+        if (change.op === "name_speaker") {
+            const { person } = change;
+            await answerRecordingSpeaker({
+                recordingId: change.recording,
+                userId,
+                transcriptionId: change.transcript,
+                revision: change.revision,
+                label: change.label,
+                // The guard says who, under the locks.
+                answer:
+                    "id" in person
+                        ? { kind: "name", personId: person.id }
+                        : { kind: "name", displayName: person.name },
+                actorUserId: userId,
+                orgUserId: await sharingOrgUserId(),
+                origin,
+                guard: async (tx, scopeUserId) => {
+                    const { stored: now } = await decide(null)(tx);
+                    const answer =
+                        now.change.op === "name_speaker"
+                            ? await speakerAnswerInTx(
+                                  tx,
+                                  userId,
+                                  scopeUserId,
+                                  now.change,
+                              )
+                            : null;
+                    if (!answer) {
+                        throw new NotApplied(outcomeNow("stale", "conflict"));
+                    }
+                    return answer;
+                },
+                named: (tx, personId) =>
+                    rememberPersonInTx(tx, userId, proposalId, index, personId),
             });
             return applied;
         }
@@ -1415,6 +1680,23 @@ export async function restoreRecordingProposalsInTx(
         }
         const recording = mapId(change.recording);
         if (change.op === "rename") return { ...change, recording };
+        if (change.op === "name_speaker") {
+            const { person } = change;
+            return {
+                ...change,
+                recording,
+                transcript: mapId(change.transcript),
+                person:
+                    "id" in person
+                        ? { id: mapId(person.id) }
+                        : {
+                              ...person,
+                              ...(person.made
+                                  ? { made: mapId(person.made) }
+                                  : {}),
+                          },
+            };
+        }
         const folder = mapTarget(change.folder);
         return change.op === "move"
             ? { ...change, recording, folder, from: mapId(change.from) }
@@ -1422,8 +1704,16 @@ export async function restoreRecordingProposalsInTx(
     };
     const rows = proposals.map((proposal) => {
         const changes = proposal.changes.map(
-            ({ change, was, ...rest }): StoredChange => ({
+            ({ change, was, answered, ...rest }): StoredChange => ({
                 ...rest,
+                ...(answered
+                    ? {
+                          answered: {
+                              ...answered,
+                              person: answered.person && mapId(answered.person),
+                          },
+                      }
+                    : {}),
                 ...(was ? { was: { ...was, parent: mapId(was.parent) } } : {}),
                 change: mapChange(change),
             }),
