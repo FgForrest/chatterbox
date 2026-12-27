@@ -50,7 +50,11 @@ import {
     type PrivateFolder,
     privateFolders,
 } from "@/lib/recordings/care";
-import { WAITS_FOR_OTHERS } from "@/lib/recordings/change-consent";
+import {
+    isDecidedLast,
+    WAITS_FOR_OTHERS,
+    WAITS_FOR_REVIEW,
+} from "@/lib/recordings/change-consent";
 import {
     type FilingTarget,
     type FolderChange,
@@ -72,6 +76,18 @@ import {
     storedOutcomesSchema,
 } from "@/lib/recordings/change-proposal-store";
 import { normalizeRecordingTitle } from "@/lib/recordings/filename";
+import {
+    isBelow,
+    type OrganizationFiling,
+    type OrganizationFolder,
+    organizationDeletesInTime,
+    organizationFilingProblem,
+    organizationFilingStaleness,
+    organizationFolders,
+    refusalMayBeTransient,
+    restrictedFolderReaders,
+    shareProblems,
+} from "@/lib/recordings/organization-filing";
 import { renameRecording } from "@/lib/recordings/rename";
 import { answerRecordingSpeaker } from "@/lib/recordings/speaker-answer";
 import {
@@ -88,6 +104,7 @@ import {
     speakerStaleness,
     visiblePeopleNames,
 } from "@/lib/recordings/speaker-proposals";
+import type { ShareGateProblem } from "@/lib/sharing/share-gate";
 import { sharingOrgUserId } from "@/lib/sharing/writer";
 
 /** A person's proposals that may wait for them at once. */
@@ -110,6 +127,9 @@ export interface RecordingChangeIssue {
         | "shared_folder"
         | "already_filed"
         | "already_there"
+        | "already_shared"
+        | "folder_not_open"
+        | "restricted_folder"
         | "not_in_folder"
         | "invalid_name"
         | "same_title"
@@ -135,10 +155,17 @@ interface CheckContext {
     use: ReadonlyMap<string, PrivateFolderUse>;
     changes: readonly RecordingChange[];
     speakers: SpeakerCheckContext;
+    /** The Organization's folders; read only for a change that needs them. */
+    organization: ReadonlyMap<string, OrganizationFolder>;
+    /** Recordings that wait to be shared with the Organization. */
+    waiting: ReadonlySet<string>;
 }
 
 /** One about a recording as a whole. */
-type ItemChange = Exclude<RecordingChange, FolderChange | SpeakerChange>;
+type ItemChange = Exclude<
+    RecordingChange,
+    FolderChange | SpeakerChange | OrganizationFiling
+>;
 type Problem = Omit<RecordingChangeIssue, "change">;
 
 function folderProblem(
@@ -320,7 +347,7 @@ function folderChangeProblem(
 }
 
 function changeProblem(
-    change: ItemChange | SpeakerChange,
+    change: Exclude<RecordingChange, FolderChange>,
     context: CheckContext,
 ): Problem | null {
     const recording = context.details.get(change.recording);
@@ -332,6 +359,14 @@ function changeProblem(
     }
     if (change.op === "name_speaker") {
         return speakerProblem(change, recording, context.speakers);
+    }
+    if (change.op === "file_in_organization") {
+        return organizationFilingProblem(
+            change,
+            recording,
+            context.organization,
+            context.waiting.has(change.recording),
+        );
     }
     if (change.op === "rename") {
         if (!change.title) {
@@ -375,7 +410,9 @@ function cleaned(change: RecordingChange): RecordingChange {
             reason,
         };
     }
-    if (change.op === "delete_folder") return { ...change, reason };
+    if (change.op === "delete_folder" || change.op === "file_in_organization") {
+        return { ...change, reason };
+    }
     if (change.op === "name_speaker") {
         const { person } = change;
         return {
@@ -412,6 +449,8 @@ function claimsOf(change: RecordingChange): string[] {
             return [`title ${change.recording}`];
         case "name_speaker":
             return [`speaker ${change.label} of ${change.recording}`];
+        case "file_in_organization":
+            return [`organization place ${change.recording}`];
         case "rename_folder":
             return [`folder name ${change.subject}`];
         case "move_folder":
@@ -467,7 +506,10 @@ export async function proposeRecordingChanges(input: {
         );
     }
     const changes = input.changes.map(cleaned);
-    const [details, folderList] = await Promise.all([
+    const toShare = changes.flatMap((change) =>
+        change.op === "file_in_organization" ? change.recording : [],
+    );
+    const [details, folderList, organizationList, waiting] = await Promise.all([
         ownRecordingDetails(
             userId,
             changes.flatMap((change) =>
@@ -475,8 +517,13 @@ export async function proposeRecordingChanges(input: {
             ),
         ),
         privateFolders(userId),
+        toShare.length > 0 ? organizationFolders(userId) : [],
+        recordingsWaitingToBeShared(userId, toShare),
     ]);
     const folders = new Map(folderList.map((folder) => [folder.id, folder]));
+    const organization = new Map(
+        organizationList.map((folder) => [folder.id, folder]),
+    );
     const context: CheckContext = {
         details,
         folders,
@@ -491,6 +538,8 @@ export async function proposeRecordingChanges(input: {
         ),
         changes,
         speakers: await speakerCheckContext(userId, changes, details),
+        organization,
+        waiting,
     };
     const issues: RecordingChangeIssue[] = [];
     const claimed = new Set<string>();
@@ -540,6 +589,11 @@ export async function proposeRecordingChanges(input: {
                 ...(answered ? { answered } : {}),
                 ...(quoted ? { quoted } : {}),
             };
+        }
+        if (change.op === "file_in_organization") {
+            const restricted =
+                organization.get(change.folder)?.restricted ?? false;
+            return { change, organization: { restricted } };
         }
         const recording = details.get(change.recording);
         return change.op === "rename" && recording
@@ -715,8 +769,36 @@ export interface FolderChangeView extends ChangeStateView {
     endsExport: boolean;
 }
 
+/** A recording that goes into a folder of the Organization, with who can open it then. */
+export interface OrganizationFilingView extends ChangeStateView {
+    op: OrganizationFiling["op"];
+    recording: RecordingView;
+    /** The folder of the Organization it leaves. */
+    from: string[] | null;
+    folder: FilingTargetView;
+    /**
+     * Who can open it that could not before: `everyone` in the Organization,
+     * the `members` of a restricted folder and the curators, or `nobody_new`.
+     * Null once it is decided or cannot be filed there.
+     */
+    gains: "everyone" | "members" | "nobody_new" | null;
+    /** The members, without the person. */
+    members: string[];
+    /** The folder is a restricted one; as proposed when it is gone. */
+    restricted: boolean;
+    /** It waits for a folder: filing it may start its processing. */
+    startsProcessing: boolean;
+    /** What it still needs before everyone can open it; null when that was not looked up. */
+    problems: ShareGateProblem[] | null;
+    /** While it is there, the Organization's rules delete what is old. */
+    deletedInTime: boolean;
+    /** It was applied, and waits for its processing and review. */
+    waitsToBeShared: boolean;
+}
+
 /** One change of a proposal. */
 export type RecordingChangeView =
+    | OrganizationFilingView
     | ItemChangeView
     | SpeakerChangeView
     | FolderChangeView;
@@ -733,7 +815,10 @@ export interface RecordingProposalView {
 type ProposalRow = typeof recordingChangeProposals.$inferSelect;
 
 function pathOf(
-    folders: ReadonlyMap<string, PrivateFolder>,
+    folders: ReadonlyMap<
+        string,
+        Pick<PrivateFolder, "id" | "parentId" | "name" | "root">
+    >,
     id: string,
 ): string[] | null {
     if (!folders.has(id)) return null;
@@ -748,9 +833,64 @@ function pathOf(
     return path;
 }
 
+/** Recordings whose share requirements one read looks up: each takes several queries and decrypts its transcripts. */
+const MAX_REQUIREMENTS_READ = 100;
+
+/** What the views of filings into the Organization tell, read only when there are some. */
+async function organizationFilings(
+    userId: string,
+    filings: readonly {
+        change: OrganizationFiling;
+        open: boolean;
+        /** Say what it needs before it can be shared. */
+        requirements: boolean;
+    }[],
+) {
+    if (filings.length === 0) {
+        return {
+            folders: new Map<string, OrganizationFolder>(),
+            readers: new Map<string, string[]>(),
+            problems: new Map<string, ShareGateProblem[]>(),
+            deletesInTime: false,
+        };
+    }
+    const folders = new Map(
+        (await organizationFolders(userId)).map((folder) => [
+            folder.id,
+            folder,
+        ]),
+    );
+    const possible = filings.flatMap(({ change, open, requirements }) => {
+        const folder = folders.get(change.folder);
+        return open && folder?.canFile ? { change, folder, requirements } : [];
+    });
+    const [readers, problems, deletesInTime] = await Promise.all([
+        restrictedFolderReaders(
+            userId,
+            possible.flatMap(({ folder }) =>
+                folder.restricted ? folder.id : [],
+            ),
+        ),
+        shareProblems(
+            userId,
+            possible
+                .flatMap(({ change, folder, requirements }) =>
+                    requirements && !folder.restricted && change.from === null
+                        ? change.recording
+                        : [],
+                )
+                .slice(0, MAX_REQUIREMENTS_READ),
+        ),
+        organizationDeletesInTime(),
+    ]);
+    return { folders, readers, problems, deletesInTime };
+}
+
 async function viewsOf(
     userId: string,
     rows: readonly ProposalRow[],
+    /** The changes whose share requirements the caller needs; all of them when left out. */
+    needed?: readonly number[],
 ): Promise<RecordingProposalView[]> {
     if (rows.length === 0) return [];
     const ids = [...new Set(rows.flatMap((row) => row.recordingIds))];
@@ -774,6 +914,18 @@ async function viewsOf(
             change.op === "name_speaker" ? { change, answered } : [],
         ),
     );
+    const filings = read.flatMap(({ changes, outcomes }) =>
+        changes.flatMap(({ change }, index) =>
+            change.op === "file_in_organization"
+                ? {
+                      change,
+                      open: !outcomes[index],
+                      requirements: needed?.includes(index) ?? true,
+                  }
+                : [],
+        ),
+    );
+    const organization = await organizationFilings(userId, filings);
     const [answers, waiting] = await Promise.all([
         speakerAnswers(
             db,
@@ -782,7 +934,7 @@ async function viewsOf(
         ),
         recordingsWaitingToBeShared(
             userId,
-            named.map(({ change }) => change.recording),
+            [...named, ...filings].map(({ change }) => change.recording),
         ),
     ]);
     const peopleNames = await visiblePeopleNames(userId, [
@@ -932,6 +1084,72 @@ async function viewsOf(
         };
     }
 
+    function organizationFilingView(
+        { op, folder: folderId, from, recording: id }: OrganizationFiling,
+        was: StoredChange["organization"],
+        state: ChangeStateView,
+        recording: RecordingView,
+        waitsForFolder: boolean,
+    ): OrganizationFilingView {
+        const open = state.state === "open";
+        const folder = organization.folders.get(folderId);
+        function gains(): OrganizationFilingView["gains"] {
+            if (!open || !folder?.canFile || recording.title === null) {
+                return null;
+            }
+            // Opened or restricted since: applying it finds it out of date.
+            if (folder.restricted !== was?.restricted) return null;
+            const placements = details.get(id)?.organizationPlacements ?? [];
+            if (from === null) {
+                if (placements.length > 0 || waiting.has(id)) return null;
+                return folder.restricted ? "members" : "everyone";
+            }
+            const leaves = placements.some(
+                (place) => place.folderId === from && !place.withheld,
+            );
+            const thereOrBelow = placements.some(
+                (place) =>
+                    place.folderId === folderId ||
+                    (place.folderId !== from &&
+                        !place.withheld &&
+                        isBelow(
+                            organization.folders,
+                            place.folderId,
+                            folderId,
+                        )),
+            );
+            return leaves && !thereOrBelow ? "nobody_new" : null;
+        }
+        const gained = gains();
+        return {
+            ...state,
+            op,
+            recording,
+            from: from === null ? null : pathOf(organization.folders, from),
+            folder: {
+                id: folder?.id ?? null,
+                path: folder ? pathOf(organization.folders, folder.id) : null,
+                isNew: false,
+                exported: folder?.exported ?? false,
+            },
+            gains: gained,
+            members:
+                gained === "members"
+                    ? (organization.readers.get(folderId) ?? [])
+                    : [],
+            restricted: folder?.restricted ?? was?.restricted ?? false,
+            startsProcessing:
+                waitsForFolder &&
+                (gained === "everyone" || gained === "members"),
+            problems:
+                gained === "everyone"
+                    ? (organization.problems.get(id) ?? null)
+                    : [],
+            deletedInTime: gained === "everyone" && organization.deletesInTime,
+            waitsToBeShared: state.state === "applied" && waiting.has(id),
+        };
+    }
+
     return read.map(({ row, changes, outcomes }) => {
         return {
             id: row.id,
@@ -968,6 +1186,15 @@ async function viewsOf(
                         { ...stored, change },
                         state,
                         recording,
+                    );
+                }
+                if (change.op === "file_in_organization") {
+                    return organizationFilingView(
+                        change,
+                        stored.organization,
+                        state,
+                        recording,
+                        fact?.waits === true,
                     );
                 }
                 return {
@@ -1045,10 +1272,14 @@ export async function recordingProposalsPage(
     };
 }
 
-/** A person's own proposal, by id; 404 for anyone else's. */
+/**
+ * A person's own proposal, by id; 404 for anyone else's. With `needed`, only
+ * those changes say what a recording needs before it can be shared.
+ */
 export async function ownRecordingProposal(
     userId: string,
     proposalId: string,
+    needed?: readonly number[],
 ): Promise<RecordingProposalView> {
     const rows = await db
         .select()
@@ -1060,7 +1291,7 @@ export async function ownRecordingProposal(
             ),
         )
         .limit(1);
-    const [view] = await viewsOf(userId, rows);
+    const [view] = await viewsOf(userId, rows, needed);
     if (!view) {
         throw new AppError(ErrorCode.NOT_FOUND, "Proposal not found", 404);
     }
@@ -1303,7 +1534,7 @@ async function folderStaleness(
 async function staleness(
     executor: Pick<typeof db, "select">,
     userId: string,
-    { change, titleHash, was, answered }: StoredChange,
+    { change, titleHash, was, answered, organization }: StoredChange,
     folderId: string | null,
 ): Promise<StaleReason | null> {
     if (isFolderChange(change)) {
@@ -1330,6 +1561,14 @@ async function staleness(
         return titleHashOf(decryptText(recording.title)) === titleHash
             ? null
             : "changed";
+    }
+    if (change.op === "file_in_organization") {
+        return organizationFilingStaleness(
+            executor,
+            userId,
+            change,
+            organization,
+        );
     }
     if (!("id" in change.folder) && !change.folder.name) return "gone";
     if (folderId && !(await isPlainFolder(executor, userId, folderId))) {
@@ -1492,6 +1731,28 @@ async function applyChange(
             });
             return applied;
         }
+        if (change.op === "file_in_organization") {
+            const filing = {
+                userId,
+                recordingId: change.recording,
+                origin,
+                guard: guarded(null),
+            };
+            if (change.from === null) {
+                await addRecordingToFolder({
+                    ...filing,
+                    folderId: change.folder,
+                });
+            } else {
+                await moveRecordingBetweenFolders({
+                    ...filing,
+                    fromFolderId: change.from,
+                    toFolderId: change.folder,
+                });
+            }
+            if (!written) throw new NotApplied(outcomeNow("stale", "changed"));
+            return applied;
+        }
         const folderId =
             "id" in change.folder
                 ? change.folder.id
@@ -1540,6 +1801,31 @@ async function applyChange(
         if (error instanceof NotApplied) {
             return settle(userId, proposalId, index, error.outcome);
         }
+        // Its speakers or its review come first; it waits for them.
+        if (
+            error instanceof AppError &&
+            error.code === ErrorCode.SHARE_REQUIREMENTS_UNMET
+        ) {
+            throw new AppError(error.code, error.message, error.statusCode, {
+                ...error.details,
+                retryable: true,
+                waitsFor: WAITS_FOR_REVIEW,
+            });
+        }
+        // Nobody could say whether the person curates: not a refusal.
+        if (
+            change.op === "file_in_organization" &&
+            error instanceof AppError &&
+            error.code === ErrorCode.RESTRICTED_FOLDER_NO_ACCESS &&
+            (await refusalMayBeTransient(userId))
+        ) {
+            throw new AppError(
+                ErrorCode.SERVICE_UNAVAILABLE,
+                "The person's access could not be verified now",
+                503,
+                { retryable: true },
+            );
+        }
         // Refused by the rules of the app, or a folder of that name is there; a
         // failure of the app or a busy tree leaves it open.
         if (
@@ -1561,7 +1847,8 @@ async function applyChange(
 
 /**
  * Apply or decline changes of a person's own proposal (404 for anyone
- * else's), one by one, folders to delete last. One that cannot be decided
+ * else's), one by one, folders to delete and what goes into the Organization
+ * last. One that cannot be decided
  * right now stays open and is left out of the answer, or thrown when none was
  * decided: one that cannot be applied does not stop the others,
  * and one decided already keeps what became of it, so sending the same
@@ -1587,10 +1874,9 @@ export async function decideRecordingChanges(
             last,
             false,
         );
-        const deletes = (index: number) =>
-            Number(changes[index]?.change.op === "delete_folder");
-        // Once what the others move out has left the folder.
-        asked.sort((a, b) => deletes(a) - deletes(b) || a - b);
+        const late = (index: number) =>
+            Number(isDecidedLast(changes[index]?.change.op));
+        asked.sort((a, b) => late(a) - late(b) || a - b);
     }
     let waiting: AppError | null = null;
     for (const index of asked) {
@@ -1680,6 +1966,14 @@ export async function restoreRecordingProposalsInTx(
         }
         const recording = mapId(change.recording);
         if (change.op === "rename") return { ...change, recording };
+        if (change.op === "file_in_organization") {
+            return {
+                ...change,
+                recording,
+                folder: mapId(change.folder),
+                from: change.from && mapId(change.from),
+            };
+        }
         if (change.op === "name_speaker") {
             const { person } = change;
             return {

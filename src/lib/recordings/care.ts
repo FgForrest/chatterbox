@@ -28,7 +28,7 @@ import {
     privateFolderUse,
 } from "@/lib/folders/private-folder-use";
 import { recordingsNeedingReview } from "@/lib/learn/pending";
-import { getOrgUserId } from "@/lib/org/config";
+import { getOrgUserId, isOrgScopeEnabled } from "@/lib/org/config";
 import { sharedFolderIds } from "@/lib/sharing/folder-shares";
 import { sharedRecordingCondition } from "@/lib/sharing/shared";
 import type { TaskViewer } from "@/lib/tasks/access";
@@ -297,11 +297,12 @@ export async function recordingCare(
     });
 }
 
-/** The items filed directly in a private folder of the user's; null when they have no such folder. The root is none. */
-export async function itemsInPrivateFolder(
+/** The user's own items filed directly in a private folder of theirs, or in one of the Organization; null when there is no such folder. The private root is none. */
+export async function ownItemsInFolder(
     userId: string,
     folderId: string,
 ): Promise<Set<string> | null> {
+    const orgUserId = isOrgScopeEnabled() ? await getOrgUserId() : null;
     const rows = await db
         .select({ itemId: recordingFolderAssignments.itemId })
         .from(recordingFolders)
@@ -315,8 +316,15 @@ export async function itemsInPrivateFolder(
         .where(
             and(
                 eq(recordingFolders.id, folderId),
-                eq(recordingFolders.userId, userId),
-                isNotNull(recordingFolders.parentId),
+                or(
+                    and(
+                        eq(recordingFolders.userId, userId),
+                        isNotNull(recordingFolders.parentId),
+                    ),
+                    orgUserId
+                        ? eq(recordingFolders.userId, orgUserId)
+                        : undefined,
+                ),
             ),
         );
     if (rows.length === 0) return null;
@@ -329,6 +337,12 @@ export interface OwnRecordingDetail {
     titledByPerson: boolean;
     /** The private folders it is in, without the root. */
     folderIds: string[];
+    /** The folders of the Organization it is in, its root included. */
+    organizationPlacements: {
+        folderId: string;
+        /** Only the folder's own readers can open it by this one. */
+        withheld: boolean;
+    }[];
     inOrganization: boolean;
     /** Particular people can open it, or are invited to: shared itself, or by a folder it is in. */
     sharedWithPeople: boolean;
@@ -360,6 +374,8 @@ export async function ownRecordingDetails(
             .select({
                 id: recordingFolderAssignments.itemId,
                 folderId: recordingFolderAssignments.folderId,
+                withheld: recordingFolderAssignments.withheld,
+                treeUserId: recordingFolders.userId,
             })
             .from(recordingFolderAssignments)
             .innerJoin(
@@ -370,14 +386,29 @@ export async function ownRecordingDetails(
                 and(
                     inArray(recordingFolderAssignments.itemId, wanted),
                     eq(recordingFolderAssignments.userId, userId),
-                    eq(recordingFolders.userId, userId),
-                    isNotNull(recordingFolders.parentId),
+                    or(
+                        and(
+                            eq(recordingFolders.userId, userId),
+                            isNotNull(recordingFolders.parentId),
+                        ),
+                        orgUserId
+                            ? eq(recordingFolders.userId, orgUserId)
+                            : undefined,
+                    ),
                 ),
             ),
     ]);
     const folders = new Map<string, string[]>();
-    for (const { id, folderId } of placements) {
-        folders.set(id, [...(folders.get(id) ?? []), folderId]);
+    const inOrg = new Map<
+        string,
+        OwnRecordingDetail["organizationPlacements"]
+    >();
+    for (const { id, folderId, withheld, treeUserId } of placements) {
+        if (treeUserId === userId) {
+            folders.set(id, [...(folders.get(id) ?? []), folderId]);
+        } else {
+            inOrg.set(id, [...(inOrg.get(id) ?? []), { folderId, withheld }]);
+        }
     }
     return new Map(
         rows.map(({ id, title, ...row }) => [
@@ -386,6 +417,7 @@ export async function ownRecordingDetails(
                 ...row,
                 title: decryptText(title),
                 folderIds: folders.get(id) ?? [],
+                organizationPlacements: inOrg.get(id) ?? [],
             },
         ]),
     );

@@ -71,7 +71,9 @@ Permissions combine, and some fields need two of them:
   `mail:read`.
 - `tasks:write` includes `tasks:read`, and `knowledge:curate` includes
   `knowledge:read`. `recordings:organize` includes nothing, but shows the
-  titles, dates and folders of the person's own recordings by itself.
+  titles, dates and folders of the person's own recordings, and the names of the
+  Organization's folders, by itself. For a restricted folder the person may file into,
+  it also shows who its members are.
 
 A permission never widens what a caller already sees: Chatterbox's usual rules
 choose the rows (see [What callers see](#what-callers-see)). The exception is
@@ -291,7 +293,7 @@ with their `effects`, asks, and passes their answer on with
 - Whatever is more than a small correction or a new relation, type or thing is
   marked `needs_consent_to_effects`: merges, deletions, changes to facts, e-mails,
   conflicts and suggested relations, a name taken away, a rejected name allowed
-  again, deleting a folder, copying a recording out of Chatterbox, renaming or moving an exported folder, and a new
+  again, deleting a folder, copying a recording out of Chatterbox, renaming or moving an exported folder, filing a recording into the Organization, and a new
   title or folder name where the person wrote the present title or others see it. It is applied only in a call of its own with
   `explicit_consent_to_effects: true`. Without that it stays open and comes back
   with its effects as they are now. These are the changes that do not start
@@ -309,13 +311,14 @@ the two tools in their client. They come with the same permission as proposing.
 ## Looking after recordings
 
 With `recordings:organize` a person's AI client can look over the recordings
-that person owns and their private folders, and propose how to order them:
+that person owns and their private folders, and propose how to order them and
+which to file into the Organization's folders:
 
 | Tool | What it says |
 | --- | --- |
-| `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported), or the recordings of one `kind` or directly in one private `folder`, 50 per page. |
+| `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported) and the Organization's folders (which are restricted, and where the person may file), or the person's recordings of one `kind` or directly in one `folder`, 50 per page. |
 | `list_recording_speakers` | For one recording: the version of its transcript, and each speaker with how `get_transcript` calls them, the answer a person gave (`open`, `named`, `unknown`), when they first speak and for how long. Needs `transcripts:read` as well. |
-| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `name_speaker` says who a speaker is. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
+| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `name_speaker` says who a speaker is. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. `file_in_organization` files a recording into a folder of the Organization, or moves it from one to another. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
 | `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
 | `decide_recording_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
@@ -362,9 +365,27 @@ transcript is deleted, or its audio cut. When a person is deleted from the Alman
 the quotes about them and reasons that name them are removed from the proposals too.
 Proposed titles of recordings stay.
 
+`file_in_organization` shares the recording. These changes come last in a proposal, never
+start selected, always need `explicit_consent_to_effects`, and say who will be able to
+open the recording: everyone in the Organization, or for a restricted folder its members
+by name and the curators. The rules of the app hold: only the owner shares, into an
+existing folder below the Organization's root that they may file into. The recording stays in its
+private folder, and filing a new one may start its processing.
+
+People of a restricted folder can open the recording at once, even when its speakers are
+unnamed or its review is unfinished, and so can whoever is added to the folder later.
+Into an open folder it goes only once the speakers are named and the review is finished. Until
+then the change waits (`waits_for_review`), and `effects` says for what. If the folder has
+processing to do first, the recording is shared when that and the review are done.
+The people named in it then go into the Organization's Almanac and stay there even if the recording is
+taken out later, and while it is shared the Organization's retention applies. A change
+is not applied when the folder was opened or restricted since the proposal. A recording
+that is in the Organization already can only move between open folders this way. Moving it into
+or out of a restricted folder, or out of the Organization, is done in the app.
+
 The tools never cover recordings shared by others, mail or meetings. They cannot
-delete a recording, cut its audio or share it, so filing into folders shared with
-people is refused, and so is anything with the Organization's folders. A shared folder can be renamed, which its people may see. When a recording is deleted,
+delete a recording, cut its audio or share it with particular people, so filing into
+folders shared with people is refused. A shared folder can be renamed, which its people may see. When a recording is deleted,
 its proposed title, folder name and reasons are removed from the proposals, and
 so are they when its transcript is erased or its audio cut. The person's own full
 backup carries the proposals in `knowledge/care-decisions.json`, and a restore

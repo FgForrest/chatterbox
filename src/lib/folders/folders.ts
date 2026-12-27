@@ -974,6 +974,25 @@ export async function listFolderOrganization(
     };
 }
 
+/** The Organization's folders as the caller's tree shows them, without what is in them; none while the scope is off. */
+export async function listOrganizationFolders(
+    userId: string,
+): Promise<RecordingFolder[]> {
+    const orgUserId = await getOrgUserId();
+    if (!orgUserId || !isOrgScopeEnabled()) return [];
+    const [rows, isCurator] = await Promise.all([
+        db
+            .select(folderColumns)
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId)),
+        userCuratesOrganizationNow(userId),
+    ]);
+    return restrictedFolderNodes(
+        rows.map((row) => serializeFolder(row, "org")),
+        { userId, isCurator },
+    );
+}
+
 /**
  * The caller's Private tree only. For per-user consumers -- filesystem
  * exports, the backup archive -- that must never see Organization folders.
@@ -2064,6 +2083,8 @@ async function fileItemInOrganizationFolderInTx(
         canReadRestricted?: boolean;
         directFiling?: boolean;
         taskTargets?: TaskTargetChanges;
+        /** As for {@link addRecordingToFolder}. */
+        guard?: (tx: Tx) => Promise<void>;
     },
 ): Promise<
     | { placement: "refused"; problems: ShareGateProblem[] }
@@ -2071,6 +2092,8 @@ async function fileItemInOrganizationFolderInTx(
 > {
     await lockOrgTree(tx);
     await lockOrgPeople(tx);
+    // Publishing changes tasks, and a guard may take locks that come after theirs.
+    if (input.guard) await lockItemTaskGraphForFolderMutation(tx, input.itemId);
     await lockItemForFolderMutation(tx, input.itemId, input.ownerUserId);
     await lockPlacementProfilesInTx(
         tx,
@@ -2091,6 +2114,7 @@ async function fileItemInOrganizationFolderInTx(
         input.itemId,
         true,
     );
+    await input.guard?.(tx);
     if (folder.restrictedAt || folder.restrictingAt) {
         await tx
             .insert(restrictedFolderMembers)
@@ -2312,7 +2336,7 @@ export async function addRecordingToFolder(input: {
     folderId: string;
     /** The tab that asked for it. */
     origin?: string;
-    /** Runs last under the locks of the folder and the recording, before anything changes: what it throws changes nothing. Private folders only. */
+    /** Runs last under the locks of the folder and the recording, before anything changes: what it throws changes nothing. */
     guard?: (tx: Tx) => Promise<void>;
 }) {
     const target = await resolveFilingFolder(input.userId, input.folderId);
@@ -2337,7 +2361,6 @@ export async function addRecordingToFolder(input: {
         );
     }
     assertWritable(target);
-    if (input.guard && target.scope === "org") throw guardedIsPrivate();
 
     let taskTargets: TaskTargetChanges = new Map();
     const result = await retryOnDeadlock(() => {
@@ -2352,6 +2375,7 @@ export async function addRecordingToFolder(input: {
                     canReadRestricted,
                     directFiling: true,
                     taskTargets,
+                    guard: input.guard,
                 });
                 if (result.placement === "refused") {
                     throw new AppError(
@@ -3063,11 +3087,7 @@ export async function moveRecordingBetweenFolders(input: {
                     input.userId,
                     input.recordingId,
                 );
-            if (input.guard) {
-                if (from.scope === "org" || to.scope === "org")
-                    throw guardedIsPrivate();
-                await input.guard(tx);
-            }
+            await input.guard?.(tx);
             const wasShared = organizationId
                 ? await isRecordingShared(input.recordingId, organizationId, tx)
                 : false;

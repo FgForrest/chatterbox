@@ -73,7 +73,8 @@ Oprávnění se kombinují a některá pole vyžadují dvě:
   `mail:read`.
 - `tasks:write` zahrnuje `tasks:read` a `knowledge:curate` zahrnuje
   `knowledge:read`. `recordings:organize` nezahrnuje nic, ale samo ukazuje
-  názvy, data a složky vlastních nahrávek daného člověka.
+  názvy, data a složky vlastních nahrávek daného člověka a názvy složek Organizace. U omezené složky, do které smí daný
+  člověk zařazovat, ukazuje i její členy.
 
 Oprávnění nikdy nerozšiřuje rozsah již viděných dat: běžná pravidla aplikace Klepna
 vybírají řádky (viz [Co volající vidí](#what-callers-see)). Výjimkou je
@@ -298,7 +299,7 @@ nebo `decide_recording_changes`:
 - Co je víc než drobná oprava nebo nový vztah, typ či věc, je označené
   `needs_consent_to_effects`: sloučení, smazání, změny faktů, e-mailů, rozporů
   a navržených vztahů, odebrání jména, povolení odmítnutého názvu, smazání složky,
-  zkopírování nahrávky mimo Klepnu, přejmenování nebo přesun exportované složky a nový název nahrávky či složky tam, kde ten
+  zkopírování nahrávky mimo Klepnu, přejmenování nebo přesun exportované složky, zařazení nahrávky do Organizace a nový název nahrávky či složky tam, kde ten
   současný napsal sám daný člověk nebo ho vidí ostatní.
   Provede se jen samostatným voláním s `explicit_consent_to_effects: true`. Bez něj
   zůstane čekat a vrátí se s aktuálními důsledky. Jsou to tytéž změny, které
@@ -318,13 +319,14 @@ zablokovat. Patří ke stejnému oprávnění jako navrhování.
 ## Péče o nahrávky
 
 S oprávněním `recordings:organize` může AI klient projít nahrávky, které danému
-člověku patří, i jeho soukromé složky a navrhnout, jak je uspořádat:
+člověku patří, i jeho soukromé složky a navrhnout, jak je uspořádat a které
+nahrávky zařadit do složek Organizace:
 
 | Nástroj | Co řekne |
 | --- | --- |
-| `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované), nebo nahrávky jednoho druhu (`kind`) či přímo v jedné soukromé složce (`folder`) po 50 na stránku. |
+| `list_recording_care` | Kolik nahrávek potřebuje pozornost z jednotlivých důvodů, spolu se soukromými složkami daného člověka (co v nich je a zda jsou sdílené s lidmi nebo exportované) a složkami Organizace (které jsou omezené a kam smí daný člověk zařazovat), nebo jeho nahrávky jednoho druhu (`kind`) či přímo v jedné složce (`folder`) po 50 na stránku. |
 | `list_recording_speakers` | Pro jednu nahrávku: verzi jejího přepisu a každého mluvčího s tím, jak ho nazývá `get_transcript`, co o něm člověk odpověděl (`open`, `named`, `unknown`), kdy promluví poprvé a jak dlouho mluví. Vyžaduje i `transcripts:read`. |
-| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. `name_speaker` řekne, kdo je mluvčí. `rename_folder`, `move_folder` (s celým obsahem) a `delete_folder` uspořádají soukromé složky. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
+| `propose_recording_changes` | Uloží návrh s nejvýše 50 změnami, u každé s důvodem agenta: `file` zařadí nahrávku, která není v žádné soukromé složce, `move` ji přesune z jedné soukromé složky do druhé a `rename` ji přejmenuje. Složka může být i nová. `name_speaker` řekne, kdo je mluvčí. `rename_folder`, `move_folder` (s celým obsahem) a `delete_folder` uspořádají soukromé složky. `file_in_organization` zařadí nahrávku do složky Organizace, nebo ji mezi nimi přesune. Zatím se nic nemění. Všechny nalezené problémy vrátí najednou, po změnách (`details.issues`). |
 | `list_recording_proposals` | Co bylo navrženo a jak každá změna dopadla: `open`, `applied`, `declined` nebo `stale` (neprovedeno, s důvodem). |
 | `decide_recording_changes` | Provede nebo zamítne změny, o kterých člověk rozhodl v konverzaci (viz [Rozhodování přes klienta](#deciding-through-the-client)). |
 
@@ -369,9 +371,27 @@ Citát se ukládá zašifrovaný. Zmizí i se jménem při smazání nahrávky n
 a při střihu zvuku. Když se z Almanachu smaže osoba, zmizí z návrhů také její jméno, citáty
 o ní a důvody, které ji jmenují. Navržené názvy nahrávek zůstávají.
 
+`file_in_organization` nahrávku sdílí. Tyto změny jsou v návrhu poslední, nikdy nejsou na
+začátku vybrané, vždy vyžadují `explicit_consent_to_effects` a uvádějí, kdo bude moci
+nahrávku otevřít: každý v Organizaci, u omezené složky její členové jménem a kurátoři.
+Platí pravidla aplikace: sdílí jen vlastník, a to do existující složky pod kořenem
+Organizace, do které smí zařazovat. V soukromé složce nahrávka zůstává a zařazení nové nahrávky
+může spustit její zpracování.
+
+Lidé z omezené složky mohou nahrávku otevřít hned, i když v ní nejsou pojmenovaní mluvčí nebo
+není dokončená kontrola, a stejně tak každý, koho do složky někdo přidá později. Do otevřené
+složky se dostane, až když jsou pojmenovaní mluvčí a dokončená kontrola. Do té doby
+změna čeká (`waits_for_review`) a `effects` uvádí na co. Když má složka nahrávku nejdřív
+zpracovat, nasdílí se, až skončí zpracování i kontrola.
+Lidé, kteří jsou v ní pojmenovaní, pak přejdou do Almanachu Organizace a zůstanou tam, i když se
+nahrávka později vyjme, a dokud je sdílená, platí pro ni pravidla Organizace pro mazání starých dat.
+Změna se neprovede, když se složka od návrhu otevřela nebo omezila. Nahrávku, která už
+v Organizaci je, lze takto přesunout jen mezi otevřenými složkami. Přesun do omezené složky nebo
+z ní a vyjmutí z Organizace se dělají v aplikaci.
+
 Nástroje nikdy nezahrnují nahrávky sdílené někým jiným, poštu ani schůzky.
-Neumějí nahrávku smazat, zkrátit její zvuk ani ji sdílet, proto odmítnou
-zařazení do složky sdílené s lidmi a cokoli se složkami Organizace. Sdílenou složku lze přejmenovat a lidé, se kterými je sdílená, mohou nový název vidět. Při smazání nahrávky se z návrhů
+Neumějí nahrávku smazat, zkrátit její zvuk ani ji sdílet s konkrétními lidmi, proto odmítnou
+zařazení do složky sdílené s lidmi. Sdílenou složku lze přejmenovat a lidé, se kterými je sdílená, mohou nový název vidět. Při smazání nahrávky se z návrhů
 odstraní její navržený název, název složky i důvody, a stejně tak při smazání
 přepisu nebo střihu zvuku. Návrhy nese vlastní úplná záloha daného člověka v
 `knowledge/care-decisions.json`; obnova je vrátí jako historii.
