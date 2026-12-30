@@ -149,8 +149,6 @@ export function ProviderFormDialog({
     const selectedPreset = findPreset(provider);
     const transcriptionOnly = selectedPreset?.transcriptionOnly === true;
     const enhancementOnly = selectedPreset?.enhancementOnly === true;
-    const canReadImages =
-        !transcriptionOnly && selectedPreset?.dropsImages !== true;
 
     const changeProvider = (value: string) => {
         setProvider(value);
@@ -211,7 +209,7 @@ export function ProviderFormDialog({
             maxOutputTokens: maxOutputTokens.trim()
                 ? Number(maxOutputTokens)
                 : null,
-            readsImages: readsImages && canReadImages,
+            readsImages: readsImages && !transcriptionOnly,
         };
         if (mode === "add") body.provider = provider;
         if (duplicating && source) {
@@ -441,7 +439,7 @@ export function ProviderFormDialog({
                             </p>
                         </div>
                     )}
-                    {canReadImages && (
+                    {!transcriptionOnly && (
                         <div className="space-y-1">
                             <label className="flex cursor-pointer items-center gap-2 text-sm">
                                 <input

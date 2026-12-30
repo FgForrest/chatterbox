@@ -147,6 +147,17 @@ each screenshot was taken. Existing summaries do not change and are not marked a
 outdated. The migration (0178) adds one column, `api_credentials.reads_images`,
 which is off for every existing provider.
 
+If you use Claude Code or Codex, rebuild the bridge from this release so that it
+passes screenshots on; there is no new setting:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+Until then everything works as before, and these providers get only the times of
+the screenshots.
+
 ### Almanac proposals over MCP
 
 Releases after 2026.46 change who an AI client connected over

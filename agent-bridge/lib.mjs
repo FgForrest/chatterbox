@@ -6,6 +6,8 @@
  * `src/tests/ai/agent-bridge.test.ts`. Nothing here touches I/O.
  */
 
+import { randomUUID } from "node:crypto";
+
 export class BridgeError extends Error {
     constructor(status, message, { retryAfter = null, report = false } = {}) {
         super(message);
@@ -85,13 +87,139 @@ export function resolveBackend(model) {
     return null;
 }
 
-/** OpenAI message content is a string or an array of typed parts. */
-export function contentToText(content) {
+/** Most pictures one request may carry. */
+const MAX_PICTURES = 20;
+
+/**
+ * Each type by its first bytes and its end: both CLIs replace a damaged
+ * picture with a note to the model and report success, so a cut-off file has
+ * to be caught here.
+ */
+const PICTURE_TYPES = {
+    "image/jpeg": {
+        extension: "jpg",
+        matches: (bytes) =>
+            bytes.subarray(0, 3).toString("hex") === "ffd8ff" &&
+            bytes.subarray(-64).includes(Buffer.from("ffd9", "hex")),
+    },
+    "image/png": {
+        extension: "png",
+        matches: (bytes) =>
+            bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
+            bytes.subarray(-64).includes("IEND"),
+    },
+    "image/webp": {
+        extension: "webp",
+        matches: (bytes) =>
+            bytes.subarray(0, 4).toString("latin1") === "RIFF" &&
+            bytes.subarray(8, 12).toString("latin1") === "WEBP" &&
+            bytes.readUInt32LE(4) + 8 <= bytes.length,
+    },
+};
+
+/** Names the pictures in the order they come, as Codex labels them itself. */
+function pictureLabels() {
+    let number = 0;
+    return () => {
+        number += 1;
+        return `[Image #${number}]`;
+    };
+}
+
+function decodePicture(url) {
+    // Never an address: fetching one would make the bridge a way to reach
+    // whatever its network can.
+    const header =
+        typeof url === "string"
+            ? /^data:([a-z]+\/[a-z]+);base64,/.exec(url.slice(0, 64))
+            : null;
+    const mediaType = header?.[1];
+    const type =
+        mediaType && Object.hasOwn(PICTURE_TYPES, mediaType)
+            ? PICTURE_TYPES[mediaType]
+            : null;
+    if (!type) {
+        throw new BridgeError(
+            400,
+            "`image_url.url` must be a data: URL with a JPEG, PNG or WebP picture in base64",
+        );
+    }
+    const bytes = Buffer.from(url.slice(header[0].length), "base64");
+    if (!type.matches(bytes)) {
+        throw new BridgeError(400, `a picture is not valid ${mediaType}`);
+    }
+    return { mediaType, extension: type.extension, bytes };
+}
+
+/**
+ * The pictures of the user's messages, in the order `buildPrompt` numbers
+ * them. What cannot be passed on is a 400: answering as if it had been seen
+ * would make the model's reply a guess.
+ */
+export function collectPictures(messages) {
+    const pictures = [];
+    for (const message of messages) {
+        if (!Array.isArray(message?.content)) continue;
+        for (const part of message.content) {
+            if (!String(part?.type).includes("image")) continue;
+            if (part.type !== "image_url") {
+                throw new BridgeError(
+                    400,
+                    "a picture must be an `image_url` part",
+                );
+            }
+            if (message.role !== "user") {
+                throw new BridgeError(
+                    400,
+                    "only a user message can carry pictures",
+                );
+            }
+            if (pictures.length === MAX_PICTURES) {
+                throw new BridgeError(
+                    400,
+                    `a request can carry at most ${MAX_PICTURES} pictures`,
+                );
+            }
+            pictures.push(decodePicture(part.image_url?.url));
+        }
+    }
+    return pictures;
+}
+
+/**
+ * Claude's stdin for a prompt with pictures: one `stream-json` user message
+ * (print mode has no flag that attaches a file), each picture right where the
+ * request has it. Behind the whole text, a small model mixed up which caption
+ * belongs to which picture.
+ */
+export function claudePictureInput(messages, pictures) {
+    const boundary = randomUUID();
+    const texts = buildPrompt(messages, () => boundary).split(boundary);
+    const content = texts.flatMap((text, index) => [
+        ...(text.trim() ? [{ type: "text", text: text.trim() }] : []),
+        ...pictures.slice(index, index + 1).map(({ mediaType, bytes }) => ({
+            type: "image",
+            source: {
+                type: "base64",
+                media_type: mediaType,
+                data: bytes.toString("base64"),
+            },
+        })),
+    ]);
+    return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
+}
+
+/**
+ * OpenAI message content is a string or an array of typed parts. A picture
+ * becomes what `placePicture` returns.
+ */
+export function contentToText(content, placePicture = () => "") {
     if (typeof content === "string") return content;
     if (!Array.isArray(content)) return "";
     return content
         .map((part) => {
             if (typeof part === "string") return part;
+            if (part?.type === "image_url") return placePicture();
             return typeof part?.text === "string" ? part.text : "";
         })
         .filter(Boolean)
@@ -108,8 +236,11 @@ export function contentToText(content) {
  * Riffado only ever sends one system + one user message, which is why
  * that case emits the user text verbatim -- adding a "user:" label would
  * put a token in front of the transcript that the prompt never asked for.
+ *
+ * A picture leaves the text `placePicture` returns, by default Codex's own
+ * label for the attached file.
  */
-export function buildPrompt(messages) {
+export function buildPrompt(messages, placePicture = pictureLabels()) {
     if (!Array.isArray(messages)) return "";
 
     const system = messages
@@ -122,9 +253,9 @@ export function buildPrompt(messages) {
 
     const body =
         rest.length === 1 && rest[0].role === "user"
-            ? contentToText(rest[0].content)
+            ? contentToText(rest[0].content, placePicture)
             : rest
-                  .map((m) => `${m.role}: ${contentToText(m.content)}`)
+                  .map((m) => `${m.role}: ${contentToText(m.content, placePicture)}`)
                   .filter((line) => !line.endsWith(": "))
                   .join("\n\n");
 
@@ -413,14 +544,17 @@ export function redact(text, secrets) {
  * @param {{
  *   mcp?: { tools: string[]; configPath?: string; url?: string } | null;
  *   schema?: { json?: string; path?: string } | null;
- * }} [learn] Learn's tools and answer schema (see `parseLearnRequest`).
+ *   pictures?: string[];
+ * }} [options] Learn's tools and answer schema (see `parseLearnRequest`), and
+ *   the files of the attached pictures. Claude gets those on stdin instead
+ *   (`claudePictureInput`), so only their presence matters to it.
  */
 export function buildArgs(
     backend,
     model,
     extraArgs = [],
     codexOutPath = "",
-    { mcp = null, schema = null } = {},
+    { mcp = null, schema = null, pictures = [] } = {},
 ) {
     // A bare backend id -- "claude", "codex" -- means "whatever this
     // account would pick", and omits --model entirely. That is not a
@@ -454,8 +588,17 @@ export function buildArgs(
             : ["--tools", ""];
         return [
             "--print",
-            "--output-format",
-            "json",
+            // Pictures go in as `stream-json`, which the CLI accepts only
+            // with the same output and `--verbose`.
+            ...(pictures.length > 0
+                ? [
+                      "--input-format",
+                      "stream-json",
+                      "--output-format",
+                      "stream-json",
+                      "--verbose",
+                  ]
+                : ["--output-format", "json"]),
             ...toolArgs,
             ...CLAUDE_LOCKDOWN_ARGS,
             ...(schema?.json ? ["--json-schema", schema.json] : []),
@@ -476,6 +619,9 @@ export function buildArgs(
             "--sandbox",
             "read-only",
             ...CODEX_LOCKDOWN_ARGS,
+            // `--image` is variadic, so each has its own and a flag follows.
+            // `view_image` above stays off: the model cannot open a file.
+            ...pictures.flatMap((path) => ["--image", path]),
             // Learn's tools: one server, its token from the environment.
             // `--ignore-user-config` above keeps any other server out.
             ...(mcp
@@ -673,6 +819,7 @@ function errorParts(value, depth = 0) {
         status:
             numericStatus(object.status) ??
             numericStatus(object.statusCode) ??
+            numericStatus(object.api_error_status) ??
             nested.status ??
             messageParts.status,
         retryAfter:
@@ -778,7 +925,34 @@ function nonnegativeNumber(value) {
 }
 
 /**
- * Parse the `--output-format json` envelope from the Claude CLI. Asked for
+ * The envelope as one JSON document, or the `result` line that ends
+ * `stream-json` output.
+ */
+function claudeEnvelope(stdout) {
+    try {
+        const whole = JSON.parse(stdout);
+        if (objectValue(whole)) return whole;
+    } catch {
+        // More than one line: `stream-json`.
+    }
+    for (const line of stdout.trim().split("\n").reverse()) {
+        const event = parseJsonDiagnostic(line);
+        if (event?.type === "result") return event;
+    }
+    return null;
+}
+
+function removedMedia(line) {
+    if (!line.includes("media_removed")) return false;
+    const event = parseJsonDiagnostic(line);
+    return (
+        event?.api_error === "media_removed" ||
+        event?.message?.api_error === "media_removed"
+    );
+}
+
+/**
+ * Parse the envelope from the Claude CLI's JSON output. Asked for
  * a JSON Schema (`structured`), the answer is its `structured_output`.
  */
 export function parseClaudeEnvelope(
@@ -786,10 +960,15 @@ export function parseClaudeEnvelope(
     bin = "claude",
     { structured = false, prompt = "", secrets = [] } = {},
 ) {
-    let envelope;
-    try {
-        envelope = JSON.parse(stdout);
-    } catch {
+    // The vendor refused a picture and the CLI asked again without it.
+    if (stdout.split("\n").some(removedMedia)) {
+        throw new BridgeError(400, `${bin} could not use a picture`, {
+            report: true,
+        });
+    }
+
+    const envelope = claudeEnvelope(stdout);
+    if (!envelope) {
         throw new BridgeError(
             502,
             `${bin} produced output that is not the expected JSON envelope`,

@@ -2,9 +2,9 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { audioItemColumns, recordingItemJoin } from "@/db/items";
 import { chatterItems, recordings, userSettings, users } from "@/db/schema";
+import { imagesReachModel } from "@/lib/ai/bridge-images";
 import { CONTENT_IS_DATA_DIRECTIVE } from "@/lib/ai/content-directive";
 import { isPresetId, resolveTemplate } from "@/lib/ai/prompt-templates";
-import { dropsImages } from "@/lib/ai/provider-presets";
 import {
     getAiOutputLanguageDirective,
     localizedSummaryPrompt,
@@ -562,7 +562,9 @@ export async function generateSummaryForRecording(
     });
     await opts.admit?.();
     const pictures =
-        credentials.readsImages && !dropsImages(credentials.provider)
+        screenshots.length > 0 &&
+        credentials.readsImages &&
+        (await imagesReachModel(credentials))
             ? await readSummaryPictures(ctx.ownerUserId, screenshots)
             : [];
     const {

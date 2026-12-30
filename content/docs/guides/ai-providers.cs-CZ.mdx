@@ -178,9 +178,10 @@ nahrávky. Shrnutí s více průchody je pošle jen v prvním. Pokud poskytovate
 obrázky odmítne nebo na nich selže, shrnutí vznikne bez nich. Přepis zvuku, názvy, témata a
 Učení snímky nikdy neposílají.
 
-Claude Code a Codex volbu zatím nenabízejí, protože jejich můstek obrázky zahazuje.
-Nechte ji vypnutou i u poskytovatele **Custom**, který na můstek míří: model by mohl
-popisovat snímky, které nedostal.
+Claude Code a Codex dostanou snímky jen přes můstek sestavený z vydání novějšího než
+2026.46. Starší můstek je zahazuje, proto se ho Klepna nejdřív zeptá a jinak pošle jen
+časy. U poskytovatele **Custom**, který na můstek míří, se neptá: než tam volbu zapnete,
+můstek znovu sestavte.
 
 Hraniční bod důvěry je právě vámi zvolený poskytovatel.
 Šifrování uložených dat u aplikace Klepna chrání databázi, nikoliv síťový přenos
