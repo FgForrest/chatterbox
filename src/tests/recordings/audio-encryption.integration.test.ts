@@ -363,7 +363,7 @@ describeWithDatabase("converting stored audio (PostgreSQL)", () => {
                     await candidate(),
                     never(),
                 ),
-            ).toBe("already-encrypted");
+            ).toBe("unchanged");
         });
 
         it("removes the copy of a recording deleted since", async () => {

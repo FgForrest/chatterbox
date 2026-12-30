@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { asyncJobs } from "@/db/schema";
 import { env } from "@/lib/env";
@@ -9,6 +9,7 @@ import {
     backupRunning,
     convertRecordingAudio,
     discardConversionCopy,
+    filesBeingRenamed,
     newConversionKey,
     nextAudioToConvert,
     type StoredAudio,
@@ -20,10 +21,6 @@ import {
     NEW_AUDIO_ENCRYPTION_PASS,
     parseAudioEncryptionJobPayload,
 } from "@/lib/recordings/audio-encryption-job";
-import {
-    STORAGE_RECONCILIATION_JOB_KIND,
-    STORAGE_RECONCILIATION_SCAN_JOB_KIND,
-} from "@/lib/recordings/storage-reconciliation-job";
 import { createMediaStorage } from "@/lib/storage/factory";
 import type { MediaStorage } from "@/lib/storage/media-storage";
 
@@ -60,25 +57,6 @@ async function savePass(
         )
         .returning({ id: asyncJobs.id });
     if (!saved) throw new JobAbortedError("The job is no longer running");
-}
-
-/** Whether the user's files are being renamed, which would undo or interrupt a conversion. */
-async function filesBeingRenamed(userId: string): Promise<boolean> {
-    const [active] = await db
-        .select({ id: asyncJobs.id })
-        .from(asyncJobs)
-        .where(
-            and(
-                eq(asyncJobs.userId, userId),
-                inArray(asyncJobs.kind, [
-                    STORAGE_RECONCILIATION_SCAN_JOB_KIND,
-                    STORAGE_RECONCILIATION_JOB_KIND,
-                ]),
-                inArray(asyncJobs.status, ["pending", "processing"]),
-            ),
-        )
-        .limit(1);
-    return active !== undefined;
 }
 
 /** Convert one recording, or give it up after a while even when storage never answers. */

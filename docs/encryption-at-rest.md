@@ -103,3 +103,4 @@ New rows are encrypted automatically. Skipping the backfill is safe — pre-upgr
 - `src/lib/encryption/segmented.ts`, `src/lib/storage/media-storage.ts`: the audio format and the storage layer that applies it.
 - `src/tests/encryption-fields.test.ts` — round-trip, legacy passthrough, tampering, predicates.
 - `scripts/encrypt-backfill.ts` — one-shot opt-in eager backfill.
+- `scripts/audio-encryption.ts`, `scripts/decrypt-audio-file.ts`: the administrator's commands for stored audio.

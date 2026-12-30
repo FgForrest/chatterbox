@@ -159,3 +159,48 @@ bun scripts/encrypt-backfill.ts
 
 The script is idempotent (skips rows already in `v1:` form), batched, and
 safe to interrupt and resume.
+
+<span id="audio" />
+
+### Audio
+
+Under `AUDIO_ENCRYPTION=all` the app converts older audio by itself. The image also
+has a command for the cases where you want to do it yourself. It goes by the files
+and not by what the database remembers, so it also finds audio an older release
+wrote in plaintext.
+
+```bash
+# Count the recordings by form; lists missing files and ones another key encrypted
+docker compose exec app bun audio-encryption.js status
+
+# Encrypt what is stored in plaintext, for example under AUDIO_ENCRYPTION=new
+docker compose exec app bun audio-encryption.js encrypt
+
+# Write all recordings back as plaintext; needs AUDIO_ENCRYPTION=off in the running app
+docker compose exec app bun audio-encryption.js decrypt
+```
+
+`--user <id>` limits each of them to one person. All three can be interrupted with
+Ctrl+C and run again. Each recording is replaced only after its new copy was read
+back and compared. `encrypt` and `decrypt` wait for a running backup and for files
+being renamed, and at the end count the recordings by form again. Each command ends
+with an error code when a file is missing or unreadable, or when a recording was not
+converted. `status` reads only the start of each file, so it does not notice damage
+further in. If the process is killed hard, a copy can stay in a
+`.audio-encryption` folder of the storage; you can delete it when no conversion runs.
+
+The command covers finished recordings. Audio of a recording still being uploaded and
+a video waiting for its conversion keep their form.
+
+To decrypt a file from a copy of the storage, you need only the file and the key, no
+database and no running app:
+
+```bash
+export ENCRYPTION_KEY=...
+docker run --rm --user "$(id -u):$(id -g)" --entrypoint bun -e ENCRYPTION_KEY -v "$PWD:/data" \
+  ghcr.io/fgforrest/chatterbox:latest \
+  decrypt-audio-file.js /data/meeting.mp3 /data/meeting-plain.mp3
+```
+
+It never overwrites a file and leaves none behind when the input is damaged or
+belongs to another key.

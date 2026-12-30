@@ -57,6 +57,7 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
 
 /** Every module that uses `createMediaStorage()` and how often; each reads, writes or deletes recording media. */
 const MEDIA_STORAGE_USES: Record<string, number> = {
+    "scripts/audio-encryption.ts": 1,
     "src/app/api/recordings/[id]/peaks/route.ts": 1,
     "src/app/api/recordings/[id]/route.ts": 1,
     "src/app/api/recordings/upload/route.ts": 1,
