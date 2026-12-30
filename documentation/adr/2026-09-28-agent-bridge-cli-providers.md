@@ -192,4 +192,4 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   fitting status (PR #158).
 - **2026-10-22**: follow-up: newest Codex model priced (PR #231).
 - **2026-10-22**: reconstructed from session history, memories and PR descriptions.
-- **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged.
+- **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged (PR #627).

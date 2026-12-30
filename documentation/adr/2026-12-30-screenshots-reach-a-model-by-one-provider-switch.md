@@ -5,7 +5,7 @@ updated: 2026-12-30 22:45
 status: accepted
 kind: feature
 issues: [547]
-prs: [626]
+prs: [626, 627]
 areas: [src/lib/summary/screenshot-prompt.ts, src/lib/summary/summary-screenshots.ts, src/lib/summary/summary-model.ts, src/lib/summary/generate-summary.ts, src/lib/ai/bridge-images.ts, agent-bridge, src/db/schema.ts]
 supersedes: []
 superseded-by: []
@@ -109,4 +109,4 @@ without images must never add a picture, although it knows when each was taken.
 ## Timeline
 
 - **2026-12-30**: one switch chosen; implemented (PR #626).
-- **2026-12-30**: the agent bridge passes pictures on.
+- **2026-12-30**: the agent bridge passes pictures on (PR #627).
