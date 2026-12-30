@@ -310,7 +310,8 @@ A reminder, because this trips people up:
 - **In a backup file produced by `/api/backup`**, those fields are
   decrypted before serialization. Your responsibility from there.
 - **Audio files in storage** are encrypted by default, audio stored earlier included.
-  With `AUDIO_ENCRYPTION` set to `new` or `off` a part of them can still be
-  encrypted. Always keep the `ENCRYPTION_KEY` that belongs to a copy of the storage
-  folder or bucket. The
+  With `AUDIO_ENCRYPTION=new`, new audio is encrypted; with `off`, audio encrypted
+  before the change stays so. A copy of the storage folder or bucket can therefore
+  need the matching `ENCRYPTION_KEY` in every mode: always keep that
+  key as well, in a different place. The
   audio in a backup file is decrypted and plays anywhere.

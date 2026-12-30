@@ -332,7 +332,8 @@ Připomínka, protože to mnoho uživatelů mate:
 - **V zálohách vytvořených pomocí `/api/backup`** jsou tato pole
   před serializací dešifrována. Od tohoto okamžiku je odpovědnost na Vás.
 - **Zvukové soubory v úložišti** Klepna ve výchozím stavu šifruje, včetně dříve
-  uložených. I při `AUDIO_ENCRYPTION` nastaveném na `new` nebo `off` může být část
-  z nich šifrovaná. Ke kopii složky úložiště nebo S3 kontejneru si proto vždy
-  uschovejte `ENCRYPTION_KEY`, který k ní patří. Zvuk
+  uložených. Při `AUDIO_ENCRYPTION=new` se šifruje nový zvuk, při `off` zůstává šifrované to,
+  co se zašifrovalo před změnou. Kopie složky úložiště nebo S3 kontejneru proto může
+  potřebovat svůj `ENCRYPTION_KEY` při každém nastavení: vždy si ho k ní uschovejte,
+  ale na jiném místě. Zvuk
   v souboru zálohy je dešifrovaný a přehraje se kdekoli.
