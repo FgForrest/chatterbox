@@ -14,6 +14,7 @@
 
 import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { lockFactWriters } from "@/db/queries/fact-locks";
 import {
     knowledgeEntities,
     knowledgeFactEvidence,
@@ -154,6 +155,43 @@ export function objectKeyOf(object: FactObject): string {
         : nodeKey(object);
 }
 
+/**
+ * The keys `confirmFactInTx` would store a fact under in the scope: its
+ * records and relation as they are now, merged and adopted ones followed.
+ * Null when the scope cannot state it.
+ */
+export async function factKeysInTx(
+    tx: Tx,
+    scopeUserId: string,
+    fact: Pick<FactArgs, "subject" | "relationKey" | "object">,
+): Promise<{
+    subjectKey: string;
+    relationKey: string;
+    objectKey: string;
+} | null> {
+    const relation = await findUsableRelationInTx(
+        tx,
+        scopeUserId,
+        fact.relationKey,
+    );
+    if (!relation) return null;
+    try {
+        const subject = await resolveTargetInTx(tx, scopeUserId, fact.subject);
+        const object =
+            "literal" in fact.object
+                ? fact.object
+                : await resolveTargetInTx(tx, scopeUserId, fact.object);
+        return {
+            subjectKey: nodeKey(subject),
+            relationKey: relation.key,
+            objectKey: objectKeyOf(object),
+        };
+    } catch (error) {
+        if (error instanceof AppError) return null;
+        throw error;
+    }
+}
+
 async function typeOf(tx: Tx, node: KnowledgeTarget): Promise<string> {
     if ("personId" in node) return "person";
     const [row] = await tx
@@ -236,9 +274,9 @@ export async function confirmFactInTx(
 
     const subjectKey = nodeKey(subject);
     const objectKey = objectKeyOf(object);
-    await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`riffado:fact:${scopeUserId}|${subjectKey}|${relation.key}`}))`,
-    );
+    await lockFactWriters(tx, scopeUserId, [
+        { subjectKey, relationKey: relation.key },
+    ]);
 
     const sameKey = and(
         eq(knowledgeFacts.userId, scopeUserId),
@@ -317,7 +355,16 @@ export async function confirmFactInTx(
     return factId;
 }
 
-export interface RecordingFactArgs extends FactArgs {
+/** Where a confirmation came from, for the evidence it writes. */
+interface EvidenceArgs {
+    /**
+     * Nobody confirmed this passage: a known fact was heard again. It may
+     * add a passage, but one already there keeps its status and speaker.
+     */
+    automatic?: boolean;
+}
+
+export interface RecordingFactArgs extends FactArgs, EvidenceArgs {
     /** The transcript's owner, whose transcript it is. */
     ownerUserId: string;
     transcriptionId: string;
@@ -387,24 +434,25 @@ export async function confirmFactFromRecordingInTx(
         scopeUserId,
         origin: "recording",
     });
-    await tx
-        .insert(knowledgeFactEvidence)
-        .values({
-            userId: scopeUserId,
-            factId,
-            transcriptionId: args.transcriptionId,
-            itemId: recordingId,
-            transcriptRevision: revision,
-            startMs: args.startMs,
-            endMs: args.endMs,
-            speakerLabel,
-            dependsOnSpeaker: speakerLabel !== null,
-            quote: encryptText(quote),
-            confirmedByUserId: args.actorUserId,
-        })
+    const evidence = tx.insert(knowledgeFactEvidence).values({
+        userId: scopeUserId,
+        factId,
+        transcriptionId: args.transcriptionId,
+        itemId: recordingId,
+        transcriptRevision: revision,
+        startMs: args.startMs,
+        endMs: args.endMs,
+        speakerLabel,
+        dependsOnSpeaker: speakerLabel !== null,
+        quote: encryptText(quote),
+        confirmedByUserId: args.actorUserId,
+    });
+    if (args.automatic) {
+        await evidence.onConflictDoNothing();
+    } else {
         // The same words confirmed again: whatever review they were
         // under, a person has just said they support the fact.
-        .onConflictDoUpdate({
+        await evidence.onConflictDoUpdate({
             target: [
                 knowledgeFactEvidence.factId,
                 knowledgeFactEvidence.transcriptionId,
@@ -421,10 +469,11 @@ export async function confirmFactFromRecordingInTx(
                 confirmedAt: new Date(),
             },
         });
+    }
     return factId;
 }
 
-export interface MailFactArgs extends FactArgs {
+export interface MailFactArgs extends FactArgs, EvidenceArgs {
     /** The mail's owner, whose content it is. */
     ownerUserId: string;
     itemId: string;
@@ -504,26 +553,27 @@ export async function confirmFactFromMailInTx(
         scopeUserId,
         origin: "mail",
     });
-    await tx
-        .insert(knowledgeFactEvidence)
-        .values({
-            userId: scopeUserId,
-            factId,
-            transcriptionId: null,
-            itemId: args.itemId,
-            transcriptRevision: args.revision,
-            startMs: null,
-            endMs: null,
-            segmentIndex: args.text.segmentIndex,
-            charStart: args.text.charStart,
-            charEnd: args.text.charEnd,
-            speakerLabel: args.speakerLabel ?? null,
-            dependsOnSpeaker: false,
-            provenance,
-            quote: encryptText(quote),
-            confirmedByUserId: args.actorUserId,
-        })
-        .onConflictDoUpdate({
+    const evidence = tx.insert(knowledgeFactEvidence).values({
+        userId: scopeUserId,
+        factId,
+        transcriptionId: null,
+        itemId: args.itemId,
+        transcriptRevision: args.revision,
+        startMs: null,
+        endMs: null,
+        segmentIndex: args.text.segmentIndex,
+        charStart: args.text.charStart,
+        charEnd: args.text.charEnd,
+        speakerLabel: args.speakerLabel ?? null,
+        dependsOnSpeaker: false,
+        provenance,
+        quote: encryptText(quote),
+        confirmedByUserId: args.actorUserId,
+    });
+    if (args.automatic) {
+        await evidence.onConflictDoNothing();
+    } else {
+        await evidence.onConflictDoUpdate({
             target: [
                 knowledgeFactEvidence.factId,
                 knowledgeFactEvidence.itemId,
@@ -542,6 +592,7 @@ export async function confirmFactFromMailInTx(
                 confirmedAt: new Date(),
             },
         });
+    }
     return factId;
 }
 
