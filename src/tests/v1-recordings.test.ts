@@ -46,6 +46,7 @@ const recording = {
     storageType: "local",
     storagePath: "user-1/rec.mp3",
     storageFilename: null,
+    audioEncryption: null,
     downloadedAt: now,
     plaudVersion: "1",
     timezone: null,

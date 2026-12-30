@@ -98,14 +98,14 @@ the active backend.
 
 ## Encryption at the storage layer
 
-Chatterbox encrypts new recording audio itself before it reaches the bucket
-(`AUDIO_ENCRYPTION`, on by default). Audio stored earlier, transcript and
+Chatterbox encrypts recording audio itself before it reaches the bucket, and
+converts audio stored earlier (`AUDIO_ENCRYPTION`, on by default). Transcript and
 summary files and backups are not covered, so **bucket-level server-side
 encryption** (SSE-S3, SSE-KMS, or the equivalent on your provider) is still
 worth turning on.
 
 In a bucket with versioning, an object that is replaced leaves its older,
-unencrypted version behind. Add a lifecycle rule that expires noncurrent
+unencrypted version behind. That includes audio the conversion replaces. Add a lifecycle rule that expires noncurrent
 versions if you do not want to keep them. Audio is uploaded in parts, so also add
 a rule that aborts incomplete multipart uploads: a process killed during an upload
 leaves its parts behind, and providers bill for them.

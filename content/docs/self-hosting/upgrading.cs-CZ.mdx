@@ -184,18 +184,38 @@ dokud je nikdo nezačne používat.
 
 ### Šifrovaný zvuk nahrávek
 
-Vydání novější než 2026.46 šifrují nový zvuk nahrávek v úložišti. Nic se nemusí
-nastavovat. Před aktualizací:
+Vydání novější než 2026.46 šifrují zvuk nahrávek v úložišti: nový při zápisu
+a **dříve uložený na pozadí po prvním startu**. Nic se nemusí nastavovat. Před
+aktualizací:
 
-- **Zazálohujte `ENCRYPTION_KEY` odděleně od dat.** Bez něj nový zvuk nejde obnovit.
+- **Zazálohujte úložiště zvuku.** Převod přepíše všechny uložené nahrávky. Každou
+  šifrovanou kopii ověří, než jí nahradí původní soubor.
+- **Zazálohujte `ENCRYPTION_KEY` odděleně od dat.** Bez něj šifrovaný zvuk nejde
+  obnovit.
+- **Nechte volné místo pro největší nahrávku.** Šifrovaná kopie chvíli leží vedle
+  původního souboru.
+- **Pokud nechcete nic převádět, nastavte před prvním startem `AUDIO_ENCRYPTION=new`.**
+  Šifrovat se pak bude jen nový zvuk. Na `all` můžete přejít později.
 - **Pokud více procesů aplikace sdílí jedno úložiště, aktualizujte ve dvou krocích.**
   Nejprve na všech spusťte vydání 2026.45 nebo novější. Starší proces by zašifrovaný
   soubor poslal jako poškozený zvuk.
-- **Po uložení nového zvuku se nevracejte pod verzi 2026.45.** Starší vydání ho
+- **Po uložení šifrovaného zvuku se nevracejte pod verzi 2026.45.** Při hodnotě `all`
+  je to už pár minut po prvním startu. Starší vydání ho
   nepřehrají, do záloh uloží nečitelný zvuk a smažou nahrané video, jehož převod
   selže. Pokud se vrátit musíte, nechte nejdřív doběhnout převody a nahrávání
   z rozšíření a do další aktualizace nedělejte zálohy. Uložený zvuk se potom zase
-  přehraje.
+  přehraje. Co vydání 2026.45 nebo 2026.46 zapíše přes převedenou nahrávku, zůstane
+  nešifrované.
+
+Převod po restartu pokračuje. Pozastaví se, když se vytváří záloha nebo se
+přejmenovávají soubory daného člověka; pokud restart přerušil zálohu, může pauza trvat
+až tři a půl hodiny. Řádky `[audio-encryption]` v logu uvádějí důvod pauzy a na konci
+říkají, kolik nahrávek se převedlo, kolik jich mělo
+chybějící nebo nečitelný soubor a u kolika převod selhal. Takové soubory zůstanou, jak
+jsou, a převod je zkusí znovu každých pár hodin a při dalším startu. Migrace (0177) přidává jeden prázdný sloupec `recordings.audio_encryption`.
+V kontejneru s verzováním zůstanou nešifrované verze, dokud je neodstraní
+[pravidlo životního cyklu](storage-s3#encryption-at-the-storage-layer). Nešifrovaný
+zvuk obsahují i dříve pořízené zálohy složky úložiště.
 
 S `AUDIO_ENCRYPTION=off` zůstane nový zvuk nešifrovaný. Už zašifrované soubory tím
 nedešifrujete. S `docker-compose.yml` ze staršího vydání nestačí nastavit hodnotu

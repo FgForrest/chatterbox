@@ -21,6 +21,7 @@ import { agendaSuggestionsJobHandler } from "@/lib/meetings/suggestions-job";
 import { pipelineActionJobHandler } from "@/lib/pipeline/action-job";
 import { pipelineAdvanceJobHandler } from "@/lib/pipeline/advance-job";
 import { recordingSessionFinalizeJobHandler } from "@/lib/recording-sessions/finalize-job-handler";
+import { audioEncryptionJobHandler } from "@/lib/recordings/audio-encryption-job-handler";
 import { recordingCutJobHandler } from "@/lib/recordings/cut-job-handler";
 import {
     storageReconciliationJobHandler,
@@ -46,6 +47,7 @@ export function registerJobHandlers(): void {
     registerJobHandler(videoExtractionJobHandler);
     registerJobHandler(storageReconciliationScanJobHandler);
     registerJobHandler(storageReconciliationJobHandler);
+    registerJobHandler(audioEncryptionJobHandler);
     registerJobHandler(exportPlanJobHandler);
     registerJobHandler(exportMaterializeJobHandler);
     registerJobHandler(exportReconcileJobHandler);

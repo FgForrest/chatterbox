@@ -6,6 +6,7 @@ import {
     copyFile,
     mkdir,
     open,
+    readdir,
     readFile,
     rename,
     rm,
@@ -28,6 +29,23 @@ import type {
 } from "./types";
 
 const READ_CHUNK_SIZE = 64 * 1024;
+const UNFINISHED_WRITE =
+    /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+
+async function flush(path: string): Promise<void> {
+    const handle = await open(path, "r");
+    try {
+        await handle.sync();
+    } finally {
+        await handle.close();
+    }
+}
+
+async function keepMode(from: string, to: string): Promise<void> {
+    const previous = await stat(from).catch(() => null);
+    // Best effort: some network mounts refuse chmod.
+    if (previous) await chmod(to, previous.mode & 0o7777).catch(() => {});
+}
 
 function versionOf(stats: BigIntStats): string {
     return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
@@ -102,10 +120,7 @@ export class LocalStorage implements StorageProvider {
         const temporary = join(dirname(filePath), `.${randomUUID()}.tmp`);
         try {
             await write(temporary);
-            const previous = await stat(filePath).catch(() => null);
-            // Best effort: some network mounts refuse chmod.
-            if (previous)
-                await chmod(temporary, previous.mode & 0o7777).catch(() => {});
+            await keepMode(filePath, temporary);
             await rename(temporary, filePath);
         } catch (error) {
             await rm(temporary, { force: true }).catch(() => {});
@@ -322,6 +337,53 @@ export class LocalStorage implements StorageProvider {
                 `Failed to copy file in local storage: ${error instanceof Error ? error.message : String(error)}`,
             );
         }
+    }
+
+    async moveFile(sourceKey: string, destinationKey: string): Promise<void> {
+        const sourcePath = this.getFilePath(sourceKey);
+        const destinationPath = this.getFilePath(destinationKey);
+        try {
+            await mkdir(dirname(destinationPath), { recursive: true });
+            await keepMode(destinationPath, sourcePath);
+            // On disk before it replaces the only other copy.
+            await flush(sourcePath);
+            await rename(sourcePath, destinationPath);
+            // Best effort: some file systems refuse to flush a directory.
+            await flush(dirname(destinationPath)).catch(() => {});
+        } catch (error) {
+            throw new Error(
+                `Failed to move file in local storage: ${error instanceof Error ? error.message : String(error)}`,
+            );
+        }
+    }
+
+    async flushFile(key: string): Promise<void> {
+        await flush(this.getFilePath(key));
+    }
+
+    async sweepUnfinishedWrites(olderThan: Date): Promise<number> {
+        let removed = 0;
+        const directories = [this.baseDir];
+        for (
+            let directory = directories.pop();
+            directory !== undefined;
+            directory = directories.pop()
+        ) {
+            const entries = await readdir(directory, {
+                withFileTypes: true,
+            }).catch(() => []);
+            for (const entry of entries) {
+                const path = join(directory, entry.name);
+                if (entry.isDirectory()) directories.push(path);
+                if (!entry.isFile() || !UNFINISHED_WRITE.test(entry.name))
+                    continue;
+                const file = await stat(path).catch(() => null);
+                if (!file || file.mtime >= olderThan) continue;
+                await rm(path, { force: true });
+                removed++;
+            }
+        }
+        return removed;
     }
 
     async getSignedUrl(key: string, expiresIn: number): Promise<string> {

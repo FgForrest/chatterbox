@@ -14,6 +14,7 @@ import {
     pgTable,
     primaryKey,
     real,
+    smallint,
     text,
     timestamp,
     unique,
@@ -770,6 +771,10 @@ export const recordings = pgTable(
         // Reserved readable basename for the audio and its sidecars. Null on
         // legacy rows until the startup reconciliation worker allocates one.
         storageFilename: text("storage_filename"),
+        // 1 once the stored audio is known to be in the segmented encrypted
+        // format; null when nobody has looked since its bytes or key last
+        // changed. A hint for the conversion only: reads go by the header.
+        audioEncryption: smallint("audio_encryption"),
         downloadedAt: timestamp("downloaded_at"),
         // Version from Plaud API (for detecting updates)
         plaudVersion: varchar("plaud_version", { length: 50 }).notNull(),

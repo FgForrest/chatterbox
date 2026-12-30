@@ -276,6 +276,7 @@ export async function commitRecordingCut(
             ...(audio
                 ? {
                       storagePath: audio.storagePath,
+                      audioEncryption: null,
                       storageFilename: recording.storageFilename ?? null,
                       filesize: audio.filesize,
                       fileMd5: md5,

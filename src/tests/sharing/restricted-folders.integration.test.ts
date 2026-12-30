@@ -200,6 +200,7 @@ import {
 import { isRecordingShared, sharedItemCondition } from "@/lib/sharing/shared";
 import { metricIndex } from "@/lib/statistics/data";
 import * as storageProviders from "@/lib/storage/factory";
+import type { MediaStorage } from "@/lib/storage/media-storage";
 import type { StorageProvider } from "@/lib/storage/types";
 import { taskClosable, taskEditable, taskViewer } from "@/lib/tasks/access";
 import { countNewTasks, listCallerTasks } from "@/lib/tasks/tasks";
@@ -3691,7 +3692,7 @@ suite("restricted Organization folders (PostgreSQL)", () => {
         });
         const storageSpy = vi
             .spyOn(storageProviders, "createMediaStorage")
-            .mockReturnValue(storage);
+            .mockReturnValue(storage as unknown as MediaStorage);
         const createProvider = exportProviders.createExportProvider;
         const providerSpy = vi
             .spyOn(exportProviders, "createExportProvider")

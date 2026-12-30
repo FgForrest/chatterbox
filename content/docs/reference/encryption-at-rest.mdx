@@ -41,8 +41,13 @@ its own random key, wrapped under `ENCRYPTION_KEY` and kept in the file's header
 The file is encrypted in 64 KiB segments, so the player can still seek, and
 playback of a changed, shortened or reordered file stops at the damaged place.
 
-- **Audio stored earlier stays unencrypted for now.** Chatterbox reads both forms.
-  A later release will convert it under `all`; under `new` it stays as it is.
+- **Audio stored earlier is converted under `all`.** At start and every few
+  hours Chatterbox looks for recordings not known to be encrypted and converts them in the
+  background, one at a time. It writes an encrypted copy, reads it back, compares
+  it, and only then replaces the original. Recordings stay playable; with local
+  storage, a playback or download running at that very moment can stop and has to be
+  started again.
+  Under `new`, audio stored earlier stays as it is.
 - **Files in the storage folder keep their names but do not play directly.** Play
   or download them in Chatterbox, or use a folder export or a backup.
 - **`off` stops encrypting new files.** Files already encrypted stay so and
@@ -58,8 +63,8 @@ Out of scope for this layer:
   `.logical_path`, and in the `logical_path` fields of
   `folder_export_materializations`, `filesystem_export_nodes`, and
   `drive_export_nodes`.
-- **Audio stored before audio encryption, transcript and summary files, folder
-  exports and backups.** These are not encrypted. Someone with read access to the
+- **Transcript and summary files, folder exports, backups, and audio kept in
+  plaintext by `new` or `off`.** These are not encrypted. Someone with read access to the
   storage or export target can read the names and the files there, including
   exported mail. Raw mail in primary storage is encrypted and uses an ID-based key.
 - **Temporary files.** Cutting, joining recorder chunks, converting video, and

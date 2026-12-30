@@ -459,6 +459,7 @@ async function processRecording(
             fileMd5: plaudRecording.file_md5,
             storageType: env.DEFAULT_STORAGE_TYPE,
             storagePath: storageKey,
+            audioEncryption: null,
             waveformPeaks,
             downloadedAt: new Date(),
             plaudVersion: versionKey,

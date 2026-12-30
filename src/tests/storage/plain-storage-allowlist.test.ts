@@ -49,6 +49,10 @@ const PLAIN_STORAGE_USES: Record<string, { references: number; why: string }> =
             references: 1,
             why: "deletes the screenshots and recorder chunks queued in storage_deletions; a delete is the same in both stores",
         },
+        "src/lib/storage/unfinished-writes.ts": {
+            references: 1,
+            why: "removes temporary files of interrupted writes; reads no object",
+        },
     };
 
 /** Every module that uses `createMediaStorage()` and how often; each reads, writes or deletes recording media. */
@@ -60,6 +64,7 @@ const MEDIA_STORAGE_USES: Record<string, number> = {
     "src/lib/export/worker.ts": 1,
     "src/lib/folder-exports/execution.ts": 1,
     "src/lib/recording-sessions/finalize-job-handler.ts": 2,
+    "src/lib/recordings/audio-encryption-job-handler.ts": 1,
     "src/lib/recordings/audio-stream.ts": 1,
     "src/lib/recordings/cut-job-handler.ts": 1,
     "src/lib/recordings/erase.ts": 2,

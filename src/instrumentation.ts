@@ -29,6 +29,9 @@ type StorageReconciliationModule = {
     startStorageReconciliationSeeder: () => void;
 };
 
+type AudioEncryptionModule = { startAudioEncryptionSeeder: () => void };
+type UnfinishedWritesModule = { startUnfinishedWriteSweep: () => void };
+
 type FolderExportModule = {
     startFolderExportSeeder: () => void;
 };
@@ -158,6 +161,15 @@ export async function register() {
     const { startStorageReconciliationSeeder } =
         require("./lib/recordings/storage-reconciliation-job") as StorageReconciliationModule;
     startStorageReconciliationSeeder();
+
+    // Encrypts the audio stored before encryption, in the background.
+    const { startAudioEncryptionSeeder } =
+        require("./lib/recordings/audio-encryption-job") as AudioEncryptionModule;
+    startAudioEncryptionSeeder();
+
+    const { startUnfinishedWriteSweep } =
+        require("./lib/storage/unfinished-writes") as UnfinishedWritesModule;
+    startUnfinishedWriteSweep();
 
     const { startFolderExportSeeder } =
         require("./lib/folder-exports/jobs") as FolderExportModule;

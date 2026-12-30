@@ -497,6 +497,11 @@ export class S3Storage implements StorageProvider {
         }
     }
 
+    async moveFile(sourceKey: string, destinationKey: string): Promise<void> {
+        await this.copyFile(sourceKey, destinationKey);
+        await this.deleteFile(sourceKey);
+    }
+
     async getSignedUrl(key: string, expiresIn: number): Promise<string> {
         try {
             const command = new GetObjectCommand({
