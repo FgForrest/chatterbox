@@ -44,7 +44,7 @@ function createBackend(): StorageProvider {
  * `AUDIO_ENCRYPTION=off`, and reads it and plaintext alike in every mode; it
  * never hands out a direct object URL.
  */
-export function createMediaStorage(): StorageProvider {
+export function createMediaStorage(): MediaStorage {
     return new MediaStorage(createBackend(), {
         encryptWrites: env.AUDIO_ENCRYPTION !== "off",
         masterKey: () => getEncryptionKey(),

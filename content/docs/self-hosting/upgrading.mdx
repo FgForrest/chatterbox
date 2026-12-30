@@ -177,19 +177,35 @@ empty until someone uses it.
 
 ### Encrypted recording audio
 
-Releases after 2026.46 encrypt new recording audio in storage. Nothing has
-to be set. Before you upgrade:
+Releases after 2026.46 encrypt recording audio in storage: new audio when it is
+written, and **audio stored earlier in the background after the first start**.
+Nothing has to be set. Before you upgrade:
 
-- **Back up `ENCRYPTION_KEY` apart from the data.** Without it, new audio cannot be
-  recovered.
+- **Back up the audio storage.** The conversion rewrites every stored recording.
+  It checks each encrypted copy before it replaces the original.
+- **Back up `ENCRYPTION_KEY` apart from the data.** Without it, no encrypted audio
+  can be recovered.
+- **Leave free space for the largest recording.** The encrypted copy exists beside
+  the original for a moment.
+- **To convert nothing, set `AUDIO_ENCRYPTION=new` before the first start.** Only new
+  audio is encrypted then. You can switch to `all` later.
 - **Upgrade in two steps if several app processes share one storage.** Run release
   2026.45 or later in all of them first. An older process would serve an encrypted
   file as broken audio.
-- **Do not roll back below 2026.45** once new audio has been stored. Older releases
-  cannot play it, put unreadable audio into backups and delete an uploaded video
+- **Do not roll back below 2026.45** once encrypted audio has been stored, which
+  under `all` is minutes after the first start. Older releases cannot play it, put unreadable audio into backups and delete an uploaded video
   whose conversion failed. If you must roll back, first let running conversions and
   recorder uploads finish, and make no backups until you upgrade again. Audio
-  already stored plays again then.
+  already stored plays again then. What 2026.45 or 2026.46 writes over a converted
+  recording stays unencrypted.
+
+The conversion pauses while a backup is being made and goes on after a restart.
+Lines starting with `[audio-encryption]` in the log say how many recordings were
+converted, how many had a missing or unreadable file, and how many failed. None of
+those is changed; they are tried again every few hours and at the next start. The migration (0177) adds one empty column,
+`recordings.audio_encryption`. In a bucket with versioning the unencrypted versions
+stay until a [lifecycle rule](storage-s3#encryption-at-the-storage-layer) removes
+them. Backups of the storage folder made earlier also hold unencrypted audio.
 
 `AUDIO_ENCRYPTION=off` keeps new audio unencrypted. It does not decrypt files that
 are already encrypted. With a `docker-compose.yml` from an earlier release, setting

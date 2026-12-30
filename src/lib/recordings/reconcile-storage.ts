@@ -277,7 +277,12 @@ export async function reconcileRecordingStorage(
 
         const [relocated] = await tx
             .update(recordings)
-            .set({ storagePath: expectedStoragePath, updatedAt: new Date() })
+            .set({
+                storagePath: expectedStoragePath,
+                // Copied before the lock: maybe from before a conversion.
+                audioEncryption: null,
+                updatedAt: new Date(),
+            })
             .where(
                 and(
                     recordingCondition,

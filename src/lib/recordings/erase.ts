@@ -1143,6 +1143,7 @@ export async function restoreAudioFromPlaud(
             .update(recordings)
             .set({
                 audioReapedAt: null,
+                audioEncryption: null,
                 downloadedAt: new Date(),
                 filesize: audio.length,
                 fileMd5,

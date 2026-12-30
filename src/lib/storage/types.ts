@@ -78,6 +78,16 @@ export interface StorageProvider {
     ): Promise<string>;
     /** Efficient server-side copy when the backend supports it. */
     copyFile?(sourceKey: string, destinationKey: string): Promise<string>;
+    /**
+     * Replace the destination with the source in one step and remove the source. Until then the
+     * destination keeps its previous content, also after a crash. Never falls back to copying in place.
+     */
+    moveFile?(sourceKey: string, destinationKey: string): Promise<void>;
+    /**
+     * Remove what writes killed before they finished left behind and no other call can name.
+     * Returns how many objects went.
+     */
+    sweepUnfinishedWrites?(olderThan: Date): Promise<number>;
     /** Cheap existence check, used to fail fast with a placeholder instead of starting a stream that will error partway through. */
     exists(key: string): Promise<boolean>;
     getSignedUrl(key: string, expiresIn: number): Promise<string>;

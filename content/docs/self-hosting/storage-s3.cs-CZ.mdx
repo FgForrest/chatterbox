@@ -108,14 +108,14 @@ ještě než přepnete aktivní systém úložiště.
 
 ## Šifrování na úrovni úložiště
 
-Klepna nový zvuk nahrávek šifruje sama, ještě než se dostane do kontejneru
-(`AUDIO_ENCRYPTION`, ve výchozím stavu zapnuto). Netýká se to dříve uloženého
-zvuku, souborů přepisů a shrnutí ani záloh, takže se dál vyplatí zapnout **šifrování
+Klepna zvuk nahrávek šifruje sama, ještě než se dostane do kontejneru, a dříve
+uložený zvuk převede (`AUDIO_ENCRYPTION`, ve výchozím stavu zapnuto). Netýká se to
+souborů přepisů a shrnutí ani záloh, takže se dál vyplatí zapnout **šifrování
 na úrovni kontejneru na straně serveru** (SSE-S3, SSE-KMS nebo ekvivalent
 u vašeho poskytovatele).
 
 V kontejneru s verzováním po nahrazeném objektu zůstává jeho starší, nešifrovaná
-verze. Pokud ji nechcete uchovávat, přidejte pravidlo životního cyklu, které
+verze. Platí to i pro zvuk, který nahradí převod. Pokud ji nechcete uchovávat, přidejte pravidlo životního cyklu, které
 neaktuální verze maže. Zvuk se nahrává po částech, proto přidejte i pravidlo, které
 ruší nedokončená nahrávání po částech (multipart): proces ukončený během nahrávání po
 sobě části nechá a poskytovatelé je účtují.

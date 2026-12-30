@@ -531,7 +531,7 @@ const baseEnvSchema = z.object({
     ENCRYPTION_KEY: z.string().optional(),
     /**
      * Encrypt recording media in storage. `new` encrypts what is written from now on; `all`
-     * also covers media already stored, which no release converts yet; `off` writes plaintext.
+     * also converts recording audio already stored; `off` writes plaintext.
      */
     AUDIO_ENCRYPTION: z.preprocess(
         unsetIfEmpty,

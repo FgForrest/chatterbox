@@ -238,6 +238,7 @@ describeWithDatabase("recording media written encrypted (PostgreSQL)", () => {
         });
         await expectEncrypted(first.storagePath, audio(1));
 
+        await database.db.update(recordings).set({ audioEncryption: 1 });
         plaudServes(2, audio(2));
         expect(await syncRecordingsForUser(OWNER)).toMatchObject({
             updatedRecordings: 1,
@@ -246,6 +247,8 @@ describeWithDatabase("recording media written encrypted (PostgreSQL)", () => {
         const second = await onlyRecording();
         expect(second.storagePath).toBe(first.storagePath);
         expect(second.fileMd5).toBe(md5(audio(2)));
+        // Written anew, maybe under another setting: to be looked at again.
+        expect(second.audioEncryption).toBeNull();
         await expectEncrypted(second.storagePath, audio(2));
     });
 
@@ -266,12 +269,14 @@ describeWithDatabase("recording media written encrypted (PostgreSQL)", () => {
             storagePath: `${OWNER}/Weekly-review.mp3`,
             downloadedAt: new Date(0),
             audioReapedAt: new Date(),
+            audioEncryption: 1,
             plaudVersion: "5",
         });
         plaudServes(5, content);
         await restoreAudioFromPlaud(OWNER, "restored");
         expect(await onlyRecording()).toMatchObject({
             audioReapedAt: null,
+            audioEncryption: null,
             filesize: content.length,
         });
         await expectEncrypted(`${OWNER}/Weekly-review.mp3`, content);

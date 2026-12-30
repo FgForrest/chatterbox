@@ -23,7 +23,7 @@ Pre-existing encryption (unchanged):
 
 Out of scope for this layer:
 
-- **Audio written before audio encryption, or with `AUDIO_ENCRYPTION=off`.** New audio in storage (local FS / S3) is encrypted in segments under a per-file key wrapped with `ENCRYPTION_KEY`; what is covered and what is not is in [the reference page](../content/docs/reference/encryption-at-rest.mdx).
+- **Audio left in plaintext by `AUDIO_ENCRYPTION=new` or `off`.** Recording audio in storage (local FS / S3) is by default encrypted in segments under a per-file key wrapped with `ENCRYPTION_KEY`; what is covered and what is not is in [the reference page](../content/docs/reference/encryption-at-rest.mdx).
 - **Search.** No full-text search on transcripts is implemented today, so encrypting `text` causes no regression. If search lands later, it will need a tokenized HMAC index — not this PR.
 
 ## What this protects against
