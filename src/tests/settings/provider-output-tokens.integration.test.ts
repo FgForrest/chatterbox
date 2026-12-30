@@ -244,6 +244,56 @@ withDatabase("provider output limits with PostgreSQL and archives", () => {
         expect(row?.maxOutputTokens).toBeNull();
     });
 
+    it.each([
+        "personal",
+        "organization",
+    ] as const)("keeps images off for a new %s provider until someone turns them on", async (scope) => {
+        actor.id = "manager";
+        const owner = scope === "personal" ? "manager" : "org-user";
+        const create =
+            scope === "personal" ? createPersonal : createOrganization;
+        const update =
+            scope === "personal" ? updatePersonal : updateOrganization;
+        const list = scope === "personal" ? listPersonal : listOrganization;
+        const { provider } = await (
+            await create(
+                request("POST", {
+                    provider: "Codex",
+                    apiKey: "test-secret",
+                    defaultModel: `${scope}-images`,
+                }),
+            )
+        ).json();
+        const context = {
+            params: Promise.resolve({ id: provider.id as string }),
+        };
+        const readsImages = async () =>
+            (await (await list(request("GET"))).json()).providers.find(
+                ({ id }: { id: string }) => id === provider.id,
+            ).readsImages;
+        expect(await readsImages()).toBe(false);
+        for (const body of [
+            { readsImages: true },
+            { defaultModel: `${scope}-images-2` },
+        ])
+            expect((await update(request("PUT", body), context)).status).toBe(
+                200,
+            );
+        expect(await readsImages()).toBe(true);
+        expect(
+            await archiveProviders(
+                scope === "personal"
+                    ? { kind: "personal", userId: owner }
+                    : { kind: "organization", orgUserId: owner },
+            ),
+        ).toContainEqual(
+            expect.objectContaining({
+                model: `${scope}-images-2`,
+                readsImages: true,
+            }),
+        );
+    });
+
     it("keeps other users' personal settings out of updates and archives", async () => {
         await database.db.insert(apiCredentials).values({
             id: "other-card",

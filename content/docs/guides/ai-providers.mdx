@@ -164,6 +164,20 @@ suggest a match, completion, changed deadline, drop, or reassignment. Only
 tasks visible in that processing scope are sent. They go to the provider
 selected by the profile used for the summary.
 
+For a recording with [meeting screenshots](../user-guide/transcripts#meeting-screenshots),
+the transcript in a summary request also says when each one was taken. The
+pictures themselves go only to a provider with **The model reads images** turned
+on in **Settings → Providers**. It is off until you turn it on, and it
+applies to every summary that runs on that provider. One request carries at most
+20 screenshots, up to 12 MB together; with more, Chatterbox picks them evenly over the
+recording. A summary with several passes sends them in the first pass only. If
+the provider refuses the pictures or fails on them, the summary is made without them.
+Transcription, titles, topics and Learn never send screenshots.
+
+Claude Code and Codex do not offer the switch yet, because their bridge drops
+pictures. Leave it off also for a **Custom** provider that points at the bridge:
+the model could describe screenshots it never got.
+
 The trust boundary is the provider you picked.
 Chatterbox's at-rest encryption protects the database, not the network
 hop to your AI provider — see

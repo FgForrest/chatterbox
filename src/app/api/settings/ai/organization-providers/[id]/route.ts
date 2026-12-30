@@ -27,6 +27,7 @@ const updateSchema = z
         baseUrl: z.string().nullable().optional(),
         defaultModel: z.string().max(100).nullable().optional(),
         maxOutputTokens: providerMaxOutputTokensSchema,
+        readsImages: z.boolean().optional(),
         disabled: z.boolean().optional(),
         inputUsdPerMillion: z.unknown().optional(),
         outputUsdPerMillion: z.unknown().optional(),
@@ -123,6 +124,9 @@ export const PUT = apiHandler<IdContext>(async (request, routeContext) => {
             : {}),
         ...(body.maxOutputTokens !== undefined
             ? { maxOutputTokens: body.maxOutputTokens }
+            : {}),
+        ...(body.readsImages !== undefined
+            ? { readsImages: body.readsImages }
             : {}),
         ...(body.disabled !== undefined ? { disabled: body.disabled } : {}),
         ...(hasRates ? { rates: parseProviderRates(body) } : {}),

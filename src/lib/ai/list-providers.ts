@@ -10,6 +10,7 @@ export interface ProviderListItem {
     baseUrl: string | null;
     defaultModel: string | null;
     maxOutputTokens?: number | null;
+    readsImages?: boolean;
     isDefaultTranscription: boolean;
     isDefaultEnhancement: boolean;
     isDefaultAgenda?: boolean;
@@ -50,6 +51,7 @@ export async function listUserProviders(
             baseUrl: apiCredentials.baseUrl,
             defaultModel: apiCredentials.defaultModel,
             maxOutputTokens: apiCredentials.maxOutputTokens,
+            readsImages: apiCredentials.readsImages,
             inputUsdPerMillion: apiCredentials.inputUsdPerMillion,
             outputUsdPerMillion: apiCredentials.outputUsdPerMillion,
             audioUsdPerHour: apiCredentials.audioUsdPerHour,

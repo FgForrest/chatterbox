@@ -168,6 +168,20 @@ může navrhnout shodu, dokončení, změnu termínu, zrušení nebo předání.
 se pouze úkoly viditelné v daném rozsahu zpracování, a to poskytovateli
 zvolenému profilem použitým pro shrnutí.
 
+U nahrávky se [snímky obrazovky](../user-guide/transcripts#meeting-screenshots)
+přepis v požadavku na shrnutí uvádí i to, kdy který snímek vznikl. Samotné snímky dostane
+jen poskytovatel, u kterého je v **Nastavení → Poskytovatelé** zapnuto **Model
+čte obrázky**. Volba je vypnutá, dokud ji nezapnete, a platí pro všechna
+shrnutí, která u tohoto poskytovatele běží. Jeden požadavek nese nejvýše 20
+snímků, dohromady do 12 MB; když jich je víc, Klepna je vybere rovnoměrně z celé
+nahrávky. Shrnutí s více průchody je pošle jen v prvním. Pokud poskytovatel
+obrázky odmítne nebo na nich selže, shrnutí vznikne bez nich. Přepis zvuku, názvy, témata a
+Učení snímky nikdy neposílají.
+
+Claude Code a Codex volbu zatím nenabízejí, protože jejich můstek obrázky zahazuje.
+Nechte ji vypnutou i u poskytovatele **Custom**, který na můstek míří: model by mohl
+popisovat snímky, které nedostal.
+
 Hraniční bod důvěry je právě vámi zvolený poskytovatel.
 Šifrování uložených dat u aplikace Klepna chrání databázi, nikoliv síťový přenos
 směrem k AI poskytovateli — viz

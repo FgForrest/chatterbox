@@ -4,6 +4,7 @@ import { audioItemColumns, recordingItemJoin } from "@/db/items";
 import { chatterItems, recordings, userSettings, users } from "@/db/schema";
 import { CONTENT_IS_DATA_DIRECTIVE } from "@/lib/ai/content-directive";
 import { isPresetId, resolveTemplate } from "@/lib/ai/prompt-templates";
+import { dropsImages } from "@/lib/ai/provider-presets";
 import {
     getAiOutputLanguageDirective,
     localizedSummaryPrompt,
@@ -71,7 +72,17 @@ import { generateMailSummary } from "./generate-mail-summary";
 import type { MultiPassProgress } from "./multi-pass";
 import { resolveMultiPass } from "./multi-pass-resolution";
 import { readPlaudActionItems } from "./read-summary";
+import {
+    keepAllowedScreenshots,
+    markScreenshots,
+    SCREENSHOT_REVISION_DIRECTIVE,
+    unmarkQuotes,
+} from "./screenshot-prompt";
 import { runSummary, summaryModelFor } from "./summary-model";
+import {
+    listSummaryScreenshots,
+    readSummaryPictures,
+} from "./summary-screenshots";
 
 export interface SummaryTranscriptReading {
     transcript: NonNullable<
@@ -297,7 +308,16 @@ export async function generateSummaryForRecording(
     }
 
     const input = opts.reading?.input ?? (await modelInput(transcription));
-    const transcriptText = input.text;
+    const screenshots = await listSummaryScreenshots(
+        recordingId,
+        ctx.ownerUserId,
+    );
+    const transcriptText = markScreenshots(
+        input.text,
+        input.turns,
+        screenshots,
+        input.toHeard,
+    );
     const agenda = await loadRecordingAgenda(ctx.actorUserId, recordingId, {
         organizationOnly: orgView,
     });
@@ -495,7 +515,12 @@ export async function generateSummaryForRecording(
                   opts.reviseWithRemarks === true,
                   true,
               )
-            : { text: "", count: 0, fingerprint: undefined };
+            : {
+                  text: "",
+                  count: 0,
+                  fingerprint: undefined,
+                  screenshots: new Set<number>(),
+              };
     const prompt = [
         corrections.text,
         localizedTemplate.replaceAll("{transcription}", () => transcriptText),
@@ -519,6 +544,7 @@ export async function generateSummaryForRecording(
         SUMMARY_SPEAKER_DIRECTIVE,
         tasksEnabled ? SUMMARY_TASKS_DIRECTIVE : "",
         agenda ? SUMMARY_AGENDA_DIRECTIVE : "",
+        corrections.screenshots.size > 0 ? SCREENSHOT_REVISION_DIRECTIVE : "",
         languageDirective,
     ]
         .filter(Boolean)
@@ -535,7 +561,15 @@ export async function generateSummaryForRecording(
         trigger: opts.trigger,
     });
     await opts.admit?.();
-    const { payload, multiPass } = await runSummary({
+    const pictures =
+        credentials.readsImages && !dropsImages(credentials.provider)
+            ? await readSummaryPictures(ctx.ownerUserId, screenshots)
+            : [];
+    const {
+        payload: reply,
+        multiPass,
+        picturesRead,
+    } = await runSummary({
         model: summaryModel,
         usage: {
             itemId: recordingId,
@@ -545,6 +579,7 @@ export async function generateSummaryForRecording(
         },
         systemContent,
         prompt,
+        ...(screenshots.length > 0 ? { screenshots: { pictures } } : {}),
         mergeContext: corrections.text,
         mergeSystem: (mergePrompt) =>
             [
@@ -564,6 +599,12 @@ export async function generateSummaryForRecording(
         agendaPointIds: agenda?.points.map((point) => point.id),
     });
 
+    const payload = keepAllowedScreenshots(unmarkQuotes(reply), {
+        offered: new Set(
+            picturesRead ? pictures.map(({ ordinal }) => ordinal) : [],
+        ),
+        existing: corrections.screenshots,
+    });
     const { summary, keyPoints, actionItems } = payload;
     const speakerNumberOffset = inferSummarySpeakerNumberOffset(
         [summary, ...keyPoints, ...actionItems].join("\n"),

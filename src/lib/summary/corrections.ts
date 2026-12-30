@@ -9,6 +9,7 @@ import {
     inferSummarySpeakerNumberOffset,
     storedSummarySpeakerNumberOffset,
 } from "@/lib/knowledge/speaker-references";
+import { summaryScreenshotOrdinals } from "@/lib/recordings/screenshot-references";
 import { readTranscriptTurns } from "@/lib/transcription/read-turns";
 import { summaryRemarksFingerprint } from "./remarks-fingerprint";
 
@@ -150,6 +151,10 @@ export async function summaryCorrectionsContext(
     return {
         text,
         count: remarks.length,
+        screenshots: summaryScreenshotOrdinals(
+            current?.summary ?? null,
+            current?.keyPoints ?? [],
+        ),
         fingerprint: summaryRemarksFingerprint(remarks),
     };
 }

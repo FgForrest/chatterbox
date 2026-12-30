@@ -95,6 +95,7 @@ export function ProviderFormDialog({
     const [baseUrl, setBaseUrl] = useState("");
     const [defaultModel, setDefaultModel] = useState("");
     const [maxOutputTokens, setMaxOutputTokens] = useState("");
+    const [readsImages, setReadsImages] = useState(false);
     const [isDefaultTranscription, setIsDefaultTranscription] = useState(false);
     const [isDefaultEnhancement, setIsDefaultEnhancement] = useState(false);
     const [isDefaultLearn, setIsDefaultLearn] = useState(false);
@@ -114,6 +115,7 @@ export function ProviderFormDialog({
             setBaseUrl("");
             setDefaultModel("");
             setMaxOutputTokens("");
+            setReadsImages(false);
             setIsDefaultTranscription(false);
             setIsDefaultEnhancement(false);
             setIsDefaultLearn(false);
@@ -129,6 +131,7 @@ export function ProviderFormDialog({
         setBaseUrl(source?.baseUrl ?? "");
         setDefaultModel(source?.defaultModel ?? "");
         setMaxOutputTokens(source?.maxOutputTokens?.toString() ?? "");
+        setReadsImages(source?.readsImages === true);
         setIsDefaultTranscription(
             editing && source?.isDefaultTranscription === true,
         );
@@ -146,6 +149,8 @@ export function ProviderFormDialog({
     const selectedPreset = findPreset(provider);
     const transcriptionOnly = selectedPreset?.transcriptionOnly === true;
     const enhancementOnly = selectedPreset?.enhancementOnly === true;
+    const canReadImages =
+        !transcriptionOnly && selectedPreset?.dropsImages !== true;
 
     const changeProvider = (value: string) => {
         setProvider(value);
@@ -206,6 +211,7 @@ export function ProviderFormDialog({
             maxOutputTokens: maxOutputTokens.trim()
                 ? Number(maxOutputTokens)
                 : null,
+            readsImages: readsImages && canReadImages,
         };
         if (mode === "add") body.provider = provider;
         if (duplicating && source) {
@@ -431,6 +437,30 @@ export function ProviderFormDialog({
                             >
                                 {i18n(
                                     "Limits AI answers (summaries, titles, chapters and Learn), never transcription. Set this if your model requires an output limit; leave empty for no provider cap.",
+                                )}
+                            </p>
+                        </div>
+                    )}
+                    {canReadImages && (
+                        <div className="space-y-1">
+                            <label className="flex cursor-pointer items-center gap-2 text-sm">
+                                <input
+                                    type="checkbox"
+                                    checked={readsImages}
+                                    disabled={saving}
+                                    aria-describedby={`${scope}-provider-reads-images-help`}
+                                    onChange={(event) =>
+                                        setReadsImages(event.target.checked)
+                                    }
+                                />
+                                <span>{i18n("The model reads images")}</span>
+                            </label>
+                            <p
+                                id={`${scope}-provider-reads-images-help`}
+                                className="text-xs text-muted-foreground"
+                            >
+                                {i18n(
+                                    "Summaries then send the model the meeting screenshots, and it can put the important ones in the summary. Pictures raise the price of a summary. Without this, the model only learns when a screenshot was taken.",
                                 )}
                             </p>
                         </div>

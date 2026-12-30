@@ -32,6 +32,7 @@ function credential(defaultModel: string | null) {
         baseUrl: "https://example.com/v1",
         defaultModel,
         maxOutputTokens: null,
+        readsImages: false,
         isDefaultTranscription: false,
         isDefaultEnhancement: false,
         isDefaultLearn: false,

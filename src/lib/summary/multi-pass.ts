@@ -147,8 +147,10 @@ export interface MultiPassProgress {
 export interface RunMultiPassOptions {
     /** Clamped by the caller via `clampRounds`. */
     rounds: number;
-    /** Runs one summary pass, resolving with the model's raw reply. */
-    runPass: () => Promise<string>;
+    /** Runs the summary pass of this index, resolving with the model's raw reply. */
+    runPass: (index: number) => Promise<string>;
+    /** Corrects a parsed pass before it is merged or shown on its own. */
+    reviewPass?: (payload: SummaryPayload, index: number) => SummaryPayload;
     /** Runs the merge, resolving with the model's raw reply. */
     runMerge: (mergeInput: string, mergePrompt: string) => Promise<string>;
     /** Defaults to `DEFAULT_MERGE_PROMPT` when blank. */
@@ -315,8 +317,8 @@ export async function runMultiPassSummary(
     // All passes start together; progress is reported as each settles, so the
     // UI ticks on real completions rather than on a timer.
     const settled = await Promise.allSettled(
-        Array.from({ length: rounds }, () =>
-            runPass().finally(() => {
+        Array.from({ length: rounds }, (_, index) =>
+            runPass(index).finally(() => {
                 completed += 1;
                 onProgress?.({
                     phase: "passes",
@@ -342,9 +344,13 @@ export async function runMultiPassSummary(
 
     // Index-aligned with `settled` so each reply is parsed once and a rejected
     // pass still occupies its slot, instead of going missing from the list.
-    const parsedByIndex = settled.map((outcome) =>
+    const reviewPass = options.reviewPass ?? ((payload) => payload);
+    const parsedByIndex = settled.map((outcome, index) =>
         outcome.status === "fulfilled"
-            ? parseSummaryPayload(outcome.value, { tasksEnabled })
+            ? reviewPass(
+                  parseSummaryPayload(outcome.value, { tasksEnabled }),
+                  index,
+              )
             : null,
     );
     const parsed = parsedByIndex.filter(

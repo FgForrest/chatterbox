@@ -138,6 +138,15 @@ on.
 - Once the server has received a screenshot, roll back only to 2026.45 or later,
   which can store, back up and delete screenshots.
 
+### Screenshots in summaries
+
+Releases after 2026.46 can send meeting screenshots to the model that writes the
+summary. Nothing is sent until someone turns on **The model reads images** for a
+provider in **Settings → Providers**. Until then, the model is only told when
+each screenshot was taken. Existing summaries do not change and are not marked as
+outdated. The migration (0178) adds one column, `api_credentials.reads_images`,
+which is off for every existing provider.
+
 ### Almanac proposals over MCP
 
 Releases after 2026.46 change who an AI client connected over

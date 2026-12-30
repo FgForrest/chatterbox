@@ -32,6 +32,8 @@ export interface ProviderPreset {
      * `transcriptionOnly`; the two are mutually exclusive.
      */
     enhancementOnly?: boolean;
+    /** Images in a request get lost on the way, so none may be sent. */
+    dropsImages?: boolean;
 }
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
@@ -172,6 +174,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
         defaultModel: "claude-sonnet-5",
         transcriptionStyle: "whisper",
         enhancementOnly: true,
+        dropsImages: true,
     },
     {
         name: "Codex",
@@ -181,6 +184,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
         defaultModel: "gpt-6-luna",
         transcriptionStyle: "whisper",
         enhancementOnly: true,
+        dropsImages: true,
     },
     {
         name: "Custom",
@@ -234,4 +238,9 @@ export function isTranscriptionOnlyProvider(providerName: string): boolean {
  */
 export function isEnhancementOnlyProvider(providerName: string): boolean {
     return findPreset(providerName)?.enhancementOnly === true;
+}
+
+/** True for providers that answer as if a request had no images: the agent bridge keeps only its text. */
+export function dropsImages(providerName: string): boolean {
+    return findPreset(providerName)?.dropsImages === true;
 }

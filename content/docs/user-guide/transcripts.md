@@ -92,6 +92,11 @@ Chatterbox, so opening it needs access to the recording. A
 itself next to the summary. The description stays readable if the screenshot
 is removed.
 
+If the summary's provider has [**The model reads images**](settings.md#ai-providers)
+turned on, the model gets the screenshots and can add up to five of them to the
+summary this way. Other models only learn when a screenshot was taken and never add
+one. Anyone who can read the summary can see the screenshots in it.
+
 ## Playing from the transcript
 
 ![A highlighted sentence with its play button](images/sentence-playback.png)

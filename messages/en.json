@@ -2822,6 +2822,8 @@
   "EGkfUp": "https://api.example.com/v1",
   "mHgGC0": "Max output tokens",
   "A5psjc": "Limits AI answers (summaries, titles, chapters and Learn), never transcription. Set this if your model requires an output limit; leave empty for no provider cap.",
+  "FAaYkM": "The model reads images",
+  "su22RT": "Summaries then send the model the meeting screenshots, and it can put the important ones in the summary. Pictures raise the price of a summary. Without this, the model only learns when a screenshot was taken.",
   "yJZns3": "Use for transcription",
   "8o8OsN": "Organization default for transcription",
   "nUH-VQ": "Use for summaries",
