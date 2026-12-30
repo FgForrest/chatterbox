@@ -174,9 +174,10 @@ recording. A summary with several passes sends them in the first pass only. If
 the provider refuses the pictures or fails on them, the summary is made without them.
 Transcription, titles, topics and Learn never send screenshots.
 
-Claude Code and Codex do not offer the switch yet, because their bridge drops
-pictures. Leave it off also for a **Custom** provider that points at the bridge:
-the model could describe screenshots it never got.
+Claude Code and Codex get screenshots only through a bridge built from a release
+after 2026.46. An older one drops them, so Chatterbox asks the bridge first and
+otherwise sends only the times. It does not ask for a **Custom** provider that
+points at the bridge: rebuild the bridge before you turn the switch on there.
 
 The trust boundary is the provider you picked.
 Chatterbox's at-rest encryption protects the database, not the network

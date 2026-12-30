@@ -454,10 +454,7 @@ describe.each([
         );
     });
 
-    it.each([
-        "Codex",
-        "Claude Code",
-    ])("does not offer images for %s, whose bridge drops them", async (name) => {
+    it.each(["Codex", "Claude Code"])("offers images for %s", async (name) => {
         const bridge = { ...providerFor(scope), provider: name };
         if (scope === "personal") personal = [bridge];
         else organization = [bridge];
@@ -467,10 +464,11 @@ describe.each([
                 name: `Edit ${name} · ${bridge.defaultModel}`,
             }),
         );
-        await screen.findByRole("spinbutton", { name: "Max output tokens" });
         expect(
-            screen.queryByRole("checkbox", { name: "The model reads images" }),
-        ).toBeNull();
+            await screen.findByRole("checkbox", {
+                name: "The model reads images",
+            }),
+        ).toBeTruthy();
     });
 
     it("confirms disabling and enables immediately", async () => {

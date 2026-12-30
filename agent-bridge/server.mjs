@@ -29,6 +29,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,8 @@ import {
     buildPrompt,
     chatCompletion,
     claudeMcpConfig,
+    claudePictureInput,
+    collectPictures,
     MCP_TOKEN_ENV,
     parseClaudeEnvelope,
     parseCliError,
@@ -55,6 +58,7 @@ const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || "";
 const TIMEOUT_MS = Number(process.env.BRIDGE_TIMEOUT_MS || 300_000);
 const MAX_CONCURRENCY = Number(process.env.BRIDGE_MAX_CONCURRENCY || 1);
 const MAX_BODY_BYTES = Number(process.env.BRIDGE_MAX_BODY_BYTES || 20_000_000);
+const SHUTDOWN_GRACE_MS = 8_000;
 const WORKDIR = process.env.BRIDGE_WORKDIR || "/work";
 const CLAUDE_BIN = process.env.CLAUDE_BIN || "claude";
 const CODEX_BIN = process.env.CODEX_BIN || "codex";
@@ -133,36 +137,78 @@ async function learnOptions(backend, dir, learn) {
     return { options, env };
 }
 
-async function runClaude(model, prompt, learn, signal) {
-    const dir = await mkdtemp(join(tmpdir(), "agent-bridge-claude-"));
-    try {
+async function runClaude(model, { messages, prompt, learn, pictures }, signal) {
+    return withRequestDir(async (dir) => {
         const { options, env } = await learnOptions("claude", dir, learn);
         const { stdout } = await execCli(
             CLAUDE_BIN,
-            buildArgs("claude", model, CLAUDE_EXTRA_ARGS, "", options),
+            buildArgs("claude", model, CLAUDE_EXTRA_ARGS, "", {
+                ...options,
+                pictures,
+            }),
             prompt,
             env,
             learn.mcp ? [learn.mcp.token] : [],
             signal,
+            pictures.length > 0
+                ? claudePictureInput(messages, pictures)
+                : prompt,
         );
         return parseClaudeEnvelope(stdout, CLAUDE_BIN, {
             structured: Boolean(learn.schema),
             prompt,
             secrets: learn.mcp ? [learn.mcp.token] : [],
         });
+    });
+}
+
+/**
+ * One request's private temp dir. Its name carries the port, so a bridge that
+ * was killed mid-request finds what it left behind.
+ */
+const TEMP_PREFIX = `agent-bridge-${PORT}-`;
+const requestDirs = new Set();
+
+async function withRequestDir(run) {
+    const dir = await mkdtemp(join(tmpdir(), TEMP_PREFIX));
+    requestDirs.add(dir);
+    try {
+        return await run(dir);
     } finally {
         await rm(dir, { recursive: true, force: true });
+        requestDirs.delete(dir);
     }
 }
 
-async function runCodex(model, prompt, learn, signal) {
-    const dir = await mkdtemp(join(tmpdir(), "agent-bridge-codex-"));
-    const outPath = join(dir, "last-message.txt");
-    try {
+function removeStaleDirs() {
+    for (const name of readdirSync(tmpdir())) {
+        if (name.startsWith(TEMP_PREFIX)) {
+            rmSync(join(tmpdir(), name), { recursive: true, force: true });
+        }
+    }
+}
+
+/** Write the pictures as `0600` files into the request's private temp dir. */
+async function pictureFiles(dir, pictures) {
+    const paths = [];
+    for (const [index, { extension, bytes }] of pictures.entries()) {
+        const path = join(dir, `image-${index + 1}.${extension}`);
+        await writeFile(path, bytes, { mode: 0o600 });
+        paths.push(path);
+    }
+    return paths;
+}
+
+async function runCodex(model, { prompt, learn, pictures }, signal) {
+    return withRequestDir(async (dir) => {
+        const outPath = join(dir, "last-message.txt");
         const { options, env } = await learnOptions("codex", dir, learn);
         const { stdout } = await execCli(
             CODEX_BIN,
-            buildArgs("codex", model, CODEX_EXTRA_ARGS, outPath, options),
+            buildArgs("codex", model, CODEX_EXTRA_ARGS, outPath, {
+                ...options,
+                pictures: await pictureFiles(dir, pictures),
+            }),
             prompt,
             env,
             learn.mcp ? [learn.mcp.token] : [],
@@ -177,24 +223,24 @@ async function runCodex(model, prompt, learn, signal) {
             );
         }
         return { content: text, usage: parseCodexUsage(stdout, model) };
-    } finally {
-        await rm(dir, { recursive: true, force: true });
-    }
+    });
 }
 
 const RUNNERS = { claude: runClaude, codex: runCodex };
 
 /**
  * Run a CLI with the prompt on stdin. See `buildArgs` in lib.mjs for why
- * it must never go in argv.
+ * it must never go in argv. `prompt` is what error text is cleaned of;
+ * `stdinText` is what the CLI reads when that is more than the prompt.
  */
 function execCli(
     bin,
     args,
-    stdinText,
+    prompt,
     extraEnv = {},
     secrets = [],
     signal = undefined,
+    stdinText = prompt,
 ) {
     return new Promise((resolve, reject) => {
         // The caller went away: nobody reads the answer, and a Learn run's
@@ -248,6 +294,9 @@ function execCli(
             );
         }, TIMEOUT_MS);
 
+        // Decoded as a stream: a character can be split between two chunks.
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
         child.stdout.on("data", (chunk) => {
             stdout += chunk;
         });
@@ -277,11 +326,11 @@ function execCli(
             }
             if (code !== 0) {
                 const extracted =
-                    parseCliError(stdout, stdinText, secrets) ??
-                    parseCliError(stderr, stdinText, secrets);
+                    parseCliError(stdout, prompt, secrets) ??
+                    parseCliError(stderr, prompt, secrets);
                 const tail =
                     extracted?.message ||
-                    protectedDiagnostic(stderr, stdinText, secrets);
+                    protectedDiagnostic(stderr, prompt, secrets);
                 reject(
                     new BridgeError(
                         extracted?.status ?? 502,
@@ -427,6 +476,7 @@ async function handleChatCompletions(req, res) {
         throw new BridgeError(400, "`messages` must be a non-empty array");
     }
 
+    const pictures = collectPictures(payload.messages);
     const prompt = buildPrompt(payload.messages);
     if (!prompt.trim()) {
         throw new BridgeError(400, "`messages` contained no usable content");
@@ -444,8 +494,9 @@ async function handleChatCompletions(req, res) {
     });
 
     const startedAt = Date.now();
+    const request = { messages: payload.messages, prompt, learn, pictures };
     const { content, usage } = await withSlot(
-        () => RUNNERS[backend](model, prompt, learn, abandon.signal),
+        () => RUNNERS[backend](model, request, abandon.signal),
         abandon.signal,
     );
     const elapsedMs = Date.now() - startedAt;
@@ -460,7 +511,8 @@ async function handleChatCompletions(req, res) {
             `prompt_bytes=${Buffer.byteLength(prompt)} ` +
             `reply_bytes=${Buffer.byteLength(content)} ms=${elapsedMs}` +
             (learn.mcp ? ` tools=${learn.mcp.tools.length}` : "") +
-            (learn.schema ? " schema=1" : ""),
+            (learn.schema ? " schema=1" : "") +
+            (pictures.length > 0 ? ` pictures=${pictures.length}` : ""),
     );
 
     sendJson(res, 200, chatCompletion(model, content, randomUUID(), Date.now(), usage));
@@ -471,9 +523,15 @@ const server = createServer(async (req, res) => {
         const url = new URL(req.url, "http://localhost");
 
         // Unauthenticated on purpose: it is the compose healthcheck, and
-        // it reveals nothing beyond liveness.
+        // it reveals nothing beyond liveness. `images` tells Chatterbox that
+        // this build passes pictures on; older ones dropped them silently.
         if (req.method === "GET" && url.pathname === "/health") {
-            sendJson(res, 200, { ok: true, active, queued: waiting.length });
+            sendJson(res, 200, {
+                ok: true,
+                active,
+                queued: waiting.length,
+                images: true,
+            });
             return;
         }
 
@@ -509,6 +567,7 @@ const server = createServer(async (req, res) => {
     }
 });
 
+removeStaleDirs();
 server.listen(PORT, "0.0.0.0", () => {
     console.log(
         `[agent-bridge] listening on :${PORT} ` +
@@ -520,5 +579,13 @@ server.listen(PORT, "0.0.0.0", () => {
 for (const signal of ["SIGTERM", "SIGINT"]) {
     process.on(signal, () => {
         server.close(() => process.exit(0));
+        // `docker compose stop` kills after ten seconds; pictures must not
+        // stay behind.
+        setTimeout(() => {
+            for (const dir of requestDirs) {
+                rmSync(dir, { recursive: true, force: true });
+            }
+            process.exit(0);
+        }, SHUTDOWN_GRACE_MS).unref();
     });
 }

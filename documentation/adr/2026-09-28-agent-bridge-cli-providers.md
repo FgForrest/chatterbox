@@ -1,7 +1,7 @@
 ---
 title: Claude Code and Codex subscriptions serve summaries through a locked-down, locally built sidecar
 date: 2026-09-28
-updated: 2026-10-22 17:05
+updated: 2026-12-30 22:45
 status: accepted
 kind: infrastructure
 issues: []
@@ -9,7 +9,7 @@ prs: [11, 12, 13, 63]
 areas: [agent-bridge, src/lib/ai/provider-presets.ts, docker-compose.yml, scripts/build-agent-bridge.sh]
 supersedes: []
 superseded-by: []
-relates: [2026-09-30-learn, 2026-10-19-ai-cost-per-provider-card]
+relates: [2026-09-30-learn, 2026-10-19-ai-cost-per-provider-card, 2026-12-30-screenshots-reach-a-model-by-one-provider-switch]
 ---
 
 # Claude Code and Codex subscriptions serve summaries through a locked-down, locally built sidecar
@@ -175,6 +175,8 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   knowledge tools over MCP and answers in a JSON Schema.
 - [2026-10-19-ai-cost-per-provider-card](2026-10-19-ai-cost-per-provider-card.md): a card's own
   price is the fallback when the bridge reports tokens without a cost.
+- [2026-12-30-screenshots-reach-a-model-by-one-provider-switch](2026-12-30-screenshots-reach-a-model-by-one-provider-switch.md):
+  the bridge passes pictures on and says so in `/health`.
 
 ## Timeline
 
@@ -190,3 +192,4 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   fitting status (PR #158).
 - **2026-10-22**: follow-up: newest Codex model priced (PR #231).
 - **2026-10-22**: reconstructed from session history, memories and PR descriptions.
+- **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged (PR #627).

@@ -155,6 +155,16 @@ kdy který snímek vznikl. Hotová shrnutí se nezmění ani neoznačí jako zas
 Migrace (0178) přidává jeden sloupec `api_credentials.reads_images`, který je
 u všech dosavadních poskytovatelů vypnutý.
 
+Pokud používáte Claude Code nebo Codex, sestavte z tohoto vydání znovu můstek, aby
+snímky předával. Žádné nastavení nepřibylo:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+Do té doby vše funguje jako dřív a tito poskytovatelé dostávají jen časy snímků.
+
 ### Návrhy změn Almanachu přes MCP
 
 Vydání novější než 2026.46 mění, pro koho může AI klient připojený přes

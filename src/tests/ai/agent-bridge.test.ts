@@ -7,7 +7,9 @@ import {
     buildPrompt,
     chatCompletion,
     claudeMcpConfig,
+    claudePictureInput,
     cliErrorStatus,
+    collectPictures,
     contentToText,
     diagnosticTail,
     extractJson,
@@ -33,6 +35,194 @@ import {
  * assumptions live.
  */
 describe("agent-bridge", () => {
+    describe("pictures", () => {
+        const png = Buffer.concat([
+            Buffer.from("89504e470d0a1a0a", "hex"),
+            Buffer.from("IEND"),
+        ]);
+        const jpeg = Buffer.from("ffd8ff00ffd9", "hex");
+        const url = (type: string, bytes: Buffer) =>
+            `data:${type};base64,${bytes.toString("base64")}`;
+        const image = (address: unknown) => ({
+            type: "image_url",
+            image_url: { url: address },
+        });
+        const messages = [
+            { role: "system", content: "Summarize." },
+            {
+                role: "user",
+                content: [
+                    { type: "text", text: "Transcript [Image #1]" },
+                    { type: "text", text: "Screenshot 3:" },
+                    image(url("image/png", png)),
+                    { type: "text", text: "Screenshot 7:" },
+                    image(url("image/jpeg", jpeg)),
+                ],
+            },
+        ];
+
+        it("labels each picture in the prompt where the request has it", () => {
+            expect(buildPrompt(messages)).toBe(
+                "Summarize.\n\nTranscript [Image #1]\nScreenshot 3:\n[Image #1]\nScreenshot 7:\n[Image #2]",
+            );
+            expect(
+                collectPictures(messages).map(({ extension, bytes }) => [
+                    extension,
+                    bytes,
+                ]),
+            ).toEqual([
+                ["png", png],
+                ["jpg", jpeg],
+            ]);
+        });
+
+        it("gives Claude each picture right after its caption", () => {
+            const input = claudePictureInput(
+                messages,
+                collectPictures(messages),
+            );
+            expect(input.endsWith("\n")).toBe(true);
+            const { type, message } = JSON.parse(input);
+            expect(type).toBe("user");
+            expect(message.role).toBe("user");
+            const source = (media_type: string, bytes: Buffer) => ({
+                type: "image",
+                source: {
+                    type: "base64",
+                    media_type,
+                    data: bytes.toString("base64"),
+                },
+            });
+            expect(message.content).toEqual([
+                {
+                    type: "text",
+                    text: "Summarize.\n\nTranscript [Image #1]\nScreenshot 3:",
+                },
+                source("image/png", png),
+                { type: "text", text: "Screenshot 7:" },
+                source("image/jpeg", jpeg),
+            ]);
+        });
+
+        it.each([
+            ["an address", "https://example.com/a.png"],
+            ["a file", "file:///home/node/.claude/.credentials.json"],
+            ["another type", url("image/svg+xml", Buffer.from("<svg/>"))],
+            ["an inherited key", "data:constructor/x;base64,AAAA"],
+            ["bytes of another type", url("image/png", jpeg)],
+            ["a cut-off JPEG", url("image/jpeg", jpeg.subarray(0, 4))],
+            ["a cut-off PNG", url("image/png", png.subarray(0, 9))],
+            [
+                "a cut-off WebP",
+                url(
+                    "image/webp",
+                    Buffer.concat([
+                        Buffer.from("RIFF"),
+                        Buffer.from([9, 0, 0, 0]),
+                        Buffer.from("WEBPVP8 "),
+                    ]),
+                ),
+            ],
+            ["no address", undefined],
+        ])("refuses %s", (_name, address) => {
+            expect(() =>
+                collectPictures([{ role: "user", content: [image(address)] }]),
+            ).toThrow(expect.objectContaining({ status: 400 }));
+        });
+
+        it("refuses pictures it could not place and more than 20", () => {
+            const one = image(url("image/png", png));
+            expect(() =>
+                collectPictures([{ role: "system", content: [one] }]),
+            ).toThrow("only a user message");
+            expect(() =>
+                collectPictures([
+                    { role: "user", content: [{ type: "input_image" }] },
+                ]),
+            ).toThrow("`image_url` part");
+            const many = (count: number) => [
+                { role: "user", content: Array(count).fill(one) },
+            ];
+            expect(collectPictures(many(20))).toHaveLength(20);
+            expect(() => collectPictures(many(21))).toThrow("at most 20");
+        });
+
+        it("keeps the lockdown flags on a request with pictures", () => {
+            const plain = buildArgs("claude", "claude-sonnet-5");
+            expect(
+                buildArgs("claude", "claude-sonnet-5", [], "", {
+                    pictures: ["x"],
+                }),
+            ).toEqual([
+                "--print",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                ...plain.slice(3),
+            ]);
+            const codex = buildArgs("codex", "gpt-6-luna", [], "/out", {
+                pictures: ["/t/image-1.png", "/t/image-2.jpg"],
+            });
+            const at = codex.indexOf("--image");
+            expect(codex.splice(at, 4)).toEqual([
+                "--image",
+                "/t/image-1.png",
+                "--image",
+                "/t/image-2.jpg",
+            ]);
+            expect(codex[at]).toMatch(/^--/);
+            expect(codex).toEqual(buildArgs("codex", "gpt-6-luna", [], "/out"));
+        });
+
+        it("reads the result line that ends stream-json output", () => {
+            const lines = (result: object) =>
+                [
+                    { type: "system", subtype: "init" },
+                    { type: "assistant", message: { content: [] } },
+                    { type: "result", ...result },
+                ]
+                    .map((line) => JSON.stringify(line))
+                    .join("\n");
+            expect(
+                parseClaudeEnvelope(
+                    `${lines({ result: "text", usage: { input_tokens: 2, output_tokens: 1 } })}\n`,
+                ),
+            ).toMatchObject({ content: "text", usage: { total_tokens: 3 } });
+            expect(() =>
+                parseClaudeEnvelope(
+                    lines({
+                        is_error: true,
+                        result: 'API Error: 400 {"error":{"message":"image too large"}}',
+                    }),
+                ),
+            ).toThrow(
+                expect.objectContaining({
+                    status: 400,
+                    message: expect.stringContaining("image too large"),
+                }),
+            );
+            expect(() =>
+                parseClaudeEnvelope(
+                    lines({
+                        is_error: true,
+                        api_error_status: 400,
+                        result: "Could not process image",
+                    }),
+                ),
+            ).toThrow(expect.objectContaining({ status: 400 }));
+            expect(() =>
+                parseClaudeEnvelope(
+                    `${JSON.stringify({ type: "assistant", api_error: "media_removed" })}\n${lines({ result: "text" })}`,
+                ),
+            ).toThrow(expect.objectContaining({ status: 400 }));
+            expect(() => parseClaudeEnvelope('{"type":"system"}\n{}')).toThrow(
+                "expected JSON envelope",
+            );
+        });
+    });
+
     describe("resolveBackend", () => {
         it("routes claude ids to the Claude Code CLI", () => {
             expect(resolveBackend("claude-sonnet-5")).toBe("claude");

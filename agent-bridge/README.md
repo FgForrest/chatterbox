@@ -40,7 +40,7 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 ./agent-bridge/smoke.sh
 ```
 
-This checks both CLIs run, both are authenticated *against a subscription*, `/health` answers, each backend completes a real round trip returning the JSON shape Chatterbox parses, and those round trips left no session files behind (see [Hardening](#hardening-no-tools-no-persistence)). It fails with the CLI's own error rather than a 502 three layers up.
+This checks both CLIs run, both are authenticated *against a subscription*, `/health` answers, each backend completes a real round trip returning the JSON shape Chatterbox parses, each sees an attached picture, and those round trips left no session files behind (see [Hardening](#hardening-no-tools-no-persistence)). It fails with the CLI's own error rather than a 502 three layers up.
 
 **6. Add the provider in Chatterbox** — Settings → AI Providers → Add, pick **Claude Code** or **Codex**. Base URL and model prefill; paste `BRIDGE_TOKEN` into the API Key field and tick *Use for AI enhancements*.
 
@@ -293,6 +293,21 @@ The token is in the child's environment only: never in argv or a file, redacted 
 
 The bridge must reach Chatterbox at that URL: on the compose network, `BRIDGE_LEARN_MCP_URL=http://app:3000/api/mcp/learn`. Set `LEARN_MCP_URL` to the same value on the app, and `LEARN_BRIDGE_URL` to this bridge's base URL as the provider names it (`http://agent-bridge:8787/v1`): Chatterbox sends a run's token only to a Claude Code or Codex provider whose base URL is exactly that, never to an endpoint merely named like one.
 
+## Pictures
+
+A user message may carry up to 20 pictures as `image_url` parts with a `data:` URL (JPEG, PNG or WebP in base64). Chatterbox sends meeting screenshots this way when **The model reads images** is on for the provider. A picture by address, of another type or in another role is refused with 400: the bridge never fetches anything a request names. So is a cut-off file, because both CLIs replace a picture they cannot read with a note to the model and still report success. When the vendor refuses a picture, Claude Code asks again without it; the bridge notices and answers 400, and Chatterbox then makes the summary without pictures. What still goes unnoticed: a complete file with damage inside, and a picture Codex leaves out, for example because its model takes text only.
+
+| | Claude Code | Codex |
+|---|---|---|
+| How | on stdin, `--input-format stream-json` with `--output-format stream-json --verbose`; each picture stands where the request has it | a `0600` file in the request's private temp directory, `--image <file>`; the prompt names it `[Image #1]`, which is also how Codex labels it |
+| Afterwards | nothing on disk | the directory is deleted when the request ends, before the container stops, and on start if the bridge was killed |
+
+The hardening flags are the same as for a request without pictures. Codex's `view_image` tool stays off, so the model still cannot open a file.
+
+**A bridge built before this dropped pictures silently.** So `GET /health` now answers `"images": true`, and Chatterbox sends pictures to a **Claude Code** or **Codex** provider only when it does. Until you rebuild the image, summaries get the times of the screenshots only, and the app logs a warning. A **Custom** provider pointing at the bridge is not asked; rebuild the bridge before you turn the switch on there.
+
+Verified with Claude Code 2.1.337 and 2.1.358 and Codex 0.174.0 and 0.180.0: against a local stand-in for the vendor API, both pictures reached the model request, Claude Code was offered no tool, and no file held the prompt afterwards. Claude Code recompresses a large picture itself (a 1.7 MB JPEG went out as 0.4 MB); seven of them, 12 MB together, all arrived. With the newer two and real models (`claude-haiku-5-5`, `claude-sonnet-5-6`, `gpt-6-luna`), all six captioned pictures behind a 20 kB prompt were matched to their numbers in every one of five runs.
+
 ## Configuration
 
 | Variable | Default | Notes |
@@ -302,7 +317,7 @@ The bridge must reach Chatterbox at that URL: on the compose network, `BRIDGE_LE
 | `CLAUDE_CODE_OAUTH_TOKEN` | — | From `claude setup-token`. Optional if you logged in interactively. |
 | `BRIDGE_MAX_CONCURRENCY` | `1` | Each request spawns a model session drawing on the same rolling window as your interactive coding. |
 | `BRIDGE_TIMEOUT_MS` | `300000` (compose: `900000`) | Per request. The child is SIGKILLed on expiry, and when the caller goes away. Learn with tools needs several minutes on a long recording. |
-| `BRIDGE_MAX_BODY_BYTES` | `20000000` | Transcripts are large; this is the ceiling. |
+| `BRIDGE_MAX_BODY_BYTES` | `20000000` | Transcripts are large, and a summary's screenshots take up to 16 MB in base64; this is the ceiling. |
 | `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS` | — | Extra flags, space-separated, applied verbatim after the bridge's own. |
 | `CLAUDE_BIN` / `CODEX_BIN` | `claude` / `codex` | Override to test a different build. |
 
