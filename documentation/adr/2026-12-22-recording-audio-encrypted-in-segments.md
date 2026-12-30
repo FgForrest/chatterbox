@@ -1,11 +1,11 @@
 ---
 title: Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
 date: 2026-12-22
-updated: 2026-12-30 18:00
+updated: 2026-12-30 18:25
 status: partially-implemented
 kind: feature
 issues: [548]
-prs: [556, 558, 600]
+prs: [556, 558, 600, 624]
 areas: [src/lib/encryption/segmented.ts, src/lib/storage/media-storage.ts, src/lib/storage/factory.ts, src/lib/recordings/audio-encryption.ts, src/lib/env.ts, docker-compose.yml]
 supersedes: []
 superseded-by: []
