@@ -83,6 +83,8 @@ export interface StorageProvider {
      * destination keeps its previous content, also after a crash. Never falls back to copying in place.
      */
     moveFile?(sourceKey: string, destinationKey: string): Promise<void>;
+    /** Make sure a written object survives a power failure, where a write alone does not. */
+    flushFile?(key: string): Promise<void>;
     /**
      * Remove what writes killed before they finished left behind and no other call can name.
      * Returns how many objects went.

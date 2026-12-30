@@ -358,6 +358,7 @@ export class MediaStorage implements StorageProvider {
         sourceKey: string,
         destinationKey: string,
     ) => Promise<void>;
+    readonly flushFile?: (key: string) => Promise<void>;
 
     constructor(
         private readonly backend: StorageProvider,
@@ -368,6 +369,8 @@ export class MediaStorage implements StorageProvider {
         if (copy) this.copyFile = copy;
         const move = backend.moveFile?.bind(backend);
         if (move) this.moveFile = move;
+        const flush = backend.flushFile?.bind(backend);
+        if (flush) this.flushFile = flush;
     }
 
     private masterKey(): Buffer {

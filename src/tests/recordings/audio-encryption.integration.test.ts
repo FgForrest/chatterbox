@@ -584,6 +584,34 @@ describeWithDatabase("converting stored audio (PostgreSQL)", () => {
         expect(await leftovers()).toBe(0);
     });
 
+    it("survives storage that opens the audio after the conversion was given up", async () => {
+        const key = await recording("a", audio(1));
+        const controller = new AbortController();
+        const storage = createMediaStorage();
+        const open = storage.downloadStream.bind(storage);
+        vi.spyOn(storage, "downloadStream").mockImplementation(async (from) => {
+            const stream = await open(from);
+            controller.abort(new Error("took too long"));
+            return stream;
+        });
+        const unhandled = vi.fn();
+        process.on("uncaughtException", unhandled);
+        try {
+            await expect(
+                convertRecordingAudio(
+                    storage,
+                    await candidate(),
+                    controller.signal,
+                ),
+            ).rejects.toThrow();
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        } finally {
+            process.off("uncaughtException", unhandled);
+        }
+        expect(unhandled).not.toHaveBeenCalled();
+        expect((await onDisk(key)).equals(audio(1))).toBe(true);
+    });
+
     it("logs a wait once, not on every try, and ignores a queued backup", async () => {
         await recording("a", audio(1));
         const [backup] = await database.db

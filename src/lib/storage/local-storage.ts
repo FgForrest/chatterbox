@@ -357,6 +357,10 @@ export class LocalStorage implements StorageProvider {
         }
     }
 
+    async flushFile(key: string): Promise<void> {
+        await flush(this.getFilePath(key));
+    }
+
     async sweepUnfinishedWrites(olderThan: Date): Promise<number> {
         let removed = 0;
         const directories = [this.baseDir];

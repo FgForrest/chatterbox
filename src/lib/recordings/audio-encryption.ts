@@ -106,6 +106,8 @@ interface Digest {
 }
 
 function measured(source: Readable, signal: AbortSignal) {
+    // Nobody reads yet when the signal has already fired, and an unhandled error ends the process.
+    source.on("error", () => {});
     // A read that hangs would never look at the signal.
     addAbortSignal(signal, source);
     const hash = createHash("sha256");
@@ -240,6 +242,8 @@ export async function convertRecordingAudio(
         const copy = await digestOf(storage, copyKey, signal);
         if (copy.size !== original.size || copy.sha256 !== original.sha256)
             throw new Error("The encrypted copy does not match the audio");
+        // Not under the lock: it can take seconds, and a backup may start meanwhile.
+        await storage.flushFile?.(copyKey);
         const outcome = await settle(
             storage,
             audio,
