@@ -95,10 +95,19 @@ export function summaryScreenshotOrdinals(
     return ordinals;
 }
 
-/** Project screenshot labels and plain image descriptions in a Markdown document. */
-export function projectScreenshotReferences(
+function plainDescription(image: Image | ImageReference) {
+    return (image.alt ?? "")
+        .replace(/\s+/g, " ")
+        .replace(/[!-/:-@[-`{-~]/g, "\\$&");
+}
+
+function replaceSummaryImages(
     source: string,
-    label: (ordinal: number) => string | undefined,
+    replacement: (
+        image: Image | ImageReference,
+        ordinal: number | null,
+        original: string,
+    ) => string,
 ) {
     if (!source.includes("![")) return source;
     let output = "";
@@ -108,12 +117,32 @@ export function projectScreenshotReferences(
         const end = image.position?.end.offset;
         if (start === undefined || end === undefined) return;
         output += source.slice(cursor, start);
-        output +=
-            (ordinal === null ? undefined : label(ordinal)) ??
-            (image.alt ?? "")
-                .replace(/\s+/g, " ")
-                .replace(/[!-/:-@[-`{-~]/g, "\\$&");
+        output += replacement(image, ordinal, source.slice(start, end));
         cursor = end;
     });
     return output + source.slice(cursor);
+}
+
+/** Project screenshot labels and plain image descriptions in a Markdown document. */
+export function projectScreenshotReferences(
+    source: string,
+    label: (ordinal: number) => string | undefined,
+) {
+    return replaceSummaryImages(
+        source,
+        (image, ordinal) =>
+            (ordinal === null ? undefined : label(ordinal)) ??
+            plainDescription(image),
+    );
+}
+
+/** Turn screenshot references that `keep` refuses into their plain descriptions, leaving the rest of the document as written. */
+export function filterScreenshotReferences(
+    source: string,
+    keep: (ordinal: number) => boolean,
+) {
+    if (!source.includes("#screenshot-")) return source;
+    return replaceSummaryImages(source, (image, ordinal, original) =>
+        ordinal === null || keep(ordinal) ? original : plainDescription(image),
+    );
 }

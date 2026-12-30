@@ -3773,6 +3773,8 @@ export const apiCredentials = pgTable(
         // Default model for this provider
         defaultModel: varchar("default_model", { length: 100 }),
         maxOutputTokens: integer("max_output_tokens"),
+        // Whether the model may be sent pictures; off until someone says so.
+        readsImages: boolean("reads_images").notNull().default(false),
         // Whether this is the default provider for transcription/enhancement
         isDefaultTranscription: boolean("is_default_transcription")
             .notNull()

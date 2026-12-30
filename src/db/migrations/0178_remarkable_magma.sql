@@ -1,0 +1,1 @@
+ALTER TABLE "api_credentials" ADD COLUMN "reads_images" boolean DEFAULT false NOT NULL;

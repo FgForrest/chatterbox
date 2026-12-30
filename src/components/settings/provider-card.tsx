@@ -33,6 +33,7 @@ export interface ProviderCardItem {
     baseUrl: string | null;
     defaultModel: string | null;
     maxOutputTokens?: number | null;
+    readsImages?: boolean;
     rate?: AiRate | null;
     disabledAt?: Date | string | null;
     isDefaultTranscription?: boolean;

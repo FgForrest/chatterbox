@@ -107,6 +107,11 @@ k jeho otevření potřebujete přístup k nahrávce.
 [Export složky](exports-backups-retention.md#folder-exports) ukládá samotný
 snímek vedle shrnutí. Po odebrání snímku zůstane čitelný jeho popis.
 
+Pokud má poskytovatel shrnutí zapnuto [**Model čte obrázky**](settings.md#ai-providers),
+model snímky dostane a může jich tímto způsobem vložit do shrnutí až pět. Ostatní
+modely se dozví jen to, kdy snímek vznikl, a žádný nevloží. Snímky ve
+shrnutí vidí každý, kdo může shrnutí číst.
+
 <span id="playing-from-the-transcript" />
 
 ## Přehrávání z přepisu

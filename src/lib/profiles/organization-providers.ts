@@ -44,6 +44,7 @@ export interface OrganizationProviderInput {
     baseUrl: string | null;
     defaultModel: string | null;
     maxOutputTokens?: number | null;
+    readsImages?: boolean;
     rates: {
         inputUsdPerMillion: string | null;
         outputUsdPerMillion: string | null;
@@ -57,6 +58,7 @@ export interface OrganizationProviderUpdate {
     baseUrl?: string | null;
     defaultModel?: string | null;
     maxOutputTokens?: number | null;
+    readsImages?: boolean;
     rates?: OrganizationProviderInput["rates"];
     disabled?: boolean;
     defaults?: Partial<Record<ProviderRole, boolean>>;
@@ -135,6 +137,7 @@ function publicProvider(
         baseUrl: row.baseUrl,
         defaultModel: row.defaultModel,
         maxOutputTokens: row.maxOutputTokens,
+        readsImages: row.readsImages,
         rate: hasRate(rate) ? rate : null,
         disabledAt: row.disabledAt,
         createdAt: row.createdAt,
@@ -238,6 +241,7 @@ function auditSnapshot(
         baseUrl: row.baseUrl,
         model: row.defaultModel,
         maxOutputTokens: row.maxOutputTokens,
+        readsImages: row.readsImages,
         label: row.provider,
         disabled: row.disabledAt !== null,
         defaults: pointers
@@ -354,6 +358,7 @@ export async function createOrganizationProvider(
                 baseUrl: input.baseUrl,
                 defaultModel: input.defaultModel,
                 maxOutputTokens: input.maxOutputTokens ?? null,
+                readsImages: input.readsImages ?? false,
                 ...input.rates,
             })
             .returning();
@@ -446,6 +451,9 @@ export async function updateOrganizationProvider(
         }
         if (input.maxOutputTokens !== undefined) {
             update.maxOutputTokens = input.maxOutputTokens;
+        }
+        if (input.readsImages !== undefined) {
+            update.readsImages = input.readsImages;
         }
         if (input.rates) Object.assign(update, input.rates);
         if (input.disabled !== undefined) {

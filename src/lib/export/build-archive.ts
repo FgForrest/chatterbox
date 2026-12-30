@@ -1768,6 +1768,7 @@ async function collectArchiveEntries(
                   provider: apiCredentials.provider,
                   model: apiCredentials.defaultModel,
                   maxOutputTokens: apiCredentials.maxOutputTokens,
+                  readsImages: apiCredentials.readsImages,
                   baseUrl: apiCredentials.baseUrl,
                   inputUsdPerMillion: apiCredentials.inputUsdPerMillion,
                   outputUsdPerMillion: apiCredentials.outputUsdPerMillion,
@@ -1781,6 +1782,7 @@ async function collectArchiveEntries(
                           isNotNull(apiCredentials.inputUsdPerMillion),
                           isNotNull(apiCredentials.audioUsdPerHour),
                           isNotNull(apiCredentials.maxOutputTokens),
+                          eq(apiCredentials.readsImages, true),
                       ),
                   ),
               );

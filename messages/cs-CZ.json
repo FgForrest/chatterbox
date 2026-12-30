@@ -2822,6 +2822,8 @@
   "EGkfUp": "https://api.example.com/v1",
   "mHgGC0": "Maximální počet výstupních tokenů",
   "A5psjc": "Omezuje odpovědi AI (souhrny, názvy, kapitoly a Learn), nikdy přepis. Vyplňte, pokud váš model vyžaduje výstupní limit. Prázdné pole znamená bez limitu poskytovatele.",
+  "FAaYkM": "Model čte obrázky",
+  "su22RT": "Shrnutí pak modelu posílají snímky obrazovky ze schůzky a model může ty důležité vložit do shrnutí. Obrázky zvyšují cenu shrnutí. Bez této volby se model dozví jen to, kdy snímek vznikl.",
   "yJZns3": "Použít pro přepis",
   "8o8OsN": "Výchozí poskytovatel Organizace pro přepis",
   "nUH-VQ": "Použít pro shrnutí",

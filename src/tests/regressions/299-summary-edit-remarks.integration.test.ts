@@ -32,8 +32,10 @@ import {
     userSettings,
     users,
 } from "@/db/schema";
+import * as storageFactory from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 import type { TaskProposals } from "@/lib/tasks/store";
+import { insertAttachedScreenshot } from "@/tests/helpers/attached-screenshots";
 import { insertRecordings } from "@/tests/integration/items";
 import {
     createMigratedTestDatabase,
@@ -507,6 +509,90 @@ withDatabase("#299 summary edits and remarks (PostgreSQL)", () => {
                 .set({ revision: 1 })
                 .where(and(eq(table.id, contentId), eq(table.userId, "owner")));
         }
+
+        if (kind === "audio")
+            it.each([
+                true,
+                false,
+            ])("shows the model the screenshots only when it reads images (%s)", async (readsImages) => {
+                const shots = await Promise.all(
+                    [1, 2].map((ordinal) =>
+                        insertAttachedScreenshot(
+                            db(),
+                            ITEM,
+                            "owner",
+                            ordinal,
+                            ordinal * 1000,
+                        ),
+                    ),
+                );
+                const storage = vi
+                    .spyOn(storageFactory, "createPlainStorage")
+                    .mockReturnValue(
+                        Object.assign(new ArchiveStorage(), {
+                            openRead: async (key: string) => {
+                                const shot = shots.find(
+                                    ({ storageKey }) => storageKey === key,
+                                );
+                                if (!shot || shot === shots[1])
+                                    throw new Error("unreadable");
+                                return {
+                                    body: new Response(
+                                        new Uint8Array(shot.ciphertext),
+                                    ).body as ReadableStream<Uint8Array>,
+                                    totalSize: shot.ciphertext.byteLength,
+                                };
+                            },
+                        }),
+                    );
+                const base = await summaryModel.summaryModelFor("owner");
+                const provider = vi
+                    .spyOn(summaryModel, "summaryModelFor")
+                    .mockResolvedValue({
+                        ...base,
+                        credentials: { ...base.credentials, readsImages },
+                    });
+                mocks.completion.mockResolvedValue({
+                    choices: [
+                        {
+                            message: {
+                                content: JSON.stringify({
+                                    summary:
+                                        "![Plan](#screenshot-1) ![Unread](#screenshot-2) ![Absent](#screenshot-7)",
+                                    keyPoints: [],
+                                    actionItems: [],
+                                }),
+                            },
+                        },
+                    ],
+                });
+                try {
+                    await generateSummaryForRecording("owner", ITEM, {
+                        trigger: "manual",
+                    });
+                    const sent = mocks.completion.mock.calls.map(([request]) =>
+                        JSON.stringify(request.messages),
+                    );
+                    expect(sent[0]).toContain(
+                        "[Screenshot 1, 00:01] [Screenshot 2, 00:02]",
+                    );
+                    expect(
+                        sent.filter((messages) =>
+                            messages.includes("data:image/jpeg;base64,"),
+                        ),
+                    ).toHaveLength(readsImages ? 1 : 0);
+                    const row = await stored();
+                    expect(decryptText(row?.summary ?? "")).toBe(
+                        readsImages
+                            ? "![Plan](#screenshot-1) Unread Absent"
+                            : "Plan Unread Absent",
+                    );
+                    expect(row?.inputFingerprint).toBe("current-reading");
+                } finally {
+                    provider.mockRestore();
+                    storage.mockRestore();
+                }
+            });
 
         it.each([
             "provider",

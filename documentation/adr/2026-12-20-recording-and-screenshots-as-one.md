@@ -9,7 +9,7 @@ prs: [585]
 areas: [extensions/recorder/service-worker.js, extensions/recorder/lib/screenshot-upload.js, extensions/recorder/lib/screenshot-store.js, extensions/recorder/lib/capture-state.js, extensions/recorder/lib/pending-recordings.js, extensions/recorder/lib/recording-controls.js, extensions/recorder/options/options.js]
 supersedes: [2026-12-20-meeting-screenshots-on-click]
 superseded-by: []
-relates: [2026-11-28-recorder-sealed-offline]
+relates: [2026-11-28-recorder-sealed-offline, 2026-12-30-screenshots-reach-a-model-by-one-provider-switch]
 ---
 
 # A recording and its screenshots are sent as one whole; only the person may leave a picture out
