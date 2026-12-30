@@ -165,3 +165,47 @@ bun scripts/encrypt-backfill.ts
 
 Skript je idempotentní (přeskakuje řádky již ve formátu `v1:`), pracuje po dávkách
 a lze jej bezpečně přerušit a později opět spustit.
+
+<span id="audio" />
+
+### Zvuk
+
+Při `AUDIO_ENCRYPTION=all` převádí starší zvuk aplikace sama. Obraz obsahuje i příkaz
+pro případy, kdy to chcete udělat ručně. Řídí se samotnými soubory, ne tím, co si
+pamatuje databáze, takže najde i zvuk, který nešifrovaně zapsalo starší vydání.
+
+```bash
+# Spočítá nahrávky podle podoby; vypíše chybějící soubory a ty zašifrované jiným klíčem
+docker compose exec app bun audio-encryption.js status
+
+# Zašifruje, co je uložené nešifrovaně, například při AUDIO_ENCRYPTION=new
+docker compose exec app bun audio-encryption.js encrypt
+
+# Zapíše všechny nahrávky zpět nešifrovaně; běžící aplikace musí mít AUDIO_ENCRYPTION=off
+docker compose exec app bun audio-encryption.js decrypt
+```
+
+`--user <id>` každý z nich omezí na jednoho člověka. Všechny tři jde přerušit pomocí
+Ctrl+C a spustit znovu. Nahrávka se nahradí až poté, co se její nová kopie přečte zpět
+a porovná. `encrypt` a `decrypt` čekají na běžící zálohu a na přejmenování souborů
+a na konci nahrávky podle podoby znovu spočítají. Každý příkaz skončí chybovým kódem,
+když některý soubor chybí nebo nejde přečíst nebo když se nahrávku nepodařilo převést.
+`status` čte jen začátek souboru, takže poškození dál v souboru nepozná. Po násilném ukončení procesu může
+v úložišti zůstat kopie ve složce `.audio-encryption`; smazat ji můžete, když žádný
+převod neběží.
+
+Příkaz se týká hotových nahrávek. Zvuk nahrávky, která se ještě odesílá, a video
+čekající na převod zůstanou ve své podobě.
+
+K dešifrování souboru z kopie úložiště stačí soubor a klíč, bez databáze a bez běžící
+aplikace:
+
+```bash
+export ENCRYPTION_KEY=...
+docker run --rm --user "$(id -u):$(id -g)" --entrypoint bun -e ENCRYPTION_KEY -v "$PWD:/data" \
+  ghcr.io/fgforrest/chatterbox:latest \
+  decrypt-audio-file.js /data/schuzka.mp3 /data/schuzka-nesifrovana.mp3
+```
+
+Nikdy nepřepíše existující soubor a po poškozeném vstupu nebo vstupu s jiným klíčem
+žádný nenechá.

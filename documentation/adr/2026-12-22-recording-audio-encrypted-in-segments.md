@@ -1,12 +1,12 @@
 ---
 title: Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
 date: 2026-12-22
-updated: 2026-12-30 18:25
-status: partially-implemented
+updated: 2026-12-30 18:52
+status: accepted
 kind: feature
 issues: [548]
 prs: [556, 558, 600, 624]
-areas: [src/lib/encryption/segmented.ts, src/lib/storage/media-storage.ts, src/lib/storage/factory.ts, src/lib/recordings/audio-encryption.ts, src/lib/env.ts, docker-compose.yml]
+areas: [src/lib/encryption/segmented.ts, src/lib/storage/media-storage.ts, src/lib/storage/factory.ts, src/lib/recordings/audio-encryption.ts, scripts/audio-encryption.ts, scripts/decrypt-audio-file.ts, src/lib/env.ts, docker-compose.yml]
 supersedes: []
 superseded-by: []
 relates: [2026-10-07-backup-scope]
@@ -136,17 +136,24 @@ required already. `off` stays for people who read the storage folder with other 
   two of them: 12 recordings on local storage and 8 on SeaweedFS all converted and read back byte for
   byte; 1,489 and 1,355 range reads during the conversion, none wrong or cut off.
 
+- 2026-12-30, the command in the built image, 6 recordings of 40 MB on local storage and 5 on SeaweedFS: encrypted with an
+  interruption in the middle, run again, decrypted; all read back byte for byte. `decrypt-audio-file.js` opened a 20 MB
+  file in a container with the key only.
+
 ## Consequences & open follow-ups
 
 - Losing `ENCRYPTION_KEY` loses the audio too, under `all` the older audio as well. The startup log names the key's ID, and so does
   the error for an object written under another key.
 - Audio that is missing or sealed under another key is tried again every few hours and only logged.
 - 2026.45 and 2026.46 do not know the column. Plaintext they write over a marked recording is not
-  converted; only the object's header tells.
+  converted by the job; `audio-encryption.js encrypt` goes by the header and finds it.
 - The conversion of one user's audio is one job, and one job runs at a time per process; a large
   library takes hours.
-- **No offline decryption tool yet** (issue 548). Until then encrypted objects are decrypted only by
-  a running app: playback, download, export or backup.
+- `audio-encryption.js` converts in both directions by the objects' headers. `decrypt` runs only under `off`,
+  because the app would encrypt again. `decrypt-audio-file.js` is a separate bundle: it must start without a
+  database and without the app's settings, which importing `@/db` or `@/lib/env` demands.
+- A rename copies the file before it locks the row, so one that began before a conversion can put the old form back.
+  The command therefore waits for the renaming jobs, reads every header again at the end and fails if one is wrong.
 - Bucket versioning keeps the plaintext of an object that is replaced; the S3 guide says so.
 - Cutting, joining chunks, converting video and preparing audio for transcription or a waveform still
   use plaintext temporary files.
@@ -163,4 +170,4 @@ required already. `off` stays for people who read the storage folder with other 
 - **2026-12-14**: format and rollout decided
 - **2026-12-22**: writing implemented, waiting for a release that reads the format
 - **2026-12-23**: 2026.45, the first release that reads the format
-- **2026-12-30**: conversion of audio stored earlier implemented
+- **2026-12-30**: conversion of audio stored earlier implemented, then the administrator's command

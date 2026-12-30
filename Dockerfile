@@ -70,6 +70,12 @@ RUN bun build scripts/backfill-mail-language.ts --target=bun --outfile=backfill-
     && bun build scripts/unlink-internal-addresses.ts --target=bun --outfile=unlink-internal-addresses.js \
     && bun build scripts/mail-segmentation-diff.ts --target=bun --outfile=mail-segmentation-diff.js
 
+# Bundle the audio encryption tools. The second needs only ENCRYPTION_KEY, no database:
+#   docker compose exec app bun audio-encryption.js status|encrypt|decrypt [--user <id>]
+#   bun decrypt-audio-file.js <input> <output>
+RUN bun build scripts/audio-encryption.ts --target=bun --outfile=audio-encryption.js \
+    && bun build scripts/decrypt-audio-file.ts --target=bun --outfile=decrypt-audio-file.js
+
 # Final runtime image
 FROM base AS runner
 WORKDIR /app
@@ -109,6 +115,10 @@ COPY --from=builder /app/encrypt-backfill.js ./encrypt-backfill.js
 COPY --from=builder /app/backfill-mail-language.js ./backfill-mail-language.js
 COPY --from=builder /app/unlink-internal-addresses.js ./unlink-internal-addresses.js
 COPY --from=builder /app/mail-segmentation-diff.js ./mail-segmentation-diff.js
+
+# Copy bundled audio encryption tools
+COPY --from=builder /app/audio-encryption.js ./audio-encryption.js
+COPY --from=builder /app/decrypt-audio-file.js ./decrypt-audio-file.js
 
 # Copy migrations folder
 COPY --from=builder /app/src/db/migrations ./src/db/migrations

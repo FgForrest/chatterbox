@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { addAbortSignal, Readable } from "node:stream";
-import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { exportJobs, recordings } from "@/db/schema";
+import { asyncJobs, exportJobs, recordings } from "@/db/schema";
 import { EncryptedObjectError } from "@/lib/encryption/segmented";
+import {
+    STORAGE_RECONCILIATION_JOB_KIND,
+    STORAGE_RECONCILIATION_SCAN_JOB_KIND,
+} from "@/lib/recordings/storage-reconciliation-job";
 import { StorageObjectMissingError } from "@/lib/storage/errors";
 import type { MediaStorage } from "@/lib/storage/media-storage";
+import { getAudioMimeType } from "@/lib/utils";
 
 const ENCRYPTED = 1;
-const TEMPORARY_CONTENT_TYPE = "application/octet-stream";
 
 const AUDIO_COLUMNS = {
     id: recordings.id,
@@ -26,26 +30,60 @@ export type StoredAudio = Pick<
 >;
 
 /**
- * What happened to one recording: `skipped` when its audio changed or went meanwhile, `missing`
- * when storage has no object for it, `unreadable` when the object is encrypted under another key
- * or damaged, `postponed` when a backup started meanwhile. None of them touches the stored audio.
+ * What happened to one recording: `unchanged` when it was in the wanted form already, `skipped`
+ * when its audio changed or went meanwhile, `missing` when storage has no object for it,
+ * `unreadable` when the object is encrypted under another key or damaged, `postponed` when a
+ * backup started meanwhile. Only `converted` touches the stored audio.
  */
 export type AudioConversion =
     | "converted"
-    | "already-encrypted"
+    | "unchanged"
     | "skipped"
     | "postponed"
     | "missing"
     | "unreadable";
 
-/** Rows whose audio is stored and not known to be encrypted. */
-export function audioToConvert() {
+/** Rows whose audio is stored. */
+function storedAudio() {
     return and(
-        isNull(recordings.audioEncryption),
         isNull(recordings.deletedAt),
         isNull(recordings.audioReapedAt),
         ne(recordings.storagePath, ""),
     );
+}
+
+/** Rows whose audio is stored and not known to be encrypted. */
+export function audioToConvert() {
+    return and(isNull(recordings.audioEncryption), storedAudio());
+}
+
+/** The next recording with stored audio after `afterId`, in id order, whatever its form. */
+export async function nextStoredAudio(
+    afterId: string,
+    userId?: string,
+): Promise<StoredAudio | null> {
+    const [row] = await db
+        .select(AUDIO_COLUMNS)
+        .from(recordings)
+        .where(
+            and(
+                userId ? eq(recordings.userId, userId) : undefined,
+                gt(recordings.id, afterId),
+                storedAudio(),
+            ),
+        )
+        .orderBy(asc(recordings.id))
+        .limit(1);
+    return row ?? null;
+}
+
+/** The recording as it is now, or null when its audio is gone. */
+export async function currentAudio(id: string): Promise<StoredAudio | null> {
+    const [row] = await db
+        .select(AUDIO_COLUMNS)
+        .from(recordings)
+        .where(and(eq(recordings.id, id), storedAudio()));
+    return row ?? null;
 }
 
 /** The user's next recording to convert after `afterId`, in id order. */
@@ -68,7 +106,7 @@ export async function nextAudioToConvert(
     return row ?? null;
 }
 
-/** A new place for the encrypted copy; never shared, as two workers may convert one recording. */
+/** A new place for the converted copy; never shared, as two workers may convert one recording. */
 export function newConversionKey(audio: StoredAudio): string {
     return `${audio.userId}/.audio-encryption/${audio.id}-${randomUUID()}`;
 }
@@ -86,6 +124,25 @@ export async function backupRunning(
         .where(eq(exportJobs.status, "processing"))
         .limit(1);
     return running !== undefined;
+}
+
+/** Whether the user's files are being renamed, which would undo or interrupt a conversion. */
+export async function filesBeingRenamed(userId: string): Promise<boolean> {
+    const [active] = await db
+        .select({ id: asyncJobs.id })
+        .from(asyncJobs)
+        .where(
+            and(
+                eq(asyncJobs.userId, userId),
+                inArray(asyncJobs.kind, [
+                    STORAGE_RECONCILIATION_SCAN_JOB_KIND,
+                    STORAGE_RECONCILIATION_JOB_KIND,
+                ]),
+                inArray(asyncJobs.status, ["pending", "processing"]),
+            ),
+        )
+        .limit(1);
+    return active !== undefined;
 }
 
 /** Remove the copy a conversion left behind, if there is one. */
@@ -188,17 +245,20 @@ async function settle(
         // Not `updatedAt`: nothing a reader of the recording sees has changed.
         await tx
             .update(recordings)
-            .set({ audioEncryption: ENCRYPTED })
+            .set({
+                audioEncryption: storage.writesEncrypted ? ENCRYPTED : null,
+            })
             .where(owned);
         return "settled";
     });
 }
 
 /**
- * Encrypt the stored audio of one recording in place. The encrypted copy is written beside it,
- * read back and compared, and only then replaces the original, so a crash at any point leaves
- * playable audio. Rejects on a failure worth another try. Unless the outcome is `converted`, the
- * caller removes what may be left at `copyKey`.
+ * Rewrite the stored audio of one recording in the form `storage` writes: encrypted, or plaintext
+ * with `AUDIO_ENCRYPTION=off`. The copy is written beside it, read back and compared, and only
+ * then replaces the original, so a crash at any point leaves playable audio. Rejects on a failure
+ * worth another try. Unless the outcome is `converted`, the caller removes what may be left at
+ * `copyKey`.
  */
 export async function convertRecordingAudio(
     storage: MediaStorage,
@@ -206,8 +266,6 @@ export async function convertRecordingAudio(
     copyKey: string,
     signal: AbortSignal,
 ): Promise<AudioConversion> {
-    if (!storage.writesEncrypted)
-        throw new Error("Audio encryption is switched off");
     let stored: Awaited<ReturnType<MediaStorage["inspect"]>>;
     try {
         stored = await storage.inspect(audio.storagePath, signal);
@@ -216,7 +274,7 @@ export async function convertRecordingAudio(
         if (error instanceof EncryptedObjectError) return "unreadable";
         throw error;
     }
-    if (stored.encrypted) {
+    if (stored.encrypted === storage.writesEncrypted) {
         const outcome = await settle(
             storage,
             audio,
@@ -224,7 +282,7 @@ export async function convertRecordingAudio(
             null,
             signal,
         );
-        return outcome === "settled" ? "already-encrypted" : outcome;
+        return outcome === "settled" ? "unchanged" : outcome;
     }
 
     try {
@@ -235,13 +293,13 @@ export async function convertRecordingAudio(
         await storage.uploadStream(
             copyKey,
             source.stream,
-            TEMPORARY_CONTENT_TYPE,
+            getAudioMimeType(audio.storagePath),
         );
         signal.throwIfAborted();
         const original = source.digest();
         const copy = await digestOf(storage, copyKey, signal);
         if (copy.size !== original.size || copy.sha256 !== original.sha256)
-            throw new Error("The encrypted copy does not match the audio");
+            throw new Error("The converted copy does not match the audio");
         // Not under the lock: it can take seconds, and a backup may start meanwhile.
         await storage.flushFile?.(copyKey);
         const outcome = await settle(
