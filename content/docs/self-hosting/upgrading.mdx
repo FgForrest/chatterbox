@@ -199,8 +199,10 @@ Nothing has to be set. Before you upgrade:
   already stored plays again then. What 2026.45 or 2026.46 writes over a converted
   recording stays unencrypted.
 
-The conversion pauses while a backup is being made and goes on after a restart.
-Lines starting with `[audio-encryption]` in the log say how many recordings were
+The conversion goes on after a restart. It pauses while a backup is being made or a
+person's files are being renamed; if a restart interrupted a backup, the pause can
+take up to three and a half hours. Lines starting with `[audio-encryption]` in the
+log name the pause, and at the end say how many recordings were
 converted, how many had a missing or unreadable file, and how many failed. None of
 those is changed; they are tried again every few hours and at the next start. The migration (0177) adds one empty column,
 `recordings.audio_encryption`. In a bucket with versioning the unencrypted versions

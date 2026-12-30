@@ -516,6 +516,96 @@ describeWithDatabase("converting stored audio (PostgreSQL)", () => {
         expect(await isEncrypted(fine)).toBe(true);
     });
 
+    /** Leaves the pass as a process killed while converting `id` would. */
+    const killedAt = (id: string, more: Record<string, unknown> = {}) =>
+        database.db.update(asyncJobs).set({
+            status: "pending",
+            claimToken: null,
+            payload: { after: "", converting: COPY, convertingId: id, ...more },
+        });
+
+    it("tries an interrupted recording once more, then goes on behind it", async () => {
+        const heavy = await recording("a", audio(1));
+        const fine = await recording("b", audio(2));
+        await seedAudioEncryptionJobs();
+        await killedAt("a", { interruptedId: "a" });
+        await expect(attempt()).rejects.toThrow("could not be encrypted");
+        expect(await isEncrypted(heavy)).toBe(false);
+        expect(await isEncrypted(fine)).toBe(true);
+
+        await killedAt("a");
+        expect(await attempt()).toEqual({ converted: 1, unusable: 0 });
+        expect(await isEncrypted(heavy)).toBe(true);
+    });
+
+    it("gives up a recording whose storage never answers, and cleans up after a late answer", async () => {
+        const hung = await recording("a", audio(1));
+        const fine = await recording("b", audio(2));
+        await seedAudioEncryptionJobs();
+        const limit = new AbortController();
+        vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+        const upload = MediaStorage.prototype.uploadStream;
+        let answer = () => {};
+        let late: Promise<unknown> = Promise.resolve();
+        vi.spyOn(MediaStorage.prototype, "uploadStream").mockImplementationOnce(
+            function (this: MediaStorage, ...args) {
+                late = upload.apply(this, args).then(async (key) => {
+                    limit.abort(new Error("took too long"));
+                    await new Promise<void>((resolve) => {
+                        answer = resolve;
+                    });
+                    await store(args[0], audio(1));
+                    return key;
+                });
+                return late as ReturnType<typeof upload>;
+            },
+        );
+        await expect(attempt()).rejects.toThrow("could not be encrypted");
+        expect((await onDisk(hung)).equals(audio(1))).toBe(true);
+        expect(await isEncrypted(fine)).toBe(true);
+        expect(await leftovers()).toBe(0);
+        answer();
+        await late;
+        await vi.waitFor(async () => expect(await leftovers()).toBe(0));
+    });
+
+    it.each([
+        "new",
+        "off",
+    ])("removes a copy left behind also after a change to %s", async (mode) => {
+        await recording("a", audio(1));
+        await seedAudioEncryptionJobs();
+        await store(COPY, audio(1));
+        await killedAt("a");
+        await database.db.update(asyncJobs).set({ status: "failed" });
+        mocks.env.AUDIO_ENCRYPTION = mode;
+        expect(await seedAudioEncryptionJobs()).toBe(1);
+        expect(await attempt()).toEqual({ stopped: true });
+        expect(await leftovers()).toBe(0);
+    });
+
+    it("logs a wait once, not on every try, and ignores a queued backup", async () => {
+        await recording("a", audio(1));
+        const [backup] = await database.db
+            .insert(exportJobs)
+            .values({ userId: OWNER, status: "processing" })
+            .returning();
+        await seedAudioEncryptionJobs();
+        for (let i = 0; i < 3; i++) {
+            await expect(attempt()).rejects.toBeInstanceOf(JobDeferredError);
+            await reclaim();
+        }
+        const lines = vi
+            .mocked(console.log)
+            .mock.calls.filter(([line]) => String(line).includes("backup"));
+        expect(lines).toHaveLength(1);
+        await database.db
+            .update(exportJobs)
+            .set({ status: "pending" })
+            .where(eq(exportJobs.id, backup.id));
+        expect(await attempt()).toEqual({ converted: 1, unusable: 0 });
+    });
+
     it("waits until the user's files have their names", async () => {
         const key = await recording("a", audio(1));
         await database.db.insert(asyncJobs).values({
@@ -542,7 +632,7 @@ describeWithDatabase("converting stored audio (PostgreSQL)", () => {
             async function (this: MediaStorage, ...args) {
                 await database.db
                     .insert(exportJobs)
-                    .values({ userId: OWNER, status: "pending" });
+                    .values({ userId: OWNER, status: "processing" });
                 return upload.apply(this, args);
             },
         );

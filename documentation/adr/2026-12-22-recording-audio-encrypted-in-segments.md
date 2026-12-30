@@ -1,7 +1,7 @@
 ---
 title: Recording audio is encrypted by the app in 64 KiB segments, readers ship before writers
 date: 2026-12-22
-updated: 2026-12-27 12:50
+updated: 2026-12-30 18:00
 status: partially-implemented
 kind: feature
 issues: [548]
@@ -105,9 +105,12 @@ required already. `off` stays for people who read the storage folder with other 
 - `recordings.audio_encryption` is a hint for the conversion only. Whatever writes other bytes to a
   recording's audio, or points the row at another object, must set it to null.
 - The conversion replaces an object only under the row's lock, after it has compared the row and the
-  object's version with what it read; deletion and retention remove audio under the same lock, so a
+  object's version with what it read. Deletion, retention and erasure mark the row under the same lock, so a
   late copy cannot bring removed audio back. One gap: S3 may finish a copy after the connection
   that asked for it, and with it the lock, is gone.
+- The conversion waits while a backup is being made (a local read ends when its file is replaced) and
+  while the user's files are being renamed (the renaming would interrupt it or clear the mark). The wait for a backup is as long as
+  the backup worker takes one for running, also one whose process died (3.5 hours).
 - Someone who can write to the storage can swap two whole objects of the same instance unnoticed.
 
 ## Verification
@@ -129,6 +132,9 @@ required already. `off` stays for people who read the storage folder with other 
   with one chunk sent twice at once, a cut, a backup, audio stored before in plaintext, and encrypted audio read with
   `off`; playback and seeking also in Chromium. Over an S3-compatible
   store (SeaweedFS) the same, except the browser and reading with `off`.
+- 2026-12-30, the built image, plaintext uploads of 60 MB converted after a restart with `all`, the process killed after
+  two of them: 12 recordings on local storage and 8 on SeaweedFS all converted and read back byte for
+  byte; 1,489 and 1,355 range reads during the conversion, none wrong or cut off.
 
 ## Consequences & open follow-ups
 
@@ -157,4 +163,4 @@ required already. `off` stays for people who read the storage folder with other 
 - **2026-12-14**: format and rollout decided
 - **2026-12-22**: writing implemented, waiting for a release that reads the format
 - **2026-12-23**: 2026.45, the first release that reads the format
-- **2026-12-27**: conversion of audio stored earlier implemented
+- **2026-12-30**: conversion of audio stored earlier implemented

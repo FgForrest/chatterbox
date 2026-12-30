@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Readable } from "node:stream";
-import { and, asc, eq, gt, inArray, isNull, ne } from "drizzle-orm";
+import { addAbortSignal, Readable } from "node:stream";
+import { and, asc, eq, gt, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { exportJobs, recordings } from "@/db/schema";
 import { EncryptedObjectError } from "@/lib/encryption/segmented";
@@ -73,14 +73,17 @@ export function newConversionKey(audio: StoredAudio): string {
     return `${audio.userId}/.audio-encryption/${audio.id}-${randomUUID()}`;
 }
 
-/** A local read ends when its file is replaced, which would cost a backup that recording. */
+/**
+ * Whether a backup is reading audio: a local read ends when its file is replaced, which would cost
+ * the backup that recording. One still queued opens its files later and does not count.
+ */
 export async function backupRunning(
     executor: Pick<typeof db, "select"> = db,
 ): Promise<boolean> {
     const [running] = await executor
         .select({ id: exportJobs.id })
         .from(exportJobs)
-        .where(inArray(exportJobs.status, ["pending", "processing"]))
+        .where(eq(exportJobs.status, "processing"))
         .limit(1);
     return running !== undefined;
 }
@@ -103,6 +106,8 @@ interface Digest {
 }
 
 function measured(source: Readable, signal: AbortSignal) {
+    // A read that hangs would never look at the signal.
+    addAbortSignal(signal, source);
     const hash = createHash("sha256");
     let size = 0;
     async function* chunks() {
@@ -220,22 +225,32 @@ export async function convertRecordingAudio(
         return outcome === "settled" ? "already-encrypted" : outcome;
     }
 
-    const source = measured(
-        await storage.downloadStream(audio.storagePath),
-        signal,
-    );
-    await storage.uploadStream(copyKey, source.stream, TEMPORARY_CONTENT_TYPE);
-    signal.throwIfAborted();
-    const original = source.digest();
-    const copy = await digestOf(storage, copyKey, signal);
-    if (copy.size !== original.size || copy.sha256 !== original.sha256)
-        throw new Error("The encrypted copy does not match the audio");
-    const outcome = await settle(
-        storage,
-        audio,
-        stored.version,
-        copyKey,
-        signal,
-    );
-    return outcome === "settled" ? "converted" : outcome;
+    try {
+        const source = measured(
+            await storage.downloadStream(audio.storagePath),
+            signal,
+        );
+        await storage.uploadStream(
+            copyKey,
+            source.stream,
+            TEMPORARY_CONTENT_TYPE,
+        );
+        signal.throwIfAborted();
+        const original = source.digest();
+        const copy = await digestOf(storage, copyKey, signal);
+        if (copy.size !== original.size || copy.sha256 !== original.sha256)
+            throw new Error("The encrypted copy does not match the audio");
+        const outcome = await settle(
+            storage,
+            audio,
+            stored.version,
+            copyKey,
+            signal,
+        );
+        return outcome === "settled" ? "converted" : outcome;
+    } catch (error) {
+        // An abandoned conversion may get here after its caller has cleaned up.
+        await discardConversionCopy(storage, copyKey).catch(() => {});
+        throw error;
+    }
 }

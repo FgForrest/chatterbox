@@ -207,8 +207,10 @@ aktualizací:
   přehraje. Co vydání 2026.45 nebo 2026.46 zapíše přes převedenou nahrávku, zůstane
   nešifrované.
 
-Převod se během vytváření zálohy pozastaví a po restartu pokračuje. Řádky
-`[audio-encryption]` v logu říkají, kolik nahrávek se převedlo, kolik jich mělo
+Převod po restartu pokračuje. Pozastaví se, když se vytváří záloha nebo se
+přejmenovávají soubory daného člověka; pokud restart přerušil zálohu, může pauza trvat
+až tři a půl hodiny. Řádky `[audio-encryption]` v logu uvádějí důvod pauzy a na konci
+říkají, kolik nahrávek se převedlo, kolik jich mělo
 chybějící nebo nečitelný soubor a u kolika převod selhal. Takové soubory zůstanou, jak
 jsou, a převod je zkusí znovu každých pár hodin a při dalším startu. Migrace (0177) přidává jeden prázdný sloupec `recordings.audio_encryption`.
 V kontejneru s verzováním zůstanou nešifrované verze, dokud je neodstraní

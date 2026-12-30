@@ -16,6 +16,10 @@ export interface AudioEncryptionJobPayload {
     after: string;
     /** Storage key of an encrypted copy that may exist and has not replaced its original. */
     converting: string | null;
+    /** The recording of that copy. */
+    convertingId: string | null;
+    /** A recording whose conversion ended with the process or the attempt, once so far. */
+    interruptedId: string | null;
     converted: number;
     /** No object in storage, or one this instance's key does not open. */
     unusable: number;
@@ -23,42 +27,60 @@ export interface AudioEncryptionJobPayload {
     failed: number;
     /** Failures since the last recording that did not fail. */
     failedInRow: number;
+    /** What the log said last and when, so that a long wait does not repeat it all the time. */
+    said: string | null;
+    saidAt: number;
 }
 
 export const NEW_AUDIO_ENCRYPTION_PASS: AudioEncryptionJobPayload = {
     after: "",
     converting: null,
+    convertingId: null,
+    interruptedId: null,
     converted: 0,
     unusable: 0,
     failed: 0,
     failedInRow: 0,
+    said: null,
+    saidAt: 0,
 };
+
+const isText = (value: unknown) => value === null || typeof value === "string";
 
 /** Validate a persisted pass. */
 export function parseAudioEncryptionJobPayload(
     raw: Record<string, unknown>,
 ): AudioEncryptionJobPayload {
-    const { after, converting, converted, unusable, failed, failedInRow } = {
-        ...NEW_AUDIO_ENCRYPTION_PASS,
-        ...raw,
-    };
+    const pass = { ...NEW_AUDIO_ENCRYPTION_PASS, ...raw };
+    const texts = [
+        pass.converting,
+        pass.convertingId,
+        pass.interruptedId,
+        pass.said,
+    ];
+    const counts = [
+        pass.converted,
+        pass.unusable,
+        pass.failed,
+        pass.failedInRow,
+        pass.saidAt,
+    ];
     if (
-        typeof after !== "string" ||
-        (converting !== null && typeof converting !== "string") ||
-        typeof converted !== "number" ||
-        typeof unusable !== "number" ||
-        typeof failed !== "number" ||
-        typeof failedInRow !== "number"
+        typeof pass.after !== "string" ||
+        !texts.every(isText) ||
+        !counts.every((count) => typeof count === "number")
     )
         throw new InvalidJobPayloadError(
             AUDIO_ENCRYPTION_JOB_KIND,
             "the pass has an unexpected shape",
         );
-    return { after, converting, converted, unusable, failed, failedInRow };
+    return pass;
 }
 
-/** Copies that a job left behind when it was given up, by user. */
-async function abandonedCopies(): Promise<Map<string, string>> {
+/** Passes given up in the middle of a recording, by user: to go on with, and a copy to remove. */
+async function abandonedPasses(): Promise<
+    Map<string, Record<string, unknown>>
+> {
     const latest = await db
         .selectDistinctOn([asyncJobs.userId], {
             userId: asyncJobs.userId,
@@ -68,18 +90,15 @@ async function abandonedCopies(): Promise<Map<string, string>> {
         .from(asyncJobs)
         .where(eq(asyncJobs.kind, AUDIO_ENCRYPTION_JOB_KIND))
         .orderBy(asyncJobs.userId, desc(asyncJobs.createdAt));
-    const copies = new Map<string, string>();
-    for (const { userId, status, payload } of latest) {
-        const converting = payload.converting;
-        if (status === "failed" && typeof converting === "string")
-            copies.set(userId, converting);
-    }
-    return copies;
+    return new Map(
+        latest
+            .filter((job) => job.status === "failed" && job.payload.converting)
+            .map((job) => [job.userId, job.payload]),
+    );
 }
 
-/** Queue one pass for every user with audio not known to be encrypted, or a copy to remove. */
-export async function seedAudioEncryptionJobs(): Promise<number> {
-    if (env.AUDIO_ENCRYPTION !== "all") return 0;
+async function ownersOfAudioToConvert(): Promise<string[]> {
+    if (env.AUDIO_ENCRYPTION !== "all") return [];
     const owners = await db
         .select({ userId: users.id })
         .from(users)
@@ -93,10 +112,18 @@ export async function seedAudioEncryptionJobs(): Promise<number> {
                     ),
             ),
         );
-    const copies = await abandonedCopies();
+    return owners.map((owner) => owner.userId);
+}
+
+/**
+ * Queue one pass for every user with audio not known to be encrypted. In every mode, also for a
+ * user whose last pass left a copy to remove.
+ */
+export async function seedAudioEncryptionJobs(): Promise<number> {
+    const abandoned = await abandonedPasses();
     const userIds = new Set([
-        ...owners.map((owner) => owner.userId),
-        ...copies.keys(),
+        ...(await ownersOfAudioToConvert()),
+        ...abandoned.keys(),
     ]);
     let queued = 0;
     for (const userId of userIds) {
@@ -107,7 +134,7 @@ export async function seedAudioEncryptionJobs(): Promise<number> {
             maxAttempts: AUDIO_ENCRYPTION_MAX_ATTEMPTS,
             payload: {
                 ...NEW_AUDIO_ENCRYPTION_PASS,
-                converting: copies.get(userId) ?? null,
+                ...abandoned.get(userId),
             },
         });
         if (created) queued++;
@@ -135,7 +162,7 @@ let started = false;
 
 /** Queue conversions now and every few hours. Safe to call more than once per process. */
 export function startAudioEncryptionSeeder(): void {
-    if (started || env.AUDIO_ENCRYPTION !== "all") return;
+    if (started) return;
     started = true;
     void seed();
     setInterval(() => void seed(), SEED_INTERVAL_MS).unref?.();
