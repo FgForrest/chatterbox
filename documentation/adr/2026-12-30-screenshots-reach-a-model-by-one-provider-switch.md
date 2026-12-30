@@ -5,7 +5,7 @@ updated: 2026-12-30 21:45
 status: accepted
 kind: feature
 issues: [547]
-prs: []
+prs: [626]
 areas: [src/lib/summary/screenshot-prompt.ts, src/lib/summary/summary-screenshots.ts, src/lib/summary/summary-model.ts, src/lib/summary/generate-summary.ts, src/db/schema.ts]
 supersedes: []
 superseded-by: []
