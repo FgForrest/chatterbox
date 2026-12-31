@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Readable } from "node:stream";
+import { inspect } from "node:util";
 import {
     CreateMultipartUploadCommand,
     S3Client,
@@ -182,6 +183,31 @@ describe("a Plaud sync that stops responding", () => {
         expect(result.errorCode).toBeUndefined();
         expect(error.mock.calls.flat().join("\n")).not.toContain("stuck");
     });
+});
+
+it("logs a recording that failed without what Plaud answered", async () => {
+    stubDatabase([]);
+    (createPlaudClient as Mock).mockResolvedValue({
+        getRecordings: async () => ({
+            data_file_list: [{ id: "file-1", version_ms: 1 }],
+        }),
+        downloadRecording: () =>
+            Promise.reject(
+                new AppError(
+                    ErrorCode.PLAUD_API_ERROR,
+                    "A private title",
+                    400,
+                    { plaudStatus: 404, bodySnippet: "A private title" },
+                ),
+            ),
+    });
+
+    await syncRecordingsForUser("one-failure");
+
+    const logged = inspect(error.mock.calls, { depth: null });
+    expect(logged).toContain("file-1:");
+    expect(logged).toContain("PLAUD_API_ERROR plaudStatus=404");
+    expect(logged).not.toContain("private title");
 });
 
 describe("a request to Plaud", () => {

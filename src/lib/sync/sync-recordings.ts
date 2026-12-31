@@ -18,7 +18,12 @@ import { sniffAudio } from "@/lib/audio/sniff";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { encryptText } from "@/lib/encryption/fields";
 import { env } from "@/lib/env";
-import { AppError, ErrorCode, mapErrorToAppError } from "@/lib/errors";
+import {
+    AppError,
+    describeErrorForLog,
+    ErrorCode,
+    mapErrorToAppError,
+} from "@/lib/errors";
 import { notifyLibraryChanged } from "@/lib/events/personal";
 import { exportRecordingSidecarsIfEnabled } from "@/lib/export/document-sidecars";
 import { type AppLocale, normalizeLocale } from "@/lib/i18n/config";
@@ -729,9 +734,10 @@ async function processRecording(
         ) {
             throw error;
         }
+        // An `AppError` can carry a piece of Plaud's answer.
         console.error(
             `[sync] Failed to sync Plaud recording ${plaudRecording.id}:`,
-            error,
+            error instanceof AppError ? describeErrorForLog(error) : error,
         );
         const mapped = mapErrorToAppError(error);
         const message =
