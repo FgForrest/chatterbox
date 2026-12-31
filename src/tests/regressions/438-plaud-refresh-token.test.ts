@@ -2620,7 +2620,10 @@ describe("transient failures of the early refresh", () => {
 
         expect(result.errorCode).toBe(ErrorCode.PLAUD_UPSTREAM_ERROR);
         expect(result.needsReconnect).toBeFalsy();
-        expect(updates.set).not.toHaveBeenCalled();
+        expect(updates.set).toHaveBeenCalledExactlyOnceWith({
+            lastSyncErrorCode: ErrorCode.PLAUD_UPSTREAM_ERROR,
+            lastSyncErrorAt: expect.any(Date),
+        });
     });
 
     it.each(

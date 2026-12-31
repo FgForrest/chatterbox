@@ -14,6 +14,8 @@ Started once per app process from `src/instrumentation.ts` (`startBackgroundSync
 
 A sync cannot hold up the others for good. Each request to Plaud has a time limit (30 seconds; a recording's audio may take as long as it needs while data keeps arriving), and the worker stops waiting for a sync that has made no progress for 20 minutes. Such a sync keeps its user's slot until it ends, so that user is not synced meanwhile; everyone else is.
 
+Settings → Plaud account shows the user when the last sync finished, why the last one failed, and how many recordings it could not store.
+
 The app log says what happened. Users appear as internal ids:
 
 - `[sync] user=… duration=…ms new=… updated=… errors=…`: a sync ended, with a `code` when it failed.

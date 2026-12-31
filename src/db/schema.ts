@@ -433,7 +433,16 @@ export const plaudConnections = pgTable(
         // Distinct from deleting the row: the connection and synced recordings
         // stay put so reconnect is a modal, not re-onboarding.
         invalidatedAt: timestamp("invalidated_at"),
+        // When a sync last went through the whole list of recordings.
         lastSync: timestamp("last_sync"),
+        // Recordings that failed in that sync; the next one tries them again.
+        lastSyncFailedRecordings: integer("last_sync_failed_recordings")
+            .notNull()
+            .default(0),
+        // Set when a whole sync failed: an `ErrorCode` or SYNC_STALLED, never a
+        // message. Cleared by the next sync that finishes and on reconnect.
+        lastSyncErrorCode: text("last_sync_error_code"),
+        lastSyncErrorAt: timestamp("last_sync_error_at"),
         createdAt: timestamp("created_at").notNull().defaultNow(),
         updatedAt: timestamp("updated_at").notNull().defaultNow(),
     },

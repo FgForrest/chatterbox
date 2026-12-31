@@ -42,6 +42,11 @@ import {
     selectContentItems,
 } from "@/lib/plaud/content";
 import { markPlaudConnectionInvalidated } from "@/lib/plaud/persist-connection";
+import {
+    clearSyncStall,
+    recordSyncFailure,
+    SYNC_STALLED,
+} from "@/lib/plaud/sync-status";
 import { buildRecordingStagingPath } from "@/lib/recordings/filename";
 import { importedDetectedLanguage } from "@/lib/recordings/language";
 import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
@@ -93,6 +98,8 @@ class SyncProgress {
     private lastActivityAt = this.startedAt;
     private readonly steps = new Map<string, string>();
     stalled = false;
+    /** Known once the run has read the connection. */
+    connectionId?: string;
 
     /** Record the step `key` (a recording, or the run itself) is at. */
     step(key: string, name: string): void {
@@ -885,6 +892,15 @@ async function runAndReport(
                 `[sync] user=${userId} duration=${Date.now() - progress.startedAt}ms new=${result.newRecordings} updated=${result.updatedRecordings} errors=${result.errors.length}${code}`,
             );
         }
+        const { connectionId, stalled } = progress;
+        // `needsReconnect` is set when Plaud rejected the sign-in: the
+        // connection has its own mark for that.
+        const rejected = result.needsReconnect !== undefined;
+        if (connectionId && result.errorCode && !rejected) {
+            await recordSyncFailure(userId, connectionId, result.errorCode);
+        } else if (connectionId && stalled && !result.errorCode) {
+            await clearSyncStall(userId, connectionId);
+        }
         // Once for the whole sync; an updated recording announced itself.
         if (result.newRecordings > 0) await notifyLibraryChanged(userId);
         return result;
@@ -906,7 +922,15 @@ async function stopWaitingWhenStalled(
             console.error(
                 `[sync] user=${userId} stuck, no longer waiting for it ${progress.describe()}`,
             );
-            // What it stored before it got stuck. Not awaited: nothing here may wait.
+            // Not awaited: nothing here may wait.
+            if (progress.connectionId) {
+                void recordSyncFailure(
+                    userId,
+                    progress.connectionId,
+                    SYNC_STALLED,
+                );
+            }
+            // What it stored before it got stuck.
             void notifyLibraryChanged(userId).catch(() => {});
             resolve(stalledResult());
         }, STALL_CHECK_MS);
@@ -978,6 +1002,7 @@ async function runSyncRecordingsForUser(
         };
 
         connectionId = connection.id;
+        progress.connectionId = connection.id;
         let refreshRejection: PlaudTokenRejection | undefined;
         const plaudClient = await createPlaudClient(connection, {
             onRefreshRejected: (error) => {
@@ -993,6 +1018,7 @@ async function runSyncRecordingsForUser(
         let page = 0;
         let hasMore = true;
         let consecutiveEmptyPages = 0;
+        let failedRecordings = 0;
 
         while (hasMore && page < SYNC_CONFIG.MAX_PAGES) {
             const skip = page * SYNC_CONFIG.PAGE_SIZE;
@@ -1039,6 +1065,7 @@ async function runSyncRecordingsForUser(
                 result.newRecordings += batchResult.newCount;
                 result.updatedRecordings += batchResult.updatedCount;
                 result.errors.push(...batchResult.errors);
+                failedRecordings += batchResult.errors.length;
                 allNewRecordingNames.push(...batchResult.newRecordingNames);
                 importCandidates.push(...batchResult.importCandidates);
                 if (batchResult.connectionError)
@@ -1054,7 +1081,10 @@ async function runSyncRecordingsForUser(
                 pageCandidateCount === 0
             ) {
                 consecutiveEmptyPages++;
-                if (consecutiveEmptyPages >= 2) {
+                // Go on to what failed last time, however deep it is.
+                const failuresAhead =
+                    failedRecordings < connection.lastSyncFailedRecordings;
+                if (consecutiveEmptyPages >= 2 && !failuresAhead) {
                     if (context.importPlaudContent) {
                         if (
                             !(await hasUnseenPlaudContentGaps(
@@ -1087,6 +1117,9 @@ async function runSyncRecordingsForUser(
             .update(plaudConnections)
             .set({
                 lastSync: new Date(),
+                lastSyncFailedRecordings: failedRecordings,
+                lastSyncErrorCode: null,
+                lastSyncErrorAt: null,
                 ...(workspaceIdChanged
                     ? { workspaceId: resolvedWorkspaceId }
                     : {}),
