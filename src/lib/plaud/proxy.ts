@@ -15,6 +15,7 @@ interface ProxyCache {
 }
 
 const CACHE_TTL_MS = 5 * 60_000;
+const PROXY_LIST_TIMEOUT_MS = 10_000;
 const WEBSHARE_LIST_URL =
     "https://proxy.webshare.io/api/v2/proxy/list/?mode=direct&page=1&page_size=100";
 
@@ -28,6 +29,7 @@ async function fetchProxyList(): Promise<WebshareProxy[]> {
     try {
         const res = await fetch(WEBSHARE_LIST_URL, {
             headers: { Authorization: `Token ${apiKey}` },
+            signal: AbortSignal.timeout(PROXY_LIST_TIMEOUT_MS),
         });
         if (!res.ok) {
             console.warn(

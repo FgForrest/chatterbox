@@ -78,12 +78,53 @@ interface SyncResult {
     errorCode?: ErrorCode;
 }
 
+// Above the 15 minutes after which S3 storage gives up a silent upload.
+const STALL_LIMIT_MS = 20 * 60_000;
+const STALL_CHECK_MS = 60_000;
+
+/** What a running sync is doing, so that one that stops can be named. */
+class SyncProgress {
+    readonly startedAt = Date.now();
+    private lastActivityAt = this.startedAt;
+    private readonly steps = new Map<string, string>();
+    stalled = false;
+
+    /** Record the step `key` (a recording, or the run itself) is at. */
+    step(key: string, name: string): void {
+        this.active();
+        this.steps.set(key, name);
+    }
+
+    /** The current step is still moving. */
+    active(): void {
+        this.lastActivityAt = Date.now();
+    }
+
+    done(key: string): void {
+        this.active();
+        this.steps.delete(key);
+    }
+
+    idleMs(): number {
+        return Date.now() - this.lastActivityAt;
+    }
+
+    describe(): string {
+        const steps = [...new Set(this.steps.values())].join(",");
+        return `since=${new Date(this.startedAt).toISOString()} idle=${Math.round(this.idleMs() / 1000)}s steps=${steps}`;
+    }
+}
+
 // Per-user in-flight dedup within one process. Cross-process correctness
 // is enforced by `enforcePlaudSyncRateLimit` at the route boundary.
-const inFlightSyncs = new Map<string, Promise<SyncResult>>();
+const inFlightSyncs = new Map<
+    string,
+    { progress: SyncProgress; result: Promise<SyncResult> }
+>();
 
 interface SyncContext {
     userId: string;
+    progress: SyncProgress;
     /** Master opt-in: import Plaud's native transcript/summary on sync (#204). */
     importPlaudContent: boolean;
     emailNotifications: boolean;
@@ -406,6 +447,7 @@ async function processRecording(
             return { status: "skipped" };
         }
 
+        context.progress.step(plaudRecording.id, "download-audio");
         const isV4 = plaudRecording.source === "v4";
         if (isV4) {
             plaudRecording = await plaudClient.hydrateRecording(plaudRecording);
@@ -426,6 +468,7 @@ async function processRecording(
             };
         }
 
+        context.progress.step(plaudRecording.id, "store-audio");
         const sniffed = sniffAudio(audioBuffer);
         const fileExtension = sniffed.extension;
         const storageKey = await resolveStorageKey(
@@ -700,6 +743,8 @@ async function processRecording(
             status: "error",
             error: `Failed to sync ${plaudRecording.filename}: ${message}`,
         };
+    } finally {
+        context.progress.done(listedRecording.id);
     }
 }
 
@@ -773,20 +818,67 @@ async function processBatch(
     };
 }
 
-/** Paginated, batched sync. Coalesces concurrent same-user calls in-process. */
+/** Users whose earlier sync is stuck in this process and still holds their slot. */
+export function usersWithStuckSync(): string[] {
+    return [...inFlightSyncs]
+        .filter(([, { progress }]) => progress.stalled)
+        .map(([userId]) => userId);
+}
+
+function stalledResult(): SyncResult {
+    return {
+        newRecordings: 0,
+        updatedRecordings: 0,
+        errors: ["Sync failed: the sync stopped responding."],
+        errorCode: ErrorCode.INTERNAL_ERROR,
+    };
+}
+
+/**
+ * Paginated, batched sync. Coalesces concurrent same-user calls in-process.
+ *
+ * Gives up waiting for a run that makes no progress for `STALL_LIMIT_MS`, so
+ * that it cannot hold up other users. That run keeps the user's slot until it
+ * ends: it may hold a row lock and a database connection, and every new run
+ * beside it would take another.
+ */
 export async function syncRecordingsForUser(
     userId: string,
 ): Promise<SyncResult> {
     const inFlight = inFlightSyncs.get(userId);
+    if (inFlight?.progress.stalled) {
+        console.warn(
+            `[sync] user=${userId} not started, an earlier sync is stuck ${inFlight.progress.describe()}`,
+        );
+        return stalledResult();
+    }
     if (inFlight) {
-        const shared = await inFlight;
+        const shared = await inFlight.result;
         return { ...shared, inProgress: true };
     }
 
-    const run = runSyncRecordingsForUser(userId);
-    inFlightSyncs.set(userId, run);
+    const progress = new SyncProgress();
+    const result = stopWaitingWhenStalled(
+        userId,
+        progress,
+        runAndReport(userId, progress),
+    );
+    inFlightSyncs.set(userId, { progress, result });
+    return result;
+}
+
+async function runAndReport(
+    userId: string,
+    progress: SyncProgress,
+): Promise<SyncResult> {
     try {
-        const result = await run;
+        const result = await runSyncRecordingsForUser(userId, progress);
+        if (!result.skipped) {
+            const code = result.errorCode ? ` code=${result.errorCode}` : "";
+            console.log(
+                `[sync] user=${userId} duration=${Date.now() - progress.startedAt}ms new=${result.newRecordings} updated=${result.updatedRecordings} errors=${result.errors.length}${code}`,
+            );
+        }
         // Once for the whole sync; an updated recording announced itself.
         if (result.newRecordings > 0) await notifyLibraryChanged(userId);
         return result;
@@ -795,7 +887,37 @@ export async function syncRecordingsForUser(
     }
 }
 
-async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
+async function stopWaitingWhenStalled(
+    userId: string,
+    progress: SyncProgress,
+    run: Promise<SyncResult>,
+): Promise<SyncResult> {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stalled = new Promise<SyncResult>((resolve) => {
+        timer = setInterval(() => {
+            if (progress.idleMs() < STALL_LIMIT_MS) return;
+            progress.stalled = true;
+            console.error(
+                `[sync] user=${userId} stuck, no longer waiting for it ${progress.describe()}`,
+            );
+            // What it stored before it got stuck. Not awaited: nothing here may wait.
+            void notifyLibraryChanged(userId).catch(() => {});
+            resolve(stalledResult());
+        }, STALL_CHECK_MS);
+        timer.unref?.();
+    });
+    try {
+        return await Promise.race([run, stalled]);
+    } finally {
+        clearInterval(timer);
+    }
+}
+
+async function runSyncRecordingsForUser(
+    userId: string,
+    progress: SyncProgress,
+): Promise<SyncResult> {
+    progress.step("run", "connect");
     const result: SyncResult = {
         newRecordings: 0,
         updatedRecordings: 0,
@@ -839,6 +961,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
 
         const context: SyncContext = {
             userId,
+            progress,
             importPlaudContent: settings?.importPlaudContent ?? false,
             emailNotifications: settings?.emailNotifications ?? false,
             barkNotifications: settings?.barkNotifications ?? false,
@@ -854,6 +977,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
             onRefreshRejected: (error) => {
                 refreshRejection = error;
             },
+            onActivity: () => progress.active(),
         });
         const storage = createMediaStorage();
         const allNewRecordingNames: string[] = [];
@@ -866,6 +990,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
 
         while (hasMore && page < SYNC_CONFIG.MAX_PAGES) {
             const skip = page * SYNC_CONFIG.PAGE_SIZE;
+            progress.step("run", "list-recordings");
             const recordingsResponse = await plaudClient.getRecordings(
                 skip,
                 SYNC_CONFIG.PAGE_SIZE,
@@ -880,6 +1005,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
                 break;
             }
 
+            progress.step("run", "recordings");
             let pageNew = 0;
             let pageUpdated = 0;
             let pageCandidateCount = 0;
@@ -946,6 +1072,7 @@ async function runSyncRecordingsForUser(userId: string): Promise<SyncResult> {
             page++;
         }
 
+        progress.step("run", "finish");
         const resolvedWorkspaceId = plaudClient.workspaceId;
         const workspaceIdChanged =
             !!resolvedWorkspaceId &&
@@ -1104,6 +1231,7 @@ async function importPlaudContent(
 
     for (const candidate of candidates) {
         if (tokenDead) break;
+        context.progress.step("run", "import-content");
         let filled = false;
         try {
             const gaps = await loadPlaudContentGaps(

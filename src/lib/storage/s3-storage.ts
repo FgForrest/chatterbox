@@ -44,6 +44,8 @@ class S3ReadMetadataError extends Error {
     }
 }
 
+// With no part finished for this long the upload is given up. S3 may still store a request it already has.
+const UPLOAD_IDLE_MS = 15 * 60_000;
 const MAX_OFFSET = BigInt(Number.MAX_SAFE_INTEGER);
 
 function isObjectMissing(error: unknown): boolean {
@@ -451,7 +453,18 @@ export class S3Storage implements StorageProvider {
                     ContentType: contentType,
                 },
             });
-            await upload.done();
+            let idle: ReturnType<typeof setTimeout> | undefined;
+            const restartIdleTimer = () => {
+                clearTimeout(idle);
+                idle = setTimeout(() => void upload.abort(), UPLOAD_IDLE_MS);
+            };
+            restartIdleTimer();
+            upload.on("httpUploadProgress", restartIdleTimer);
+            try {
+                await upload.done();
+            } finally {
+                clearTimeout(idle);
+            }
             return key;
         } catch (error) {
             throw new Error(

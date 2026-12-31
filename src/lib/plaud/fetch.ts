@@ -7,12 +7,23 @@ import {
 
 const MAX_PROXY_ROTATIONS = 1;
 const PLAUD_WEB_ORIGIN = "https://web.plaud.ai";
+const PLAUD_REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Limit for sign-in and token refresh. They cannot be repeated: when a late
+ * answer is dropped, the code or refresh token in the request is already used.
+ */
+export const PLAUD_SIGN_IN_TIMEOUT_MS = 120_000;
 
 /**
  * `fetch`-shaped wrapper. When `WEBSHARE_API_KEY` is configured and the URL
  * targets a Plaud host, routes the request through an HTTP proxy from the
  * configured pool with one rotation on 403/407. Otherwise behaves as a
  * pass-through to the global `fetch`.
+ *
+ * `signal` ends the request, reading the body included. The default gives up
+ * after 30 seconds: without a limit one unanswered request holds up its caller
+ * for good. A timed-out request is never repeated through another proxy.
  *
  * Uses the runtime's native `proxy` option so the same TLS stack handles
  * both proxied and direct requests.
@@ -21,14 +32,13 @@ export async function plaudFetch(
     url: string,
     init?: RequestInit,
 ): Promise<Response> {
-    if (!shouldProxyPlaud(url)) {
-        return fetch(url, init);
-    }
+    const signal =
+        init?.signal ?? AbortSignal.timeout(PLAUD_REQUEST_TIMEOUT_MS);
+    const fetchDirect = () => fetch(url, { ...init, signal });
+    if (!shouldProxyPlaud(url)) return fetchDirect();
 
     let currentProxy: SelectedProxy | null = await getPlaudProxyUrl();
-    if (!currentProxy) {
-        return fetch(url, init);
-    }
+    if (!currentProxy) return fetchDirect();
 
     const headers = mergeBrowserHeaders(init?.headers);
 
@@ -39,11 +49,12 @@ export async function plaudFetch(
             response = await fetch(url, {
                 ...init,
                 headers,
+                signal,
                 // @ts-expect-error -- Bun extension to RequestInit
                 proxy: currentProxy.url,
             });
         } catch (err) {
-            if (attempt < MAX_PROXY_ROTATIONS) {
+            if (attempt < MAX_PROXY_ROTATIONS && !signal.aborted) {
                 logProxyEvent(
                     "network-error",
                     url,
@@ -52,7 +63,7 @@ export async function plaudFetch(
                 );
                 invalidatePlaudProxy(currentProxy);
                 const next = await getPlaudProxyUrl();
-                if (!next) return fetch(url, init);
+                if (!next) return fetchDirect();
                 currentProxy = next;
                 attempt += 1;
                 continue;
