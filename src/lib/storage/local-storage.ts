@@ -51,10 +51,32 @@ function versionOf(stats: BigIntStats): string {
     return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
 }
 
+/** A file system error names the file, and a recording's file carries its title: keep the code only. */
+function withoutPath(error: unknown): unknown {
+    const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+    if (!code || !syscall) return error;
+    return Object.assign(new Error(`${code} (${syscall})`), { code });
+}
+
+/** A name too long for the file system cannot exist: a sidecar's is longer than its audio's. */
+function isMissing(error: unknown): boolean {
+    const { code } = (error ?? {}) as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENAMETOOLONG";
+}
+
 function readError(error: unknown): unknown {
-    return (error as NodeJS.ErrnoException | null)?.code === "ENOENT"
-        ? new StorageObjectMissingError(error)
-        : error;
+    return isMissing(error)
+        ? new StorageObjectMissingError()
+        : withoutPath(error);
+}
+
+function failed(action: string, error: unknown): Error {
+    const cause = withoutPath(error);
+    const failure = new Error(
+        `Failed to ${action}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    const { code } = (cause ?? {}) as NodeJS.ErrnoException;
+    return code ? Object.assign(failure, { code }) : failure;
 }
 
 /**
@@ -159,9 +181,7 @@ export class LocalStorage implements StorageProvider {
             }
             return key;
         } catch (error) {
-            throw new Error(
-                `Failed to upload file to local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("upload file to local storage", error);
         }
     }
 
@@ -171,11 +191,9 @@ export class LocalStorage implements StorageProvider {
             return await readFile(filePath);
         } catch (error) {
             if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-                throw new StorageObjectMissingError(error);
+                throw new StorageObjectMissingError();
             }
-            throw new Error(
-                `Failed to download file from local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("download file from local storage", error);
         }
     }
 
@@ -184,7 +202,11 @@ export class LocalStorage implements StorageProvider {
         // instead of a stream that errors after they've already started
         // piping it (e.g. mid-way through an archive entry).
         const filePath = this.getFilePath(key);
-        await access(filePath);
+        try {
+            await access(filePath);
+        } catch (error) {
+            throw withoutPath(error);
+        }
         return createReadStream(filePath);
     }
 
@@ -309,9 +331,7 @@ export class LocalStorage implements StorageProvider {
             );
             return key;
         } catch (error) {
-            throw new Error(
-                `Failed to stream upload to local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("stream upload to local storage", error);
         }
     }
 
@@ -319,7 +339,11 @@ export class LocalStorage implements StorageProvider {
         try {
             await access(this.getFilePath(key));
             return true;
-        } catch {
+        } catch (error) {
+            const { code } = error as NodeJS.ErrnoException;
+            // Any other failure says nothing about the file.
+            if (code && code !== "ENOTDIR" && !isMissing(error))
+                throw withoutPath(error);
             return false;
         }
     }
@@ -333,9 +357,7 @@ export class LocalStorage implements StorageProvider {
             await copyFile(sourcePath, destinationPath);
             return destinationKey;
         } catch (error) {
-            throw new Error(
-                `Failed to copy file in local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("copy file in local storage", error);
         }
     }
 
@@ -351,14 +373,16 @@ export class LocalStorage implements StorageProvider {
             // Best effort: some file systems refuse to flush a directory.
             await flush(dirname(destinationPath)).catch(() => {});
         } catch (error) {
-            throw new Error(
-                `Failed to move file in local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("move file in local storage", error);
         }
     }
 
     async flushFile(key: string): Promise<void> {
-        await flush(this.getFilePath(key));
+        try {
+            await flush(this.getFilePath(key));
+        } catch (error) {
+            throw withoutPath(error);
+        }
     }
 
     async sweepUnfinishedWrites(olderThan: Date): Promise<number> {
@@ -399,9 +423,7 @@ export class LocalStorage implements StorageProvider {
         } catch (error) {
             const failure = readError(error);
             if (failure instanceof StorageObjectMissingError) throw failure;
-            throw new Error(
-                `Failed to delete file from local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("delete file from local storage", error);
         }
     }
 

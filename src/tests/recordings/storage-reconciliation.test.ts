@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asyncJobs } from "@/db/schema";
+import type * as StorageFiles from "@/lib/recordings/storage-files";
 
 const mocks = vi.hoisted(() => ({
     copyExistingRecordingFiles: vi.fn(),
     createPlainStorage: vi.fn(),
     deleteOldRecordingFiles: vi.fn(),
     exists: vi.fn(),
+    moveFile: vi.fn(),
     select: vi.fn(),
     update: vi.fn(),
     transaction: vi.fn(),
@@ -17,6 +19,9 @@ const mocks = vi.hoisted(() => ({
         storagePath: "user-1/legacy.mp3",
         storageFilename: null as string | null,
         cutAt: null as Date | null,
+        fileMd5: "old",
+        downloadedAt: null as Date | null,
+        audioReapedAt: null as Date | null,
     },
 }));
 
@@ -27,11 +32,15 @@ vi.mock("@/db", () => ({
         transaction: mocks.transaction,
     },
 }));
-vi.mock("@/lib/recordings/storage-files", () => ({
+vi.mock("@/lib/recordings/storage-files", async (importOriginal) => ({
+    ...(await importOriginal<typeof StorageFiles>()),
     copyExistingRecordingFiles: mocks.copyExistingRecordingFiles,
     deleteOldRecordingFiles: mocks.deleteOldRecordingFiles,
-    sidecarKey: (path: string, kind: string) =>
-        `${path.replace(/\.[^.]+$/, "")}.${kind}.md`,
+}));
+vi.mock("@/db/queries/storage-deletions", () => ({
+    forgetStorageDeletions: vi.fn(),
+    queueStorageDeletionInTx: vi.fn(),
+    UNCERTAIN_WRITE_MARGIN_MS: 1,
 }));
 vi.mock("@/lib/storage/factory", () => ({
     createPlainStorage: mocks.createPlainStorage,
@@ -42,6 +51,8 @@ import {
     recordingStorageNeedsReconciliation,
     storageFilenameMatchesTitle,
 } from "@/lib/recordings/reconcile-storage";
+
+const COPIED = ["user-1/legacy.transcript.md", "user-1/legacy.mp3"];
 
 function selection(result: unknown[]) {
     return {
@@ -66,6 +77,9 @@ function state(
         storagePath: overrides.storagePath ?? "user-1/legacy.mp3",
         storageFilename: overrides.storageFilename ?? null,
         cutAt: null,
+        fileMd5: "old",
+        downloadedAt: null,
+        audioReapedAt: null,
     };
     return {
         id: "rec-1",
@@ -83,18 +97,15 @@ describe("recording storage reconciliation", () => {
         mocks.activeCut = null;
         mocks.lockedCut = null;
         mocks.inTransaction = false;
-        mocks.exists.mockImplementation(async () => {
-            expect(mocks.inTransaction).toBe(false);
-            return false;
-        });
+        mocks.exists.mockImplementation(async (key: string) =>
+            key.includes("legacy"),
+        );
+        mocks.deleteOldRecordingFiles.mockResolvedValue(true);
         mocks.createPlainStorage.mockReturnValue({
             exists: mocks.exists,
+            moveFile: mocks.moveFile,
         });
-        mocks.copyExistingRecordingFiles.mockResolvedValue([
-            "user-1/legacy.mp3",
-            "user-1/legacy.transcript.md",
-        ]);
-        mocks.deleteOldRecordingFiles.mockResolvedValue(undefined);
+        mocks.copyExistingRecordingFiles.mockResolvedValue(COPIED);
         mocks.lookup.mockReturnValue(selection([]));
         mocks.select.mockImplementation((columns: Record<string, unknown>) => ({
             from: (table: unknown) => {
@@ -178,12 +189,12 @@ describe("recording storage reconciliation", () => {
     });
 
     it("reserves a readable name, moves files, and updates storage_path", async () => {
-        const storage = { exists: mocks.exists };
+        const storage = { exists: mocks.exists, moveFile: mocks.moveFile };
         mocks.createPlainStorage.mockReturnValue(storage);
         mocks.copyExistingRecordingFiles.mockImplementation(async () => {
             expect(mocks.inTransaction).toBe(false);
-            expect(mocks.transaction).not.toHaveBeenCalled();
-            return ["user-1/legacy.mp3", "user-1/legacy.transcript.md"];
+            expect(mocks.moveFile).not.toHaveBeenCalled();
+            return COPIED;
         });
 
         await expect(reconcileRecordingStorage(state())).resolves.toEqual({
@@ -195,11 +206,15 @@ describe("recording storage reconciliation", () => {
         expect(mocks.copyExistingRecordingFiles).toHaveBeenCalledWith(
             storage,
             "user-1/legacy.mp3",
-            "user-1/Board_meeting.mp3",
+            expect.stringMatching(/^user-1\/\.renaming\/rec-1-.+\.mp3$/),
         );
+        expect(mocks.moveFile.mock.calls.map(([, to]) => to)).toEqual([
+            "user-1/Board_meeting.transcript.md",
+            "user-1/Board_meeting.mp3",
+        ]);
         expect(mocks.deleteOldRecordingFiles).toHaveBeenCalledWith(
             storage,
-            ["user-1/legacy.mp3", "user-1/legacy.transcript.md"],
+            ["user-1/legacy.transcript.md", "user-1/legacy.mp3"],
             "rec-1",
         );
     });
@@ -302,6 +317,9 @@ describe("recording storage reconciliation", () => {
         "path changed",
         "cut started",
         "cut marker changed",
+        "audio replaced",
+        "audio removed",
+        "copied file removed",
     ])("removes only the new copy when the post-copy check fails: %s", async (race) => {
         const input = state();
         mocks.copyExistingRecordingFiles.mockImplementation(async () => {
@@ -311,8 +329,13 @@ describe("recording storage reconciliation", () => {
                     "user-1/.cuts/cut-job/Board_meeting.mp3";
             else if (race === "cut started")
                 mocks.lockedCut = { id: "cut-job" };
-            else mocks.locked.cutAt = new Date("2026-11-03T12:00:00Z");
-            return ["user-1/legacy.mp3", "user-1/legacy.transcript.md"];
+            else if (race === "cut marker changed")
+                mocks.locked.cutAt = new Date("2026-11-03T12:00:00Z");
+            else if (race === "audio replaced") mocks.locked.fileMd5 = "new";
+            else if (race === "audio removed")
+                mocks.locked.audioReapedAt = new Date("2026-11-03T12:00:00Z");
+            else mocks.exists.mockResolvedValue(false);
+            return COPIED;
         });
         await expect(reconcileRecordingStorage(input)).resolves.toMatchObject({
             deferred: true,
@@ -324,10 +347,13 @@ describe("recording storage reconciliation", () => {
         });
         expect(mocks.update).toHaveBeenCalledTimes(1);
         expect(mocks.deleteOldRecordingFiles).toHaveBeenCalledExactlyOnceWith(
-            { exists: mocks.exists },
-            ["user-1/Board_meeting.mp3", "user-1/Board_meeting.transcript.md"],
+            expect.anything(),
+            expect.arrayContaining([
+                expect.stringMatching(/^user-1\/\.renaming\/rec-1-.+\.mp3$/),
+            ]),
             "rec-1",
         );
+        expect(mocks.moveFile).not.toHaveBeenCalled();
     });
 
     it("updates an empty tracked path without probing unsafe root sidecars", async () => {

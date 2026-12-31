@@ -90,14 +90,6 @@ async function reapDueKinds(
     const governor: RetentionGovernor = policy.isOrg
         ? { isOrg: true, orgUserId: policy.userId }
         : { isOrg: false, orgUserId };
-    let audioPresent: boolean | undefined;
-
-    const hasLocalAudio = async () => {
-        if (audioPresent === undefined) {
-            audioPresent = await storage.exists(recording.storagePath);
-        }
-        return audioPresent;
-    };
 
     if (isDue(recording.startTime, policy.transcriptDays, now)) {
         try {
@@ -155,15 +147,15 @@ async function reapDueKinds(
             recording.userId,
             governor,
             now,
-            async () => {
+            async (storagePath) => {
                 // `deleteFile` throws on a key that isn't there, and
                 // "already gone" is a perfectly ordinary state here (a
                 // failed stamp on an earlier tick, a manual cleanup). Check
                 // first so a missing blob settles the marker instead of
                 // retrying forever, and a genuine storage failure still
                 // surfaces as a failure.
-                if (await hasLocalAudio()) {
-                    await storage.deleteFile(recording.storagePath);
+                if (await storage.exists(storagePath)) {
+                    await storage.deleteFile(storagePath);
                 }
             },
         );

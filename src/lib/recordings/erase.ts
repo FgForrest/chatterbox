@@ -10,6 +10,7 @@ import {
     lockScreenshotOwner,
     releaseRecordingScreenshotsInTx,
 } from "@/db/queries/recording-screenshots";
+import { recordingAudioPathsInTx } from "@/db/queries/recording-storage";
 import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     aiEnhancements,
@@ -25,7 +26,6 @@ import {
     transcriptions,
 } from "@/db/schema";
 import { sniffAudio } from "@/lib/audio/sniff";
-import { productName } from "@/lib/brand";
 import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { AppError, ErrorCode } from "@/lib/errors";
 import {
@@ -73,6 +73,8 @@ export type LocalEraseScope = "audio" | "transcript" | "summary";
 export type GeneratedArtifactKind = "transcript" | "summary";
 
 const SIDECAR_SOURCES = [undefined, "plaud", "riffado"] as const;
+/** Bounds how long slow storage keeps the locks of the transaction that deletes a recording's files. */
+export const DELETE_FILES_UNDER_LOCK_MS = 10_000;
 const PLAUD_LIST_PAGE_SIZE = 50;
 const PLAUD_LIST_MAX_PAGES = 20;
 
@@ -168,6 +170,34 @@ async function cancelArtifactJobs(
         );
 }
 
+async function deleteErasedFiles(
+    recordingId: string,
+    audioPaths: string[],
+    scope: LocalEraseScope,
+): Promise<void> {
+    try {
+        const storage = createMediaStorage();
+        const signal = AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS);
+        for (const audioPath of audioPaths)
+            await deleteRecordingStorageArtifacts(
+                storage,
+                audioPath,
+                scope,
+                signal,
+            );
+    } catch (error) {
+        console.error(
+            `Failed to delete ${scope} storage artifacts for recording ${recordingId}:`,
+            error,
+        );
+        throw new AppError(
+            ErrorCode.STORAGE_ERROR,
+            `The ${scope} was not erased, because its files could not be removed. Please retry.`,
+            500,
+        );
+    }
+}
+
 async function hasTranscriptOrPendingRunInTx(
     tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
     userId: string,
@@ -213,8 +243,9 @@ async function hasTranscriptOrPendingRunInTx(
 
 /**
  * Erase one kind of a recording's local artifact. When this removes the last
- * artifact, its derived task data is removed too. `transcript` also removes
- * the screenshots; `screenshots` removes only them, whatever transcript the
+ * artifact, its derived task data is removed too. Its files go first: when one
+ * cannot be removed, nothing is erased. `transcript` also removes the
+ * screenshots; `screenshots` removes only them, whatever transcript the
  * recording has or is being given.
  *
  * A shared recording is the organization account's to change, so its
@@ -230,7 +261,7 @@ export async function eraseLocalArtifact(
     options: { withdraw?: boolean } = {},
 ): Promise<void> {
     const [recording] = await db
-        .select({ storagePath: recordings.storagePath })
+        .select({ id: recordings.id })
         .from(recordings)
         .where(
             and(
@@ -277,6 +308,8 @@ export async function eraseLocalArtifact(
             const [locked] = await tx
                 .select({
                     deletedAt: recordings.deletedAt,
+                    storagePath: recordings.storagePath,
+                    storageFilename: recordings.storageFilename,
                     audioReapedAt: recordings.audioReapedAt,
                     contentReapedAt: chatterItems.contentReapedAt,
                     summaryReapedAt: chatterItems.summaryReapedAt,
@@ -302,6 +335,18 @@ export async function eraseLocalArtifact(
                 ? await isRecordingShared(recordingId, orgUserId, tx)
                 : false;
             if (shared && !options.withdraw) throw recordingShared();
+            // Under the lock, so no move or sync of the files brings back what
+            // is erased. Screenshot files go through the deletion ledger.
+            if (scope !== "screenshots")
+                await deleteErasedFiles(
+                    recordingId,
+                    await recordingAudioPathsInTx(tx, {
+                        ...locked,
+                        id: recordingId,
+                        userId,
+                    }),
+                    scope,
+                );
             const suppressTranscription =
                 scope === "transcript" &&
                 (await hasTranscriptOrPendingRunInTx(
@@ -557,27 +602,6 @@ export async function eraseLocalArtifact(
     );
 
     if (withdrew) await orgTreeChanged();
-    // Screenshot files go through the deletion ledger.
-    if (scope === "screenshots") return;
-
-    try {
-        const storage = createMediaStorage();
-        await deleteRecordingStorageArtifacts(
-            storage,
-            recording.storagePath,
-            scope,
-        );
-    } catch (error) {
-        console.error(
-            `Failed to delete ${scope} storage artifacts for recording ${recordingId}:`,
-            error,
-        );
-        throw new AppError(
-            ErrorCode.STORAGE_ERROR,
-            `The ${scope} was erased from ${productName("en")}, but an exported file could not be removed. Retry to finish cleanup.`,
-            500,
-        );
-    }
 }
 
 /** Erase a mail's generated summary and tasks derived only from it. */

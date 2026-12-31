@@ -164,8 +164,7 @@ export class S3Storage implements StorageProvider {
             }
             return Buffer.concat(chunks);
         } catch (error) {
-            if (isObjectMissing(error))
-                throw new StorageObjectMissingError(error);
+            if (isObjectMissing(error)) throw new StorageObjectMissingError();
             throw new Error(
                 `Failed to download file from S3: ${error instanceof Error ? error.message : String(error)}`,
             );
@@ -403,8 +402,7 @@ export class S3Storage implements StorageProvider {
             return { size: ContentLength, version: strongEntityTag(ETag) };
         } catch (error) {
             if (signal && isRequestAbort(error, signal)) throw signal.reason;
-            if (isObjectMissing(error))
-                throw new StorageObjectMissingError(error);
+            if (isObjectMissing(error)) throw new StorageObjectMissingError();
             const failure = error as S3ReadError | null;
             if (
                 signal?.aborted ||
@@ -427,7 +425,7 @@ export class S3Storage implements StorageProvider {
                 (Body as Readable | undefined)?.destroy();
             } catch (probeError) {
                 if (isObjectMissing(probeError))
-                    throw new StorageObjectMissingError(probeError);
+                    throw new StorageObjectMissingError();
                 throw probeError;
             }
             throw error;
@@ -547,8 +545,7 @@ export class S3Storage implements StorageProvider {
             }
         } catch (error) {
             if (error instanceof StorageObjectMissingError) throw error;
-            if (isObjectMissing(error))
-                throw new StorageObjectMissingError(error);
+            if (isObjectMissing(error)) throw new StorageObjectMissingError();
             throw new Error(
                 `Failed to delete file from S3: ${error instanceof Error ? error.message : String(error)}`,
             );

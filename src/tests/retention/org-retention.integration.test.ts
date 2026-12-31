@@ -462,7 +462,7 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
         "none",
         "private",
         "org",
-    ] as const)("keeps the transcript marker decision on a sidecar retry with %s transcript intent", async (intent) => {
+    ] as const)("erases nothing until a transcript sidecar can be removed, with %s transcript intent", async (intent) => {
         const shot = await addShot();
         await db()
             .delete(transcriptions)
@@ -493,10 +493,19 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
                     .from(chatterItems)
                     .where(eq(chatterItems.id, REC))
             )[0].marker;
-        const first = await readMarker();
-        if (intent === "none") expect(first).toBeNull();
+        expect(await readMarker()).toBeNull();
+        expect(await db().select().from(storageDeletions)).toEqual([]);
+        if (intent !== "none")
+            expect(
+                await db()
+                    .select()
+                    .from(asyncJobs)
+                    .where(eq(asyncJobs.kind, "transcription")),
+            ).toMatchObject([{ status: "pending" }]);
+        await eraseLocalArtifact(OWNER, REC, "transcript", { withdraw: true });
+        if (intent === "none") expect(await readMarker()).toBeNull();
         else {
-            expect(first).toBeInstanceOf(Date);
+            expect(await readMarker()).toBeInstanceOf(Date);
             expect(
                 await db()
                     .select()
@@ -504,8 +513,6 @@ describeWithDatabase("retention and the Organization (PostgreSQL)", () => {
                     .where(eq(asyncJobs.kind, "transcription")),
             ).toMatchObject([{ status: "failed" }]);
         }
-        await eraseLocalArtifact(OWNER, REC, "transcript", { withdraw: true });
-        expect(await readMarker()).toEqual(first);
         expect(await db().select().from(storageDeletions)).toMatchObject([
             { storageKey: shot.storageKey, reason: "transcript-erased" },
         ]);
