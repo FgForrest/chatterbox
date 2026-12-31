@@ -5,7 +5,7 @@ updated: 2026-12-31 12:10
 status: accepted
 kind: fix
 issues: [518]
-prs: []
+prs: [630]
 areas: [src/lib/learn/learn-job-handler.ts, src/lib/knowledge/knowledge-loader.ts, src/db/queries/learn-seen-names.ts]
 supersedes: [2026-12-07-learn-speaker-candidates]
 superseded-by: []
