@@ -5871,9 +5871,12 @@ export const agendaPoints = pgTable(
             (): AnyPgColumn => agendaPoints.id,
             { onDelete: "set null" },
         ),
+        // deletedTaskOwnerIds: owners of cited tasks that others could not see
+        // when they were deleted. Only such an owner still sees the point.
         sources: jsonb("sources").$type<{
             itemIds: string[];
             taskIds: string[];
+            deletedTaskOwnerIds?: string[];
         }>(),
         groupKey: varchar("group_key", { length: 16 }).$type<
             "delivered" | "discuss"

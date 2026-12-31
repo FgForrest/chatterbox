@@ -14,9 +14,11 @@ import { db } from "@/db";
 import {
     AgendaTaskSourcesChanged,
     agendaTaskLinkReferences,
+    agendaTaskReferences,
     assertTaskSourceAgendasLocked,
     readTaskSourceAgendas,
 } from "@/db/queries/agenda-source-locks";
+import { withholdDeletedTaskPointsInTx } from "@/db/queries/agenda-task-sources";
 import { taskReceived } from "@/db/queries/task-visibility";
 import {
     chatterItems,
@@ -452,11 +454,18 @@ async function readLockedTasks(
         .for("update");
 }
 
-/** Lock one item's graph in item, linked agenda, then task order. */
+/**
+ * Lock one item's graph in item, linked agenda, then task order. A caller that
+ * goes on to delete tasks sets `deletesTasks`, which also locks the agendas
+ * whose points cite them.
+ */
 export async function lockItemTaskGraphInTx(
     tx: Tx,
-    input: { itemId: string; ownerUserId: string },
+    input: { itemId: string; ownerUserId: string; deletesTasks?: boolean },
 ): Promise<LockedTaskRow[]> {
+    const agendaCondition = input.deletesTasks
+        ? agendaTaskReferences
+        : agendaTaskLinkReferences;
     let plannedTaskIds = await taskIdsOnItem(
         tx,
         input.itemId,
@@ -489,7 +498,7 @@ export async function lockItemTaskGraphInTx(
                     throw new TaskGraphChangedError(taskIds, refs);
                 }
                 const linkedAgendas = taskIds.length
-                    ? agendaTaskLinkReferences(lockedTx, taskIds)
+                    ? agendaCondition(lockedTx, taskIds)
                     : undefined;
                 const agendas = linkedAgendas
                     ? await readTaskSourceAgendas(lockedTx, linkedAgendas, true)
@@ -558,7 +567,11 @@ class TaskGraphChangedError extends Error {
 }
 
 async function moveItemTaskHomesInTx(tx: Tx, input: MoveInput): Promise<void> {
-    const locked = await lockItemTaskGraphInTx(tx, input);
+    const locked = await lockItemTaskGraphInTx(tx, {
+        itemId: input.itemId,
+        ownerUserId: input.ownerUserId,
+        deletesTasks: input.reason !== "withdrawn",
+    });
     if (input.reason === "withdrawn") {
         await deleteItemTaskVectorsInTx(tx, input);
     }
@@ -679,6 +692,7 @@ async function moveItemTaskHomesInTx(tx: Tx, input: MoveInput): Promise<void> {
         list.push(mention);
         byTask.set(mention.taskId, list);
     }
+    const deleted: LockedTaskRow[] = [];
     for (const task of affected) {
         const mentions = byTask.get(task.id) ?? [];
         if (mentions.length === 0) {
@@ -691,6 +705,7 @@ async function moveItemTaskHomesInTx(tx: Tx, input: MoveInput): Promise<void> {
                         eq(recordingTasks.userId, task.userId),
                     ),
                 );
+            deleted.push(task);
             continue;
         }
         if (task.itemId !== input.itemId) continue;
@@ -712,6 +727,7 @@ async function moveItemTaskHomesInTx(tx: Tx, input: MoveInput): Promise<void> {
                         eq(recordingTasks.userId, task.userId),
                     ),
                 );
+            deleted.push(task);
             continue;
         }
         await tx
@@ -744,6 +760,7 @@ async function moveItemTaskHomesInTx(tx: Tx, input: MoveInput): Promise<void> {
             createdAt: now,
         });
     }
+    await withholdDeletedTaskPointsInTx(tx, input.orgUserId, deleted);
     for (const task of affected) {
         const [current] = await tx
             .select({

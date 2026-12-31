@@ -408,6 +408,10 @@ export async function restoreMeetings(userId: string, raw: unknown) {
                                 taskIds: point.sources.taskIds.map(
                                     (id) => input.taskIdMap[id] ?? id,
                                 ),
+                                // The archive holds only points its owner saw.
+                                ...(point.sources.deletedTaskOwnerIds?.length
+                                    ? { deletedTaskOwnerIds: [userId] }
+                                    : {}),
                             },
                             text: encryptText(point.text),
                             note: point.note ? encryptText(point.note) : null,

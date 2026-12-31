@@ -145,6 +145,10 @@ vi.mock("@/lib/knowledge/scope-generation", () => ({
 vi.mock("@/lib/recordings/change-proposal-store", () => ({
     forgetRecordingInProposalsInTx: vi.fn().mockResolvedValue(undefined),
 }));
+// Tested against a real database (`502-agenda-points-after-deletion.integration.test.ts`).
+vi.mock("@/db/queries/agenda-task-sources", () => ({
+    withholdDeletedTaskPointsInTx: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
@@ -338,6 +342,8 @@ describe("Issue #56 — delete recording tombstone", () => {
 import { getTableName, isTable } from "drizzle-orm";
 import { DELETE as deleteRecording } from "@/app/api/recordings/[id]/route";
 import {
+    agendaPoints,
+    agendaSuggestions,
     agendaTasks,
     chatterItems,
     learnSeenNames,
@@ -510,9 +516,13 @@ describe("DELETE /api/recordings/[id]", () => {
                                     }),
                                 };
                             }
-                            // The task graph lock reads the agendas linking
-                            // its tasks; none link this recording's task.
-                            if (table === agendaTasks) {
+                            // The task graph lock reads the agendas linking or
+                            // citing its tasks; none do so with this one.
+                            if (
+                                table === agendaTasks ||
+                                table === agendaPoints ||
+                                table === agendaSuggestions
+                            ) {
                                 return { where: vi.fn().mockReturnValue({}) };
                             }
                             if (table === meetingAgendas) {
