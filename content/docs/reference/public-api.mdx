@@ -318,6 +318,10 @@ extension, which uploads audio in chunks as it is captured. The flow is:
    finalization it matches the recording.
 5. `DELETE /api/v1/recording-sessions/{id}` — abort and delete buffered chunks.
 
+When a browser is paired again, the server revokes its older recorder keys and
+moves their recordings to the new key, so the extension can finish uploading them.
+This happens when the new key first reads `GET /api/v1/recorder/config` or confirms the pairing.
+
 A paired extension also reads its server defaults from
 `GET /api/v1/recorder/config` (same scope): platforms defaulting to **Auto**,
 the auto-stop quiet period, the notice text, and whether those **Auto** platforms

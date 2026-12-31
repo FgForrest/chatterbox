@@ -53,6 +53,11 @@ export function recorderExtensionId(): string {
     );
 }
 
+/** Whether a value has the form of the id an extension gives its installation. */
+export function isInstallationId(value: unknown): value is string {
+    return typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
+}
+
 /** The config a paired extension fetches. Pure function of env. */
 export function getRecorderServerConfig(): RecorderServerConfig {
     const { platforms, unknown } = resolveAutoRecordPlatforms(

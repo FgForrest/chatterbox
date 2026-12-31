@@ -27,6 +27,7 @@ import { PUT as putScreenshot } from "@/app/api/v1/recording-sessions/[id]/scree
 import { deleteUser } from "@/db/queries/account-deletion";
 import { claimDueJobs } from "@/db/queries/async-jobs";
 import { listDashboardRecordingRows } from "@/db/queries/dashboard-recordings";
+import { replaceInstallationKeys } from "@/db/queries/recorder-credentials";
 import {
     authorizeScreenshotDispatch,
     getReadableScreenshot,
@@ -656,6 +657,50 @@ describe.skipIf(!databaseUrl)(
                     releaseSave.resolve();
                     await Promise.allSettled([keyLock, rebind, work]);
                 }
+            },
+            20_000,
+        );
+
+        it.skipIf(!hasFfmpeg)(
+            "finishes a recording whose extension is paired again while the worker is publishing",
+            async () => {
+                state.enabled = false;
+                const capture = await start();
+                const newKey = `paired-again-${capture.userId}`;
+                await addCredential(capture.userId, newKey);
+                for (const [id, createdAt] of [
+                    [capture.apiKeyId, new Date(1_000)],
+                    [newKey, new Date(2_000)],
+                ] as const)
+                    await database.db
+                        .update(apiKeys)
+                        .set({
+                            source: "recorder",
+                            installationId: capture.userId,
+                            createdAt,
+                        })
+                        .where(eq(apiKeys.id, id));
+                await addChunk(capture, 0, audioFixture());
+                const save = vi.mocked(saveAudio.saveUploadedAudioFile);
+                const original = save.getMockImplementation();
+                if (!original) throw new Error("Missing audio save");
+                save.mockImplementationOnce(async (input) => {
+                    await replaceInstallationKeys(
+                        database.db,
+                        { userId: capture.userId, apiKeyId: newKey },
+                        capture.userId,
+                    );
+                    return original(input);
+                });
+                expect((await complete(capture)).status).toBe(202);
+                const result = await recordingSessionFinalizeJobHandler.run(
+                    await jobContext(capture),
+                );
+                expect(result).toHaveProperty("recordingId");
+                expect(await sessionOf(capture)).toMatchObject({
+                    status: "completed",
+                    apiKeyId: newKey,
+                });
             },
             20_000,
         );
