@@ -64,7 +64,14 @@ function stubDatabase(due: string[]) {
     (db.select as Mock).mockImplementation((fields?: { userId?: unknown }) => {
         const rows = fields?.userId
             ? due.map((userId) => ({ userId }))
-            : [{ id: "connection", workspaceId: null }];
+            : [
+                  {
+                      id: "connection",
+                      workspaceId: null,
+                      listReadAt: new Date(),
+                      lastSyncFailedRecordings: 0,
+                  },
+              ];
         const query = {
             from: () => query,
             innerJoin: () => query,
@@ -175,14 +182,18 @@ describe("a Plaud sync that stops responding", () => {
         vi.useFakeTimers();
         stubDatabase([]);
         let pages = 0;
-        const page = Array.from({ length: 50 }, (_, i) => ({ id: `r${i}` }));
+        const page = () =>
+            Array.from({ length: 50 }, (_, i) => ({
+                id: `r${pages}-${i}`,
+                version_ms: 1,
+            }));
         (createPlaudClient as Mock).mockResolvedValue(
             client(
                 () =>
                     new Promise((resolve) => {
                         pages++;
                         setTimeout(
-                            () => resolve({ data_file_list: page }),
+                            () => resolve({ data_file_list: page() }),
                             15 * MINUTE,
                         );
                     }),

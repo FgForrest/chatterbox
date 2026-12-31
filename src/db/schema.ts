@@ -433,8 +433,11 @@ export const plaudConnections = pgTable(
         // Distinct from deleting the row: the connection and synced recordings
         // stay put so reconnect is a modal, not re-onboarding.
         invalidatedAt: timestamp("invalidated_at"),
-        // When a sync last went through the whole list of recordings.
+        // When a sync last ended without failing as a whole.
         lastSync: timestamp("last_sync"),
+        // Start of the last sync that read Plaud's whole list. Null until one
+        // did for this sign-in, which makes the next sync read all of it.
+        listReadAt: timestamp("list_read_at"),
         // Recordings that failed in that sync; the next one tries them again.
         lastSyncFailedRecordings: integer("last_sync_failed_recordings")
             .notNull()

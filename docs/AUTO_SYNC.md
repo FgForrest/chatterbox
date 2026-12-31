@@ -14,6 +14,10 @@ Started once per app process from `src/instrumentation.ts` (`startBackgroundSync
 
 A sync cannot hold up the others for good. Each request to Plaud has a time limit (30 seconds; a recording's audio may take as long as it needs while data keeps arriving), and the worker stops waiting for a sync that has made no progress for 20 minutes. Such a sync keeps its user's slot until it ends, so that user is not synced meanwhile; everyone else is.
 
+A sync reads Plaud's list from the most recently edited recording. Once a sync has read the whole list (`plaud_connections.list_read_at`), later ones end after two pages without news, as soon as they reach what was edited before that time. The whole list is read again once a day, and after a reconnect. An interrupted sync does not set the time, so the next one goes on.
+
+One sync stores at most about 1,000 recordings and leaves the rest of a large library to the next round, so that the other users get their turn. It also ends after about 200 recordings that failed; the next one leaves those out to get further, and tries them again later. Plaud's own transcripts and summaries are imported for about 1,000 recordings per run; those deeper in a large library follow with the daily reading of the whole list.
+
 Settings → Plaud account shows the user when the last sync finished, why the last one failed, and how many recordings it could not store.
 
 The app log says what happened. Users appear as internal ids:
