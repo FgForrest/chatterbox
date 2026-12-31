@@ -63,8 +63,23 @@ import type { PlaudRecording } from "@/types/plaud";
 const SYNC_CONFIG = {
     PAGE_SIZE: 50,
     BATCH_CONCURRENCY: 5,
-    MAX_PAGES: 20,
+    MAX_PAGES: 400,
+    /** How deep to look for recordings that lack Plaud's own content. */
+    CONTENT_GAP_PAGES: 20,
+    /** One run stores or imports at most about this many recordings. */
+    MAX_STORED_PER_RUN: 1000,
+    /** One run tries at most about this many recordings that fail. */
+    MAX_FAILED_PER_RUN: 200,
+    /** The whole list is read again after this long. */
+    WHOLE_LIST_INTERVAL_MS: 24 * 60 * 60_000,
 } as const;
+
+/**
+ * Recordings that failed in a run cut short by its failures, per user. The next
+ * run leaves them out, so that it gets further. Only an aid: a restart tries
+ * them all again.
+ */
+const failedInCutRun = new Map<string, Set<string>>();
 
 interface SyncResult {
     newRecordings: number;
@@ -207,6 +222,43 @@ async function queueStorageReconciliation(
         console.error(
             `Could not queue storage filename reconciliation for recording ${recordingId}:`,
             error,
+        );
+    }
+}
+
+/** When Plaud last changed a recording, by the time its list is sorted by. */
+function editedAt(recording: PlaudRecording): number {
+    return recording.source === "v4"
+        ? recording.edit_time
+        : recording.version_ms;
+}
+
+/**
+ * The database refused the data (SQLSTATE class 22, 23 or 42). After any other
+ * error, such as a lost connection, the write may have been committed.
+ */
+function isRefusedByDatabase(error: unknown): boolean {
+    const { code, cause } = error as {
+        code?: unknown;
+        cause?: { code?: unknown };
+    };
+    return [code, cause?.code].some(
+        (value) =>
+            typeof value === "string" && /^(22|23|42)[0-9A-Z]{3}$/.test(value),
+    );
+}
+
+/** Delete the audio of a new recording that got no row. Never throws. */
+async function discardUnusedAudio(
+    storage: StorageProvider,
+    recordingId: string,
+    storageKey: string,
+): Promise<void> {
+    try {
+        await storage.deleteFile(storageKey);
+    } catch {
+        console.error(
+            `[sync] Could not clean up the audio of recording ${recordingId}`,
         );
     }
 }
@@ -716,7 +768,13 @@ async function processRecording(
                 initializeInTx: (tx, input) =>
                     requestArrivalInTx(tx, { ...input, canCurate }),
             },
-        );
+        ).catch(async (error) => {
+            // An insert that did commit keeps its audio.
+            if (isRefusedByDatabase(error)) {
+                await discardUnusedAudio(storage, recordingId, storageKey);
+            }
+            throw error;
+        });
 
         seenRecordingIds.add(newRecording.id);
 
@@ -771,6 +829,7 @@ async function processBatch(
     newCount: number;
     updatedCount: number;
     errors: string[];
+    failedIds: string[];
     newRecordingIds: string[];
     newRecordingNames: string[];
     importCandidates: ImportCandidate[];
@@ -792,11 +851,12 @@ async function processBatch(
     let updatedCount = 0;
     let connectionError: AppError | undefined;
     const errors: string[] = [];
+    const failedIds: string[] = [];
     const newRecordingIds: string[] = [];
     const newRecordingNames: string[] = [];
     const importCandidates: ImportCandidate[] = [];
 
-    for (const result of results) {
+    for (const [index, result] of results.entries()) {
         if (result.status === "fulfilled") {
             const { status, recordingId, filename, error, importCandidate } =
                 result.value;
@@ -808,6 +868,7 @@ async function processBatch(
                 updatedCount++;
             } else if (status === "error" && error) {
                 errors.push(error);
+                failedIds.push(batch[index].id);
             }
             if (importCandidate) importCandidates.push(importCandidate);
         } else if (
@@ -824,6 +885,7 @@ async function processBatch(
         newCount,
         updatedCount,
         errors,
+        failedIds,
         newRecordingIds,
         newRecordingNames,
         importCandidates,
@@ -1016,11 +1078,22 @@ async function runSyncRecordingsForUser(
         const seenRecordingIds = new Set<string>();
 
         let page = 0;
-        let hasMore = true;
         let consecutiveEmptyPages = 0;
-        let failedRecordings = 0;
+        let consecutiveRepeatedPages = 0;
+        const failedIds = new Set<string>();
+        let readWholeList = true;
+        let cut = false;
+        const listedIds = new Set<string>();
+        const startedAt = new Date();
+        const { listReadAt } = connection;
+        const wholeListDue =
+            !listReadAt ||
+            startedAt.getTime() - listReadAt.getTime() >=
+                SYNC_CONFIG.WHOLE_LIST_INTERVAL_MS;
+        const skippedFailures = failedInCutRun.get(userId);
+        const failedNow = new Set<string>();
 
-        while (hasMore && page < SYNC_CONFIG.MAX_PAGES) {
+        while (page < SYNC_CONFIG.MAX_PAGES) {
             const skip = page * SYNC_CONFIG.PAGE_SIZE;
             progress.step("run", "list-recordings");
             const recordingsResponse = await plaudClient.getRecordings(
@@ -1037,17 +1110,35 @@ async function runSyncRecordingsForUser(
                 break;
             }
 
+            const listedBefore = listedIds.size;
+            for (const { id } of plaudRecordings) listedIds.add(id);
+            if (listedIds.size === listedBefore) {
+                // The list can shift by a page while a page is being stored.
+                if (++consecutiveRepeatedPages >= 2) {
+                    readWholeList = false;
+                    break;
+                }
+            } else {
+                consecutiveRepeatedPages = 0;
+            }
+
             progress.step("run", "recordings");
             let pageNew = 0;
             let pageUpdated = 0;
             let pageCandidateCount = 0;
 
+            const toSync = plaudRecordings.filter(({ id }) => {
+                if (!skippedFailures?.has(id)) return true;
+                failedIds.add(id);
+                return false;
+            });
+
             for (
                 let i = 0;
-                i < plaudRecordings.length;
+                i < toSync.length;
                 i += SYNC_CONFIG.BATCH_CONCURRENCY
             ) {
-                const batch = plaudRecordings.slice(
+                const batch = toSync.slice(
                     i,
                     i + SYNC_CONFIG.BATCH_CONCURRENCY,
                 );
@@ -1065,47 +1156,65 @@ async function runSyncRecordingsForUser(
                 result.newRecordings += batchResult.newCount;
                 result.updatedRecordings += batchResult.updatedCount;
                 result.errors.push(...batchResult.errors);
-                failedRecordings += batchResult.errors.length;
+                for (const id of batchResult.failedIds) {
+                    failedNow.add(id);
+                    failedIds.add(id);
+                }
                 allNewRecordingNames.push(...batchResult.newRecordingNames);
-                importCandidates.push(...batchResult.importCandidates);
+                if (importCandidates.length < SYNC_CONFIG.MAX_STORED_PER_RUN) {
+                    importCandidates.push(...batchResult.importCandidates);
+                }
                 if (batchResult.connectionError)
                     throw batchResult.connectionError;
                 if (refreshRejection) throw refreshRejection;
             }
 
-            if (plaudRecordings.length < SYNC_CONFIG.PAGE_SIZE) {
-                hasMore = false;
-            } else if (
-                pageNew === 0 &&
-                pageUpdated === 0 &&
-                pageCandidateCount === 0
-            ) {
-                consecutiveEmptyPages++;
+            page++;
+            if (plaudRecordings.length < SYNC_CONFIG.PAGE_SIZE) break;
+
+            const quiet =
+                pageNew === 0 && pageUpdated === 0 && pageCandidateCount === 0;
+            consecutiveEmptyPages = quiet ? consecutiveEmptyPages + 1 : 0;
+            if (
+                consecutiveEmptyPages >= 2 &&
+                !wholeListDue &&
+                // What was edited since the whole list was read may be new here.
+                editedAt(plaudRecordings[plaudRecordings.length - 1]) <=
+                    listReadAt.getTime() &&
                 // Go on to what failed last time, however deep it is.
-                const failuresAhead =
-                    failedRecordings < connection.lastSyncFailedRecordings;
-                if (consecutiveEmptyPages >= 2 && !failuresAhead) {
-                    if (context.importPlaudContent) {
-                        if (
-                            !(await hasUnseenPlaudContentGaps(
-                                userId,
-                                seenRecordingIds,
-                            ))
-                        ) {
-                            hasMore = false;
-                        }
-                    } else if (
-                        result.newRecordings === 0 &&
-                        result.updatedRecordings === 0
-                    ) {
-                        hasMore = false;
-                    }
-                }
-            } else {
-                consecutiveEmptyPages = 0;
+                failedIds.size >= connection.lastSyncFailedRecordings &&
+                !(
+                    context.importPlaudContent &&
+                    page < SYNC_CONFIG.CONTENT_GAP_PAGES &&
+                    (await hasUnseenPlaudContentGaps(userId, seenRecordingIds))
+                )
+            ) {
+                readWholeList = false;
+                break;
             }
 
-            page++;
+            if (
+                result.newRecordings + result.updatedRecordings >=
+                    SYNC_CONFIG.MAX_STORED_PER_RUN ||
+                failedNow.size >= SYNC_CONFIG.MAX_FAILED_PER_RUN
+            ) {
+                readWholeList = false;
+                cut = true;
+                break;
+            }
+        }
+        if (page >= SYNC_CONFIG.MAX_PAGES && readWholeList) {
+            console.warn(
+                `[sync] user=${userId} list longer than ${SYNC_CONFIG.MAX_PAGES} pages, the rest is left out`,
+            );
+        }
+        if (cut) {
+            failedInCutRun.set(
+                userId,
+                new Set([...(skippedFailures ?? []), ...failedNow]),
+            );
+        } else {
+            failedInCutRun.delete(userId);
         }
 
         progress.step("run", "finish");
@@ -1117,7 +1226,14 @@ async function runSyncRecordingsForUser(
             .update(plaudConnections)
             .set({
                 lastSync: new Date(),
-                lastSyncFailedRecordings: failedRecordings,
+                ...(readWholeList && { listReadAt: startedAt }),
+                // A run cut short has not seen all of last time's failures.
+                lastSyncFailedRecordings: cut
+                    ? Math.max(
+                          failedIds.size,
+                          connection.lastSyncFailedRecordings,
+                      )
+                    : failedIds.size,
                 lastSyncErrorCode: null,
                 lastSyncErrorAt: null,
                 ...(workspaceIdChanged

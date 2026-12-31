@@ -95,6 +95,9 @@ export async function persistPlaudConnection({
                         // Reconnecting with a fresh token clears any prior
                         // "needs reconnect" state so the banner disappears.
                         invalidatedAt: null,
+                        // It may be another account, with another list.
+                        listReadAt: null,
+                        lastSyncFailedRecordings: 0,
                         lastSyncErrorCode: null,
                         lastSyncErrorAt: null,
                         updatedAt: new Date(),
