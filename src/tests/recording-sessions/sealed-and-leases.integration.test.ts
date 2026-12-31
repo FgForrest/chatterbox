@@ -340,7 +340,14 @@ describe.skipIf(!url)(
                 ungranted,
                 suspended,
             ].entries()) {
+                const suspend = (suspendedAt: Date | null) =>
+                    database.db
+                        .update(users)
+                        .set({ suspendedAt })
+                        .where(eq(users.id, suspended));
+                await suspend(null);
                 const { session } = await createRecordingSession(input(user));
+                await suspend(new Date());
                 expect(
                     await renewRecordingSessionLease(
                         { ...session, sessionId: session.id, revision: 1 },

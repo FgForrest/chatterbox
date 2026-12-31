@@ -62,7 +62,8 @@ vi.mock("@/lib/sso/config", () => ({ isSsoEnabled: () => false }));
 vi.mock("@/lib/auth-server", () => ({
     requireApiSession: async () => ({ user: { id: "org" } }),
 }));
-vi.mock("@/lib/auth-request", () => ({
+vi.mock("@/lib/auth-request", async (original) => ({
+    ...(await original<typeof import("@/lib/auth-request")>()),
     authenticateRequest: async () => ({
         via: "api-key",
         apiKeyId: "old-org-key",

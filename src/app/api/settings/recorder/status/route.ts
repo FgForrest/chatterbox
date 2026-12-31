@@ -1,7 +1,7 @@
 import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { apiKeys, recordingCaptureKeys } from "@/db/schema";
+import { apiKeys, recordingCaptureKeys, recordingSessions } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { apiHandler } from "@/lib/errors";
 import { assertNotOrgAccount } from "@/lib/org/config";
@@ -9,6 +9,10 @@ import {
     getRecorderServerConfig,
     serializeRecorderServerConfig,
 } from "@/lib/recorder/config";
+import { recoverableCaptureCondition } from "@/lib/recording-sessions/store";
+
+/** A lost browser profile must not leave its recordings in the list forever. */
+const LISTED_CAPTURE_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 /**
  * `GET /api/settings/recorder/status` — the user's active recorder keys plus
@@ -38,19 +42,28 @@ export const GET = apiHandler(async (request: Request) => {
         )
         .orderBy(desc(apiKeys.createdAt));
 
+    const listedSince = new Date(Date.now() - LISTED_CAPTURE_AGE_MS);
     const captures = await db
         .select({
             clientRecordingId: recordingCaptureKeys.clientRecordingId,
             apiKeyId: recordingCaptureKeys.apiKeyId,
             expiresAt: recordingCaptureKeys.expiresAt,
             createdAt: recordingCaptureKeys.createdAt,
+            startedAt: recordingSessions.startedAt,
         })
         .from(recordingCaptureKeys)
+        .leftJoin(
+            recordingSessions,
+            and(
+                eq(recordingSessions.id, recordingCaptureKeys.activeSessionId),
+                eq(recordingSessions.userId, recordingCaptureKeys.userId),
+            ),
+        )
         .where(
             and(
                 eq(recordingCaptureKeys.userId, session.user.id),
-                eq(recordingCaptureKeys.status, "active"),
-                gt(recordingCaptureKeys.expiresAt, new Date()),
+                recoverableCaptureCondition(),
+                gt(recordingCaptureKeys.createdAt, listedSince),
             ),
         )
         .orderBy(desc(recordingCaptureKeys.createdAt));
@@ -67,6 +80,7 @@ export const GET = apiHandler(async (request: Request) => {
             client_recording_id: capture.clientRecordingId,
             api_key_id: capture.apiKeyId,
             created_at: capture.createdAt,
+            started_at: capture.startedAt ?? capture.createdAt,
             expires_at: capture.expiresAt,
         })),
         ...serializeRecorderServerConfig(getRecorderServerConfig()),

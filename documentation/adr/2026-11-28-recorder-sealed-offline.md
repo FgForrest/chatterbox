@@ -1,7 +1,7 @@
 ---
 title: The recorder starts offline by sealing audio to a per-user server key
 date: 2026-11-28
-updated: 2026-12-20 11:05
+updated: 2026-12-31 22:30
 status: accepted
 kind: feature
 issues: [463]
@@ -132,9 +132,10 @@ Keycloak recorder suite covers sealed create under withdrawn access.
   recipient key refuses the pending sealed audio, which stays in the browser.
 - The server does not set `retiredAt` on recorder offline keys yet. Key rotation is a follow-up.
   It will issue a new key ID and keep retired keys for decryption.
-- #422 still tracks the sweeper claim race, the Complete route's gap between changing session
-  state and enqueueing finalization, credential rebind for already-attached sessions, and the
-  agenda draft and link races during Stop or agenda switching.
+- #422 still tracks the agenda draft and link races during Stop or agenda switching.
+- Pairing an installation again moves all its captures and sessions to the new recorder key,
+  including those of keys revoked before (`replaceInstallationKeys()`). A capture stays bound to
+  one key at a time; the finalizer therefore does not compare the key.
 - Verify real Teams and Webex invite-to-in-call URL fixtures for the companion room detection
   before accepting alternate URL forms.
 - Check the English and Czech privacy notices, in-extension consent and Store data-use copy

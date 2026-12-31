@@ -39,6 +39,9 @@ vi.mock("@/lib/org/config", () => ({ isOrgScopeVisible: () => false }));
 vi.mock("@/lib/folders/folders", () => ({}));
 vi.mock("@/lib/pipeline/state", () => ({}));
 vi.mock("@/db", () => ({ db: {} }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    claimInstallation: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/env", () => ({ env: {} }));
 
 import { GET as config } from "@/app/api/v1/recorder/config/route";

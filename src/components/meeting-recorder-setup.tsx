@@ -58,6 +58,7 @@ interface RecorderStatus extends RecorderConfigResponse {
         client_recording_id: string;
         api_key_id: string;
         created_at: string;
+        started_at: string;
         expires_at: string;
     }[];
 }
@@ -201,29 +202,28 @@ export function MeetingRecorderSetup({
         }
     }, [extension, onConnected]);
 
-    const mintKey = useCallback(async (): Promise<PairResponse> => {
-        const installationId =
-            extension?.kind === "reachable"
-                ? extension.installationId
-                : undefined;
-        const response = await fetch("/api/settings/recorder/pair", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                label: navigator.platform || "browser",
-                installationId,
-            }),
-        });
-        if (!response.ok) {
-            throw new Error(
-                await getApiErrorMessage(
-                    response,
-                    i18n("Failed to create recorder key"),
-                ),
-            );
-        }
-        return (await response.json()) as PairResponse;
-    }, [extension, i18n]);
+    const mintKey = useCallback(
+        async (installationId?: string): Promise<PairResponse> => {
+            const response = await fetch("/api/settings/recorder/pair", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    label: navigator.platform || "browser",
+                    installationId,
+                }),
+            });
+            if (!response.ok) {
+                throw new Error(
+                    await getApiErrorMessage(
+                        response,
+                        i18n("Failed to create recorder key"),
+                    ),
+                );
+            }
+            return (await response.json()) as PairResponse;
+        },
+        [i18n],
+    );
 
     const connect = useCallback(async () => {
         if (
@@ -236,7 +236,7 @@ export function MeetingRecorderSetup({
         connectingRef.current = true;
         setBusy(true);
         try {
-            const minted = await mintKey();
+            const minted = await mintKey(extension.installationId);
             const serverUrl = minted.server_url ?? pageOrigin;
             const result = await clientRef.current.pair(
                 RECORDER_EXTENSION_ID,
@@ -286,6 +286,7 @@ export function MeetingRecorderSetup({
     const generateManual = useCallback(async () => {
         setBusy(true);
         try {
+            // No installation: the key may be pasted into another browser.
             const minted = await mintKey();
             setManualKey(minted.api_key);
             await loadStatus();
@@ -765,6 +766,16 @@ export function MeetingRecorderSetup({
                                     key={capture.client_recording_id}
                                     className="space-y-2 rounded border p-2 text-sm"
                                 >
+                                    <p>
+                                        {i18n("Recorded {date}", {
+                                            date: formatDate(
+                                                capture.started_at,
+                                                locale,
+                                                "",
+                                                timeZone,
+                                            ),
+                                        })}
+                                    </p>
                                     <NativeSelect
                                         className="h-8 w-full"
                                         aria-label={i18n("New recorder key")}
