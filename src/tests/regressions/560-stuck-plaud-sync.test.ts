@@ -107,6 +107,9 @@ describe("a Plaud sync that stops responding", () => {
             .mockResolvedValueOnce(client(never))
             .mockResolvedValue(healthy());
 
+        const set = vi.fn(() => ({ where: () => Promise.resolve() }));
+        (db.update as Mock).mockReturnValue({ set });
+
         startBackgroundSyncWorker();
         await vi.advanceTimersByTimeAsync(6 * MINUTE);
         expect(warn.mock.calls.flat().join("\n")).toMatch(
@@ -119,6 +122,10 @@ describe("a Plaud sync that stops responding", () => {
             /user=stuck-user stuck, no longer waiting for it since=\S+ idle=12\d\ds steps=list-recordings/,
         );
         expect(notifyLibraryChanged).toHaveBeenCalledWith("stuck-user");
+        expect(set).toHaveBeenCalledWith({
+            lastSyncErrorCode: "SYNC_STALLED",
+            lastSyncErrorAt: expect.any(Date),
+        });
         expect(usersWithStuckSync()).toEqual(["stuck-user"]);
         expect(log.mock.calls.flat().join("\n")).toMatch(
             /\[sync\] user=other-user duration=\d+ms new=0 updated=0 errors=0/,
@@ -150,8 +157,14 @@ describe("a Plaud sync that stops responding", () => {
         expect(second.errorCode).toBe(ErrorCode.INTERNAL_ERROR);
         expect(createPlaudClient).toHaveBeenCalledTimes(1);
 
+        const set = vi.fn(() => ({ where: () => Promise.resolve() }));
+        (db.update as Mock).mockReturnValue({ set });
         answer({ data_file_list: [] });
         await vi.advanceTimersByTimeAsync(0);
+        expect(set).toHaveBeenLastCalledWith({
+            lastSyncErrorCode: null,
+            lastSyncErrorAt: null,
+        });
         expect(usersWithStuckSync()).not.toContain("late-user");
         const third = await syncRecordingsForUser("late-user");
         expect(third.errors).toEqual([]);

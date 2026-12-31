@@ -7,6 +7,7 @@ import { apiHandler } from "@/lib/errors";
 import { parsePlaudConnectMethod } from "@/lib/plaud/connect-method";
 import { serverKeyFromApiBase } from "@/lib/plaud/servers";
 import { getPlaudTokenExpiries } from "@/lib/plaud/stored-expiries";
+import { syncFailureKind } from "@/lib/plaud/sync-status";
 
 export const GET = apiHandler(async (request: Request) => {
     const session = await requireApiSession(request);
@@ -38,6 +39,14 @@ export const GET = apiHandler(async (request: Request) => {
         needsReconnect,
         ...expiries,
         autoRenews,
+        lastSync: connection.lastSync,
+        lastSyncFailedRecordings: connection.lastSyncFailedRecordings,
+        lastSyncError: connection.lastSyncErrorCode
+            ? {
+                  kind: syncFailureKind(connection.lastSyncErrorCode),
+                  at: connection.lastSyncErrorAt,
+              }
+            : null,
         createdAt: connection.createdAt,
         updatedAt: connection.updatedAt,
         // Include the raw URL so the UI can populate the custom field
