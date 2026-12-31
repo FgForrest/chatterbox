@@ -5,7 +5,7 @@ updated: 2026-12-31 10:51
 status: accepted
 kind: fix
 issues: [502]
-prs: []
+prs: [629]
 areas: [src/db/queries/agenda-task-sources.ts, src/db/queries/agenda-source-locks.ts, src/db/queries/account-agenda-sources.ts, src/lib/tasks/mentions.ts, src/lib/tasks/store.ts, src/lib/meetings/restore.ts]
 supersedes: [2026-12-06-tasks-assigned-without-a-recording]
 superseded-by: []
