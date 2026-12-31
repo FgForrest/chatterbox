@@ -13,7 +13,7 @@ import { createPerson, deletePerson } from "@/lib/knowledge/people";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import { learnJobHandler } from "@/lib/learn/learn-job-handler";
-import { decideReviewItem, finishReview, loadReview } from "@/lib/learn/review";
+import { loadReview } from "@/lib/learn/review";
 import type { LearnChat } from "@/lib/learn/run-fallback";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { requireRecordingView } from "@/lib/sharing/access";
@@ -107,7 +107,7 @@ describeWithDatabase(
             await database?.dispose();
         }, 30_000);
 
-        it("keeps the guess unticked in review and skips it if accepted at Finish", async () => {
+        it("finishes the run without the guess", async () => {
             const { db } = database;
             await db
                 .insert(users)
@@ -236,52 +236,21 @@ describeWithDatabase(
                 items: review.items.length,
                 storeError,
             }).toEqual({
-                status: "ready",
-                items: 1,
+                status: "finished",
+                items: 0,
                 storeError: undefined,
             });
-            const [guess] = review.items;
-            if (!guess) throw new Error("Test speaker guess missing");
-            expect(guess).toMatchObject({
-                kind: "speaker",
-                preTicked: false,
-                decision: null,
-                payload: {
-                    label: "speaker_1",
-                    personId: person.id,
-                    guess: { confidence: 0.45 },
-                },
-            });
-            const speakerRows = () =>
-                db
-                    .select({ id: transcriptSpeakers.id })
-                    .from(transcriptSpeakers)
-                    .where(
-                        and(
-                            eq(transcriptSpeakers.userId, OWNER),
-                            eq(
-                                transcriptSpeakers.transcriptionId,
-                                transcript.id,
-                            ),
-                            eq(transcriptSpeakers.label, "speaker_1"),
-                        ),
-                    );
-            expect(await speakerRows()).toEqual([]);
-
-            const draft = await decideReviewItem(access, guess.id, {
-                version: guess.version,
-                decision: "accepted",
-            });
-            await expect(
-                finishReview(access, OWNER, {
-                    versions: { [guess.id]: draft.version },
-                }),
-            ).resolves.toMatchObject({
-                status: "finished",
-                applied: 0,
-                skipped: [{ itemId: guess.id, code: "no_longer_fits" }],
-            });
-            expect(await speakerRows()).toEqual([]);
+            const speakerRows = await db
+                .select({ id: transcriptSpeakers.id })
+                .from(transcriptSpeakers)
+                .where(
+                    and(
+                        eq(transcriptSpeakers.userId, OWNER),
+                        eq(transcriptSpeakers.transcriptionId, transcript.id),
+                        eq(transcriptSpeakers.label, "speaker_1"),
+                    ),
+                );
+            expect(speakerRows).toEqual([]);
         });
     },
 );

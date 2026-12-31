@@ -255,11 +255,12 @@ export async function findPersonByEmail(
         personIds: readonly string[];
         onAmbiguous: () => void;
     },
+    executor: Executor = db,
 ): Promise<Person | null> {
     if (isInternalMailAddress(email)) return null;
     if (options?.personIds.length === 0) return null;
     const hash = lookupHash(email);
-    const rows = await db
+    const rows = await executor
         .select(personColumns)
         .from(people)
         .innerJoin(users, eq(users.id, people.userId))

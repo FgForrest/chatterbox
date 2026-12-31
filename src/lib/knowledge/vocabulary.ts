@@ -238,6 +238,7 @@ function layerOf(ownerUserId: string | null, orgOwned: boolean): TypeLayer {
 export async function vocabularyVisibleTo(
     userId: string,
     { sharedOnly = false }: { sharedOnly?: boolean } = {},
+    executor: Executor = db,
 ): Promise<Vocabulary> {
     const visible = (
         column:
@@ -248,7 +249,7 @@ export async function vocabularyVisibleTo(
             ? or(isNull(column), orgOwnedCondition(column))
             : or(isNull(column), visibleOwnerCondition(column, userId));
 
-    const entityRows = await db
+    const entityRows = await executor
         .select({
             key: knowledgeEntityTypes.key,
             label: knowledgeEntityTypes.label,
@@ -264,7 +265,7 @@ export async function vocabularyVisibleTo(
                 eq(knowledgeEntityTypes.status, "active"),
             ),
         );
-    const relationRows = await db
+    const relationRows = await executor
         .select({
             key: knowledgeRelationTypes.key,
             label: knowledgeRelationTypes.label,

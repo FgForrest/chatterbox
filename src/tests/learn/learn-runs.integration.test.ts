@@ -2175,7 +2175,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             { merged: true, quick: false },
             { merged: false, quick: true },
             { merged: true, quick: true },
-        ])("skips a pre-ticked recorder when validation races with an answer (merged: $merged, quick: $quick)", async ({
+        ])("skips a pre-ticked recorder answered since the run (merged: $merged, quick: $quick)", async ({
             merged,
             quick,
         }) => {
@@ -2199,23 +2199,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 })
                 .where(eq(transcriptions.id, transcriptId));
             const runId = await run("private", "queued");
-            let reads = 0;
-            const afterFrame = async () => {
-                if (++reads < 3) {
-                    await db().transaction((tx) => bumpScopeInTx(tx, [OWNER]));
-                    afterSightings.current = afterFrame;
-                } else {
-                    await db()
-                        .update(transcriptSpeakers)
-                        .set({ markedUnknown: false, personId: recorder.id })
-                        .where(
-                            eq(
-                                transcriptSpeakers.transcriptionId,
-                                transcriptId,
-                            ),
-                        );
-                }
-            };
             reply({ mentions: [] });
             reply({
                 speakers: [
@@ -2229,14 +2212,13 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 corrections: [],
                 facts: [],
             });
-            afterSightings.current = afterFrame;
-            try {
-                await expect(runJob(runId)).resolves.toMatchObject({
-                    status: "ready",
-                });
-            } finally {
-                afterSightings.current = null;
-            }
+            await expect(runJob(runId)).resolves.toMatchObject({
+                status: "ready",
+            });
+            await db()
+                .update(transcriptSpeakers)
+                .set({ markedUnknown: false, personId: recorder.id })
+                .where(eq(transcriptSpeakers.transcriptionId, transcriptId));
             let answeredPersonId = recorder.id;
             if (merged) {
                 const remaining = await createPerson({
@@ -2250,7 +2232,6 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 .select()
                 .from(learnReviewItems)
                 .where(eq(learnReviewItems.runId, runId));
-            expect(reads).toBe(3);
             expect(item?.preTicked).toBe(true);
             if (!item) throw new Error("Missing recorder item");
             const result = await finishReview(
@@ -2441,10 +2422,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
             }
         }
 
-        it.each([
-            "quick",
-            "explicit",
-        ])("keeps a recorder deleted on the final store pass unticked (%s Finish)", async (finish) => {
+        it("drops a recorder deleted on the final store pass", async () => {
             await share();
             await provider(orgUserId);
             const recorder = await createPerson({
@@ -2488,57 +2466,10 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 orgUserId,
                 () => deletePerson(orgUserId, recorder.id),
             );
-            expect(result).toMatchObject({ status: "ready", items: 1 });
-            const stats = (await statusAndStats(runId))?.stats;
-            expect(stats?.dropped_outOfScope).toBeUndefined();
-
-            const access = await requireRecordingView(orgUserId, REC, "org");
-            const { items, names } = await loadReview(access);
-            expect(items).toHaveLength(1);
-            const [item] = items;
-            if (!item) throw new Error("Missing recorder review item");
-            expect(item).toMatchObject({
-                kind: "speaker",
-                preTicked: false,
-                payload: {
-                    label: "speaker_1",
-                    personId: recorder.id,
-                    evidenceMs: [5_000],
-                    reason,
-                    recorder: true,
-                },
+            expect(result).toMatchObject({ status: "finished", items: 0 });
+            expect((await statusAndStats(runId))?.stats).toMatchObject({
+                dropped_outOfScope: 1,
             });
-            expect(item.payload).not.toHaveProperty("unmentioned");
-            expect(item.payload).not.toHaveProperty("candidates");
-            expect(names[recorder.id]).toBeUndefined();
-
-            const quick = finish === "quick";
-            const { version } = quick
-                ? item
-                : await decideReviewItem(access, item.id, {
-                      decision: "accepted",
-                      version: item.version,
-                  });
-            const done = await finishReview(access, orgUserId, {
-                quick,
-                versions: { [item.id]: version },
-            });
-            const outcome = quick ? "not_now" : "no_longer_fits";
-            expect(done).toMatchObject({
-                status: "finished",
-                applied: 0,
-                skipped: [{ itemId: item.id, code: outcome }],
-            });
-            const [saved] = await db()
-                .select({ outcome: learnReviewItems.outcome })
-                .from(learnReviewItems)
-                .where(
-                    and(
-                        eq(learnReviewItems.id, item.id),
-                        eq(learnReviewItems.userId, orgUserId),
-                    ),
-                );
-            expect(saved?.outcome).toBe(outcome);
             const confirmed = await db()
                 .select()
                 .from(transcriptSpeakers)
@@ -3966,7 +3897,7 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                     typeKey: "organization",
                     name: `Busy ${made}`,
                 });
-                beforeVocabulary.current = again;
+                if (made < 3) beforeVocabulary.current = again;
             };
             reply({ mentions: [{ text: "Tavesy", turn: 0 }] });
             createCompletion.mockImplementationOnce(async () => {
