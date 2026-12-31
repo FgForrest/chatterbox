@@ -729,6 +729,13 @@ describeWithDatabase("Learn on mail (PostgreSQL)", () => {
                 .from(learnReviewItems)
                 .where(eq(learnReviewItems.runId, run?.id ?? "")),
         ).toEqual([{ kind: "known_fact", outcome: "applied" }]);
+        // Nobody confirmed the passage again, so it stays as it was.
+        expect(
+            await db()
+                .select()
+                .from(knowledgeFactEvidence)
+                .where(eq(knowledgeFactEvidence.factId, fact?.id ?? "")),
+        ).toEqual([evidence]);
     });
 
     it("shares a mail's facts into the Organization, and takes them back with it", async () => {

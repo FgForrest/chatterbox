@@ -33,6 +33,7 @@ import {
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { lockFactWriters } from "@/db/queries/fact-locks";
 import {
     aiEnhancements,
     chatterItems,
@@ -50,6 +51,7 @@ import {
     transcriptSpeakers,
 } from "@/db/schema";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import {
     decryptJsonField,
     decryptText,
@@ -73,6 +75,7 @@ import {
 import {
     confirmFactFromMailInTx,
     confirmFactFromRecordingInTx,
+    factKeysInTx,
 } from "@/lib/knowledge/facts";
 import { knowledgeView } from "@/lib/knowledge/knowledge-loader";
 import { domainLookupHash, lookupHash } from "@/lib/knowledge/lookup-hash";
@@ -928,6 +931,8 @@ export type SkipCode =
     | "no_longer_fits"
     /** A curator rejected the thing for good since the run looked. */
     | "rejected_by_curator"
+    /** Ticked, but the same fact is rejected at the same passage. */
+    | "rejected_here"
     /** It refers to a new record that was not added. */
     | "record_not_added";
 
@@ -1023,14 +1028,21 @@ export async function finishReview(
         },
         await getOrgUserId(),
     );
-    const finished = await finishInTx(
-        latest,
-        { actorUserId, orgUserId, actsForOrganization },
-        versions,
-        readScopes,
-        profile.settings.steps.learn.correctAfterLearn,
-        quick,
-        quick ? await learnQuickFinishPolicy(access, actorUserId) : undefined,
+    const quickPolicy = quick
+        ? await learnQuickFinishPolicy(access, actorUserId)
+        : undefined;
+    // Reviews of a recording's two transcripts may add the same new things
+    // in different orders.
+    const finished = await retryOnDeadlock(() =>
+        finishInTx(
+            latest,
+            { actorUserId, orgUserId, actsForOrganization },
+            versions,
+            readScopes,
+            profile.settings.steps.learn.correctAfterLearn,
+            quick,
+            quickPolicy,
+        ),
     );
     nudge();
     // The last review done releases what automatic Learn held back, unless
@@ -1099,8 +1111,24 @@ interface ReviewSourceInTx {
             object: Exclude<LearnObject, { newRef: string }>;
             place: FactPlace;
             expectedCurrentFactId: string | null;
+            automatic: boolean;
         },
     ) => Promise<void>;
+}
+
+/** A fact at one passage of its source: what a piece of evidence is unique by. */
+function evidenceKey(
+    fact: { subjectKey: string; relationKey: string; objectKey: string },
+    { startMs, endMs, text }: Omit<FactPlace, "speakerLabel">,
+): string {
+    return JSON.stringify([
+        fact.subjectKey,
+        fact.relationKey,
+        fact.objectKey,
+        ...(text
+            ? [text.segmentIndex, text.charStart, text.charEnd]
+            : [startMs, endMs]),
+    ]);
 }
 
 interface ReviewWriter {
@@ -1171,6 +1199,7 @@ async function transcriptSourceInTx(
                 // Replaces only the value the item showed as current (none
                 // when it showed none): one changed since is the person's.
                 expectedCurrentFactId: args.expectedCurrentFactId,
+                automatic: args.automatic,
             });
         },
     };
@@ -1259,6 +1288,7 @@ async function mailSourceInTx(
                 object: args.object,
                 speakerLabel: args.place.speakerLabel,
                 expectedCurrentFactId: args.expectedCurrentFactId,
+                automatic: args.automatic,
             });
         },
     };
@@ -1458,6 +1488,7 @@ function finishInTx(
                     eq(learnReviewItems.userId, run.scopeUserId),
                 ),
             )
+            .orderBy(learnReviewItems.createdAt, learnReviewItems.id)
             .for("update");
         // Every item as the person saw it, and nothing else: a default
         // applied to an item they never loaded is no decision of theirs.
@@ -1490,6 +1521,7 @@ function finishInTx(
                 fingerprintHmac: row.fingerprintHmac,
                 untouchedDefault,
                 rejectedOutright: row.decision === "rejected",
+                confirmed: explicit,
                 accepted:
                     row.kind === "known_fact" ||
                     (!quick
@@ -2163,23 +2195,6 @@ function finishInTx(
             const personId = await speakerPerson(subject.speakerLabel);
             return personId ? { personId } : null;
         };
-        const confirm = async (
-            sp: Tx,
-            relationKey: string,
-            subject: KnowledgeTarget,
-            object: LearnObject,
-            fact: FactPlace,
-            expectedCurrentFactId: string | null,
-        ) => {
-            if ("newRef" in object) throw recordMissing();
-            await source.confirm(sp, {
-                relationKey,
-                subject,
-                object,
-                place: fact,
-                expectedCurrentFactId,
-            });
-        };
 
         // Speakers are named by now: a fact the Almanac holds already is
         // linked like one the run recognized, however it was left.
@@ -2197,7 +2212,8 @@ function finishInTx(
                   ]
                 : [],
         );
-        const waitingFacts = new Set<string>();
+        /** Facts left as they are, neither applied nor rejected. */
+        const undecidedFacts = new Set<string>();
         if (openFacts.length > 0) {
             const { held, subjectKeyOf } = await heldFactsFor(
                 tx,
@@ -2240,11 +2256,37 @@ function finishInTx(
                         payload.subject.speakerLabel,
                     );
                     if (personId && bySubject.has(subjectKeyOf({ personId })))
-                        waitingFacts.add(id);
+                        undecidedFacts.add(id);
                 }
             }
         }
 
+        // A fact rejected here is written at that passage by no other item,
+        // whichever comes first.
+        const rejectedEvidence = new Set<string>();
+        for (const item of items) {
+            if (item.kind !== "fact" || !item.rejectedOutright) continue;
+            const payload = onRecords(
+                item.payload as Extract<
+                    ReviewCandidate,
+                    { kind: "fact" | "known_fact" }
+                >["payload"],
+            );
+            const subject = payload && (await resolveSubject(payload.subject));
+            if (!subject || "newRef" in payload.object) continue;
+            const keys = await factKeysInTx(tx, scopeUserId, {
+                subject,
+                relationKey: payload.relationKey,
+                object: payload.object,
+            });
+            if (keys) rejectedEvidence.add(evidenceKey(keys, payload));
+        }
+
+        const factWrites: {
+            itemId: string;
+            args: Parameters<ReviewSourceInTx["confirm"]>[1];
+        }[] = [];
+        const factLocks: { subjectKey: string; relationKey: string }[] = [];
         for (const item of items) {
             if (
                 (item.kind !== "fact" && item.kind !== "known_fact") ||
@@ -2294,26 +2336,58 @@ function finishInTx(
                 });
                 continue;
             }
-            const expected =
-                item.kind === "known_fact"
-                    ? (payload.factId ?? null)
-                    : (payload.replaces?.factId ?? null);
-            await attempt(item.id, (sp) =>
-                confirm(
-                    sp,
-                    payload.relationKey,
+            const { object, relationKey } = payload;
+            if ("newRef" in object) {
+                notAdded(item.id);
+                continue;
+            }
+            const keys = await factKeysInTx(tx, scopeUserId, {
+                subject,
+                relationKey,
+                object,
+            });
+            if (keys && rejectedEvidence.has(evidenceKey(keys, payload))) {
+                if (item.confirmed) {
+                    skip(
+                        item.id,
+                        "rejected_here",
+                        "The same fact was rejected at this passage",
+                    );
+                } else {
+                    // Not dismissed: that would silence a known fact on the
+                    // whole recording, not only where it was rejected.
+                    item.accepted = false;
+                    undecidedFacts.add(item.id);
+                }
+                continue;
+            }
+            if (keys) factLocks.push(keys);
+            factWrites.push({
+                itemId: item.id,
+                args: {
                     subject,
-                    payload.object,
-                    {
+                    relationKey,
+                    object,
+                    place: {
                         ...payload,
                         speakerLabel:
                             transcript && speakerLabel !== null
                                 ? speakerKey(speakerLabel)
                                 : speakerLabel,
                     },
-                    expected,
-                ),
-            );
+                    expectedCurrentFactId:
+                        item.kind === "known_fact"
+                            ? (payload.factId ?? null)
+                            : (payload.replaces?.factId ?? null),
+                    automatic: !item.confirmed,
+                },
+            });
+        }
+        // All at once, outside the savepoints: a finish writing the same
+        // facts in another order waits here instead of deadlocking.
+        await lockFactWriters(tx, scopeUserId, factLocks);
+        for (const { itemId, args } of factWrites) {
+            await attempt(itemId, (sp) => source.confirm(sp, args));
         }
 
         const deferredItems = new Set(
@@ -2322,7 +2396,7 @@ function finishInTx(
                     (item) =>
                         isUnansweredSpeaker(item) ||
                         isUnmentionedSpeaker(item) ||
-                        waitingFacts.has(item.id),
+                        undecidedFacts.has(item.id),
                 )
                 .map((item) => item.id),
         );
@@ -2377,16 +2451,23 @@ function finishInTx(
             await tx
                 .insert(learnDismissals)
                 .values(
-                    rejected.map((item) => ({
-                        userId: run.scopeUserId,
-                        itemId: run.itemId,
-                        fingerprintHmac: item.fingerprintHmac,
-                        // A new record the reviewer rejected is not
-                        // proposed again on any recording; one merely left
-                        // unticked, only not on this one.
-                        scopeWide:
-                            item.kind === "new_record" && item.rejectedOutright,
-                    })),
+                    rejected
+                        .map((item) => ({
+                            userId: run.scopeUserId,
+                            itemId: run.itemId,
+                            fingerprintHmac: item.fingerprintHmac,
+                            // A new record the reviewer rejected is not
+                            // proposed again on any recording; one merely left
+                            // unticked, only not on this one.
+                            scopeWide:
+                                item.kind === "new_record" &&
+                                item.rejectedOutright,
+                        }))
+                        // One order for every finish: the unique index makes
+                        // two that dismiss the same things wait.
+                        .sort((a, b) =>
+                            a.fingerprintHmac < b.fingerprintHmac ? -1 : 1,
+                        ),
                 )
                 .onConflictDoNothing();
         }

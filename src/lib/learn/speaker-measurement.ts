@@ -121,6 +121,7 @@ function scopeCounts() {
                 changed: 0,
                 no_longer_fits: 0,
                 rejected_by_curator: 0,
+                rejected_here: 0,
                 record_not_added: 0,
             } satisfies Record<Skipped, number>,
             changedAfterReview: 0,
