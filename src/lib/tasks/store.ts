@@ -10,7 +10,10 @@ import {
     sql,
 } from "drizzle-orm";
 import type { db } from "@/db";
+import { lockTasksForDeletionInTx } from "@/db/queries/agenda-source-locks";
+import { withholdDeletedTaskPointsInTx } from "@/db/queries/agenda-task-sources";
 import { queryItemScopeFolderIds } from "@/db/queries/folder-scope";
+import { learnSeenOrganizationScopeInTx } from "@/db/queries/learn-seen-sources";
 import { ANY_TASK_ITEM, taskVisible } from "@/db/queries/task-visibility";
 import {
     aiEnhancements,
@@ -764,16 +767,8 @@ export async function dropTasksWithoutSummaryInTx(
                 ),
             );
         for (const row of homeTasks) affected.add(row.id);
-        const affectedTasks =
-            affected.size > 0
-                ? await tx
-                      .select({
-                          id: recordingTasks.id,
-                          userId: recordingTasks.userId,
-                      })
-                      .from(recordingTasks)
-                      .where(inArray(recordingTasks.id, [...affected]))
-                : [];
+        const affectedIds = [...affected];
+        await lockTasksForDeletionInTx(tx, affectedIds);
         await tx
             .delete(taskUpdateProposals)
             .where(
@@ -790,11 +785,11 @@ export async function dropTasksWithoutSummaryInTx(
                     eq(taskMentions.userId, ownerUserId),
                 ),
             );
-        for (const task of affectedTasks) {
-            await tx.delete(recordingTasks).where(
+        const deleted = await tx
+            .delete(recordingTasks)
+            .where(
                 and(
-                    eq(recordingTasks.id, task.id),
-                    eq(recordingTasks.userId, task.userId),
+                    inArray(recordingTasks.id, affectedIds),
                     isNotNull(recordingTasks.itemId),
                     notExists(
                         tx
@@ -811,8 +806,18 @@ export async function dropTasksWithoutSummaryInTx(
                             ),
                     ),
                 ),
+            )
+            .returning({
+                id: recordingTasks.id,
+                userId: recordingTasks.userId,
+                itemId: recordingTasks.itemId,
+            });
+        if (deleted.length)
+            await withholdDeletedTaskPointsInTx(
+                tx,
+                await learnSeenOrganizationScopeInTx(tx),
+                deleted,
             );
-        }
         await tx
             .delete(recordingTaskRejections)
             .where(

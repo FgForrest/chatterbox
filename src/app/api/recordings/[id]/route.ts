@@ -409,6 +409,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             await lockItemTaskGraphInTx(tx, {
                 itemId: id,
                 ownerUserId: userId,
+                deletesTasks: true,
             });
 
             // Lock the parent recording row up front. Without this, a

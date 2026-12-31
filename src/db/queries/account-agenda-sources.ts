@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, not, or, sql } from "drizzle-orm";
 import type { db } from "@/db";
 import { bumpAgendaIfPresentInTx } from "@/db/queries/agenda-events";
 import {
@@ -6,6 +6,7 @@ import {
     assertTaskSourceAgendasLocked,
     readTaskSourceAgendas,
 } from "@/db/queries/agenda-source-locks";
+import { publishedToOrganization } from "@/db/queries/agenda-task-sources";
 import {
     agendaPoints,
     agendaSuggestions,
@@ -22,18 +23,24 @@ type Point = Pick<
     "id" | "parentId" | "position" | "groupKey" | "sources"
 >;
 
-/** Remove derived agenda content before an account deletion cascades to its tasks. */
+/**
+ * Before an account deletion cascades to its tasks, remove what other people's
+ * agendas derived from the tasks the whole Organization did not see, including
+ * points only this account still saw after an earlier deletion.
+ */
 export async function removeAccountAgendaTaskSourcesInTx(
     tx: Tx,
     userId: string,
+    orgUserId: string | null,
 ) {
+    const ownedDeletedTask = sql`${agendaPoints.sources}->'deletedTaskOwnerIds' ? ${userId}`;
     const ownTasks = tx
         .select({ id: recordingTasks.id })
         .from(recordingTasks)
         .where(
             and(
                 eq(recordingTasks.userId, userId),
-                isNull(recordingTasks.itemId),
+                not(publishedToOrganization(orgUserId, recordingTasks.itemId)),
             ),
         )
         .orderBy(recordingTasks.id);
@@ -42,6 +49,13 @@ export async function removeAccountAgendaTaskSourcesInTx(
         or(
             eq(meetingAgendas.userId, userId),
             ids.length ? agendaTaskReferences(tx, ids) : undefined,
+            inArray(
+                meetingAgendas.id,
+                tx
+                    .select({ id: agendaPoints.agendaId })
+                    .from(agendaPoints)
+                    .where(ownedDeletedTask),
+            ),
         );
     const locked = await readTaskSourceAgendas(
         tx,
@@ -49,7 +63,6 @@ export async function removeAccountAgendaTaskSourcesInTx(
         true,
     );
     const taskIds = (await ownTasks.for("update")).map(({ id }) => id);
-    if (!taskIds.length) return;
     const current = await readTaskSourceAgendas(
         tx,
         agendaCondition(taskIds),
@@ -73,8 +86,10 @@ export async function removeAccountAgendaTaskSourcesInTx(
             })
             .from(agendaPoints)
             .where(pointScope);
-        const removed = points.filter(({ sources }) =>
-            sources?.taskIds.some((id) => removedTasks.has(id)),
+        const removed = points.filter(
+            ({ sources }) =>
+                sources?.taskIds.some((id) => removedTasks.has(id)) ||
+                sources?.deletedTaskOwnerIds?.includes(userId),
         );
         const removedIds = removed.map(({ id }) => id);
         if (removedIds.length) {

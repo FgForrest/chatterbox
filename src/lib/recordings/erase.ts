@@ -272,6 +272,7 @@ export async function eraseLocalArtifact(
             await lockItemTaskGraphInTx(tx, {
                 itemId: recordingId,
                 ownerUserId: userId,
+                deletesTasks: true,
             });
             const [locked] = await tx
                 .select({
@@ -611,6 +612,7 @@ export async function eraseMailSummary(
             await lockItemTaskGraphInTx(tx, {
                 itemId,
                 ownerUserId: userId,
+                deletesTasks: true,
             });
             const [locked] = await tx
                 .select({ deletedAt: chatterItems.deletedAt })
