@@ -107,6 +107,40 @@ export async function listLearnNameSightings(
     }));
 }
 
+/**
+ * Holds the stored rows these names, or other forms of them, were seen under,
+ * in the order every writer of the memory takes them.
+ */
+export async function lockLearnNamesInTx(
+    tx: Tx,
+    scopeUserId: string,
+    names: readonly NewRecordName[],
+): Promise<void> {
+    if (!names.length) return;
+    const hashes = names.map(({ name }) => nameHash(scopeUserId, name));
+    const forms = names.flatMap(({ name }) => formHashes(scopeUserId, name));
+    await tx
+        .select({ hash: learnSeenNames.nameHash })
+        .from(learnSeenNames)
+        .where(
+            and(
+                eq(learnSeenNames.userId, scopeUserId),
+                or(
+                    inArray(learnSeenNames.nameHash, [...new Set(hashes)]),
+                    sql`${learnSeenNames.wordFormHashes} && ARRAY(
+                        SELECT jsonb_array_elements_text(${JSON.stringify([...new Set(forms)])}::jsonb)
+                    )::varchar[]`,
+                ),
+            ),
+        )
+        .orderBy(
+            sql`${learnSeenNames.nameHash} collate "C"`,
+            sql`${learnSeenNames.kind} collate "C"`,
+            sql`${learnSeenNames.typeKey} collate "C"`,
+        )
+        .for("update");
+}
+
 /** Rechecks the previous sightings used by validation and holds them through commit. */
 export async function lockLearnNameSightingsInTx(
     tx: Tx,

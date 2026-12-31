@@ -53,6 +53,8 @@ import {
 } from "@/lib/knowledge/vector-search";
 import { getOrgUserId } from "@/lib/org/config";
 
+type Executor = Pick<typeof db, "select">;
+
 function nodeOf(
     personId: string | null,
     entityId: string | null,
@@ -65,7 +67,10 @@ function nodeOf(
  * and notes (also on the Organization's), and its facts that are current
  * and shown (entered by hand, or with some supported evidence).
  */
-export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
+async function readScopeKnowledge(
+    scope: string,
+    executor: Executor,
+): Promise<Omit<LoadedScope, "vectors">> {
     const [
         personRows,
         entityRows,
@@ -74,7 +79,7 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
         entityNoteRows,
         factRows,
     ] = await Promise.all([
-        db
+        executor
             .select({
                 id: people.id,
                 name: people.displayName,
@@ -82,7 +87,7 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
             })
             .from(people)
             .where(and(eq(people.userId, scope), isNull(people.mergedIntoId))),
-        db
+        executor
             .select({
                 id: knowledgeEntities.id,
                 typeKey: knowledgeEntities.typeKey,
@@ -96,7 +101,7 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
                     isNull(knowledgeEntities.mergedIntoId),
                 ),
             ),
-        db
+        executor
             .select({
                 personId: knowledgeAliases.personId,
                 entityId: knowledgeAliases.entityId,
@@ -107,18 +112,18 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
             })
             .from(knowledgeAliases)
             .where(eq(knowledgeAliases.userId, scope)),
-        db
+        executor
             .select({ id: personNotes.personId, notes: personNotes.notes })
             .from(personNotes)
             .where(eq(personNotes.userId, scope)),
-        db
+        executor
             .select({
                 id: knowledgeEntityNotes.entityId,
                 notes: knowledgeEntityNotes.notes,
             })
             .from(knowledgeEntityNotes)
             .where(eq(knowledgeEntityNotes.userId, scope)),
-        db
+        executor
             .select({
                 id: knowledgeFacts.id,
                 subjectPersonId: knowledgeFacts.subjectPersonId,
@@ -138,7 +143,7 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
                     or(
                         eq(knowledgeFacts.origin, "manual"),
                         exists(
-                            db
+                            executor
                                 .select({ id: knowledgeFactEvidence.id })
                                 .from(knowledgeFactEvidence)
                                 .where(
@@ -200,7 +205,15 @@ export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
             ? { earlierWordings: readWordings(row.earlierWordings) }
             : {}),
     }));
-    return { items, names, notes, facts, vectors: await loadVectors(scope) };
+    return { items, names, notes, facts };
+}
+
+/** `readScopeKnowledge` with the vectors it is searched by. */
+export async function loadScopeKnowledge(scope: string): Promise<LoadedScope> {
+    return {
+        ...(await readScopeKnowledge(scope, db)),
+        vectors: await loadVectors(scope),
+    };
 }
 
 /** The scope's vectors of the generation it searches, as one matrix. */
@@ -344,8 +357,56 @@ export async function knowledgeView(
     const scopes = readableScopes(context, orgScope);
     const viewerUserId = scopes.find((scope) => scope !== orgScope) ?? null;
     const loaded = await knowledgeStore().get(scopes);
+    const { items, facts } = mergeScopes(loaded, orgScope, viewerUserId);
+    return {
+        actorUserId:
+            context.kind === "pages"
+                ? context.viewerUserId
+                : (context.actorUserId ?? context.ownerUserId),
+        usageUserId:
+            context.kind === "pages"
+                ? context.viewerUserId
+                : context.shared
+                  ? (orgScope ?? context.ownerUserId)
+                  : context.ownerUserId,
+        items,
+        facts,
+        indexes: loaded.map((held) => held.index),
+        vectors: loaded.flatMap((held) => (held.vectors ? [held.vectors] : [])),
+    };
+}
+
+/**
+ * The items and facts of `knowledgeView`, read through `tx` and never kept:
+ * for a transaction that holds the scopes' generations. It neither waits for
+ * another connection of the pool nor sees anything older than its locks.
+ */
+export async function readKnowledgeInTx(
+    tx: Executor,
+    context: ReadContext,
+): Promise<Pick<KnowledgeView, "items" | "facts">> {
+    const orgUserId = await getOrgUserId(tx);
+    const scopes = readableScopes(context, orgUserId);
+    const loaded = await Promise.all(
+        scopes.map(async (scope) => ({
+            scope,
+            ...(await readScopeKnowledge(scope, tx)),
+        })),
+    );
+    return mergeScopes(
+        loaded,
+        orgUserId,
+        scopes.find((scope) => scope !== orgUserId) ?? null,
+    );
+}
+
+function mergeScopes(
+    loaded: readonly (LoadedScope & { scope: string })[],
+    orgUserId: string | null,
+    viewerUserId: string | null,
+): Pick<KnowledgeView, "items" | "facts"> {
     const scopeOf = (scope: string) =>
-        scope === orgScope ? ("org" as const) : ("personal" as const);
+        scope === orgUserId ? ("org" as const) : ("personal" as const);
 
     const namesById = new Map<string, KnownName[]>();
     for (const held of loaded) {
@@ -359,23 +420,13 @@ export async function knowledgeView(
     }
     const own = loaded.find((held) => held.scope === viewerUserId);
     return {
-        actorUserId:
-            context.kind === "pages"
-                ? context.viewerUserId
-                : (context.actorUserId ?? context.ownerUserId),
-        usageUserId:
-            context.kind === "pages"
-                ? context.viewerUserId
-                : context.shared
-                  ? (orgScope ?? context.ownerUserId)
-                  : context.ownerUserId,
         items: loaded.flatMap((held) =>
             held.items.map((item) => ({
                 ...item,
                 scope: scopeOf(held.scope),
                 names: namesById.get(item.id) ?? [],
                 notes:
-                    held.scope === orgScope
+                    held.scope === orgUserId
                         ? (own?.notes.get(item.id) ?? null)
                         : null,
             })),
@@ -383,8 +434,6 @@ export async function knowledgeView(
         facts: loaded.flatMap((held) =>
             held.facts.map((fact) => ({ ...fact, scope: scopeOf(held.scope) })),
         ),
-        indexes: loaded.map((held) => held.index),
-        vectors: loaded.flatMap((held) => (held.vectors ? [held.vectors] : [])),
     };
 }
 

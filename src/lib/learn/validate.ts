@@ -392,9 +392,8 @@ export function prepareSpeakerCandidateAttachment(frame: LearnRunFrame) {
     return (
         items: readonly ReviewCandidate[],
         recent: ReadonlyMap<string, number> = new Map(),
-        livePeople?: ReadonlySet<string>,
     ) => {
-        const candidates = rank(recent, livePeople);
+        const candidates = rank(recent);
         for (const item of items) {
             if (item.kind !== "speaker") continue;
             const { payload } = item;
