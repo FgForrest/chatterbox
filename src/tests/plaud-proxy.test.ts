@@ -206,6 +206,20 @@ describe("plaudFetch with a proxy configured", () => {
         expect(proxy1).not.toBe(proxy2);
     });
 
+    it("does not repeat a request that timed out", async () => {
+        const signal = AbortSignal.abort(
+            new DOMException("timed out", "TimeoutError"),
+        );
+        mockFetch
+            .mockResolvedValueOnce(webshareList([sampleProxy, otherProxy]))
+            .mockRejectedValue(signal.reason);
+
+        await expect(
+            plaudFetch(PLAUD_API_URL, { method: "POST", signal }),
+        ).rejects.toMatchObject({ name: "TimeoutError" });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
     it("falls through to direct fetch when the proxy list is empty", async () => {
         mockFetch
             .mockResolvedValueOnce(webshareList([]))

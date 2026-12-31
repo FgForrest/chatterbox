@@ -144,6 +144,26 @@ export class AppError extends Error {
     }
 }
 
+/**
+ * What a log line may say about an error: its code and, for an upstream
+ * failure, the status and reason. Never the message, which can quote user
+ * content or a presigned link.
+ */
+export function describeErrorForLog(error: unknown): string {
+    if (!(error instanceof AppError)) {
+        const name = error instanceof Error ? error.name : typeof error;
+        return `${ErrorCode.INTERNAL_ERROR} error=${name}`;
+    }
+    const { plaudStatus, reason } = error.details ?? {};
+    return [
+        error.code,
+        typeof plaudStatus === "number" && `plaudStatus=${plaudStatus}`,
+        typeof reason === "string" && `reason=${reason}`,
+    ]
+        .filter(Boolean)
+        .join(" ");
+}
+
 type RouteHandler<Ctx> = (
     request: Request,
     context?: Ctx,

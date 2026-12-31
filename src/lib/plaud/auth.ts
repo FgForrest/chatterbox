@@ -1,6 +1,6 @@
 import { AppError, ErrorCode } from "@/lib/errors";
 import { DEFAULT_PLAUD_API_BASE } from "./client";
-import { plaudFetch } from "./fetch";
+import { PLAUD_SIGN_IN_TIMEOUT_MS, plaudFetch } from "./fetch";
 import { safeParseJson } from "./parse";
 import { isValidPlaudApiUrl, PLAUD_USER_AGENT } from "./servers";
 
@@ -113,6 +113,7 @@ export async function plaudSendCode(
 }> {
     const res = await plaudFetch(`${apiBase}/auth/otp-send-code`, {
         method: "POST",
+        signal: AbortSignal.timeout(PLAUD_SIGN_IN_TIMEOUT_MS),
         headers: {
             "Content-Type": "application/json",
             "User-Agent": PLAUD_USER_AGENT,
@@ -154,6 +155,7 @@ export async function plaudVerifyOtp(
 ): Promise<PlaudTokenSet> {
     const res = await plaudFetch(`${apiBase}/auth/otp-login`, {
         method: "POST",
+        signal: AbortSignal.timeout(PLAUD_SIGN_IN_TIMEOUT_MS),
         headers: {
             "Content-Type": "application/json",
             "User-Agent": PLAUD_USER_AGENT,
@@ -225,6 +227,7 @@ export async function plaudRefreshUserToken(
     try {
         res = await plaudFetch(`${apiBase}/auth/refresh-user-token`, {
             method: "POST",
+            signal: AbortSignal.timeout(PLAUD_SIGN_IN_TIMEOUT_MS),
             redirect: "error",
             headers: new Headers({
                 Authorization: `Bearer ${refreshToken}`,

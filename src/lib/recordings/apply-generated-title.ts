@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { plaudConnections } from "@/db/schema";
 import { generateTitleFromTranscription } from "@/lib/ai/generate-title";
-import { AppError, ErrorCode } from "@/lib/errors";
+import { AppError, describeErrorForLog, ErrorCode } from "@/lib/errors";
 import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import { createPlaudClient } from "@/lib/plaud/client-factory";
 import {
@@ -155,9 +155,7 @@ export async function applyGeneratedTitle(input: {
         } catch (error) {
             console.error(
                 "Failed to sync title to Plaud",
-                error instanceof AppError
-                    ? error.code
-                    : ErrorCode.INTERNAL_ERROR,
+                describeErrorForLog(error),
             );
         }
     }

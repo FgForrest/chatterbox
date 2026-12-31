@@ -15,6 +15,7 @@ const { dbMock, envMock, syncMock } = vi.hoisted(() => ({
     },
     syncMock: {
         syncRecordingsForUser: vi.fn(),
+        usersWithStuckSync: vi.fn(() => []),
     },
 }));
 

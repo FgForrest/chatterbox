@@ -12,6 +12,15 @@ Started once per app process from `src/instrumentation.ts` (`startBackgroundSync
 2. Every user with a Plaud connection is eligible, except suspended ones.
 3. Runs `syncRecordingsForUser` for each claimed user sequentially, so the same download/transcription pipeline the client-triggered sync uses applies.
 
+A sync cannot hold up the others for good. Each request to Plaud has a time limit (30 seconds; a recording's audio may take as long as it needs while data keeps arriving), and the worker stops waiting for a sync that has made no progress for 20 minutes. Such a sync keeps its user's slot until it ends, so that user is not synced meanwhile; everyone else is.
+
+The app log says what happened. Users appear as internal ids:
+
+- `[sync] user=… duration=…ms new=… updated=… errors=…`: a sync ended, with a `code` when it failed.
+- `[sync] user=… stuck, no longer waiting for it since=… idle=… steps=…`: a sync stopped responding, and at which step.
+- `[background-sync] skipping users whose earlier sync is stuck: …`: repeated every round until that sync ends, which a slow upload to storage may do by itself (its `duration=` line follows). Otherwise restart the app.
+- `[background-sync] round skipped, the previous one is still running since=… user=…`: normal during a large first import, a problem when it repeats for hours with the same user.
+
 This is what makes an unattended `docker compose up` deployment keep pulling new recordings.
 
 ### Client-side poller
