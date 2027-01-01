@@ -84,6 +84,10 @@ Add a service to the deployment's compose (or its override file) referencing the
       BRIDGE_TOKEN: ${BRIDGE_TOKEN:?set BRIDGE_TOKEN in .env}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       BRIDGE_MAX_CONCURRENCY: "1"
+      # Only for a model on your own server, see "Your own model server".
+      BRIDGE_PRIVATE_MODELS: ${BRIDGE_PRIVATE_MODELS:-}
+      BRIDGE_PRIVATE_BASE_URL: ${BRIDGE_PRIVATE_BASE_URL:-}
+      BRIDGE_PRIVATE_API_KEY: ${BRIDGE_PRIVATE_API_KEY:-}
     volumes:
       - agent_creds:/home/node
     healthcheck:
@@ -319,6 +323,10 @@ Verified with Claude Code 2.1.337 and 2.1.358 and Codex 0.174.0 and 0.180.0: aga
 | `BRIDGE_TIMEOUT_MS` | `300000` (compose: `900000`) | Per request. The child is SIGKILLed on expiry, and when the caller goes away. Learn with tools needs several minutes on a long recording. |
 | `BRIDGE_MAX_BODY_BYTES` | `20000000` | Transcripts are large, and a summary's screenshots take up to 16 MB in base64; this is the ceiling. |
 | `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS` | — | Extra flags, space-separated, applied verbatim after the bridge's own. |
+| `BRIDGE_PRIVATE_MODELS` | — | Comma-separated model ids of your own server, run through Codex. See [Your own model server](#your-own-model-server). |
+| `BRIDGE_PRIVATE_BASE_URL` | — | That server's address ending in `/v1`. Required with `BRIDGE_PRIVATE_MODELS`. |
+| `BRIDGE_PRIVATE_API_KEY` | — | Its bearer token, when it asks for one. Stays in the bridge process; the CLI never sees it. |
+| `BRIDGE_PRIVATE_CONTEXT_TOKENS` | `131072` | The models' context window. |
 | `CLAUDE_BIN` / `CODEX_BIN` | `claude` / `codex` | Override to test a different build. |
 
 ### The extra-args escape hatch
@@ -344,6 +352,7 @@ One sidecar serves both CLIs; the `model` field picks the backend.
 | `claude…` (e.g. `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | Claude Code CLI |
 | `codex…`, `gpt-…` (any GPT model id, e.g. `gpt-6.2-sol`) | Codex CLI |
 | exactly `claude` or `codex` | that CLI, with **no `--model`** — the account's own default |
+| an id listed in `BRIDGE_PRIVATE_MODELS` | Codex CLI, on your own server |
 | anything else | **400** |
 
 Every valid id starting with `gpt-` routes to Codex and passes through to the CLI unchanged, so the usable set tracks whatever the installed CLI supports rather than a list this bridge has to keep current. Ids outside the `claude…`, `codex…`, and `gpt-…` families, such as `llama3` or `mistral-large`, return 400.
@@ -374,6 +383,23 @@ The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT account
 — while the same CLI, given no `--model`, resolved `gpt-6-astra` on the same account.
 
 Any routed id other than a bare backend id passes through to the CLI unchanged.
+
+## Your own model server
+
+A model on your own hardware can run Learn with Chatterbox's tools, so nothing leaves your network. Name it in `.env`, check that the service passes the `BRIDGE_PRIVATE_*` variables on, and rebuild the bridge (`docker compose --profile agent-bridge up -d --build agent-bridge`; an image built before this feature ignores them):
+
+```sh
+BRIDGE_PRIVATE_MODELS=my-model
+BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
+```
+
+The name must not start with `claude`, `codex` or `gpt-`; the bridge refuses to start with one that does, so that a lost setting can never send a transcript to a hosted model of the same name.
+
+In Chatterbox add a **Codex** provider with the bridge's URL and `BRIDGE_TOKEN`, and `my-model` as its model. Summaries, titles and topics need no bridge: a **Custom** provider pointing straight at the server does the same work.
+
+The server must offer the Responses API with function calling and JSON Schema output. Codex groups MCP tools in a `namespace` and sends the answer's schema with every step; vLLM 0.22 understood neither, so its model saw no usable tool and made up ids. `responses-adapter.mjs` sits between the two on loopback for the length of one run: it passes the tools on as plain functions, turns calls back into Codex's form, and asks for the schema in a last step without tools. It answers only under a random path given to that one CLI, and refuses a call to a tool the request did not name. The hardening flags stay the same.
+
+**Check the results before you rely on them.** The adapter makes the lookups work, not the model good at using them. In a trial with a 26B mixture-of-experts model on real meetings, it made dozens of lookups and still found almost none of the name corrections a large hosted model had found.
 
 ## Things worth knowing
 

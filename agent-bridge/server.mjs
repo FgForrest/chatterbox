@@ -40,19 +40,26 @@ import {
     chatCompletion,
     claudeMcpConfig,
     claudePictureInput,
+    CODEX_TOOL_NAMESPACE,
     collectPictures,
+    hostedLookingIds,
+    LOOKUP_REMINDER,
     MCP_TOKEN_ENV,
     parseClaudeEnvelope,
     parseCliError,
     parseCodexUsage,
     parseLearnRequest,
+    parseModelIds,
+    privateProviderArgs,
     protectedDiagnostic,
     resolveBackend,
     schemaForCodex,
     sanitizeForLog,
     splitArgs,
     splitSystem,
+    withoutLoopbackProxy,
 } from "./lib.mjs";
+import { openResponsesAdapter } from "./responses-adapter.mjs";
 
 const PORT = Number(process.env.PORT || 8787);
 const BRIDGE_TOKEN = process.env.BRIDGE_TOKEN || "";
@@ -69,6 +76,19 @@ const CODEX_BIN = process.env.CODEX_BIN || "codex";
  * request can use tools. Requests never supply a URL.
  */
 const LEARN_MCP_URL = (process.env.BRIDGE_LEARN_MCP_URL || "").trim();
+
+/**
+ * Models of the operator's own OpenAI-compatible server, run through Codex.
+ * Both come from the environment only; a request just names a model.
+ */
+const PRIVATE_MODELS = parseModelIds(process.env.BRIDGE_PRIVATE_MODELS);
+const PRIVATE_SERVER = {
+    baseUrl: (process.env.BRIDGE_PRIVATE_BASE_URL || "").trim().replace(/\/+$/, ""),
+    apiKey: (process.env.BRIDGE_PRIVATE_API_KEY || "").trim(),
+};
+const PRIVATE_CONTEXT_TOKENS = Number(
+    process.env.BRIDGE_PRIVATE_CONTEXT_TOKENS || 131_072,
+);
 
 /**
  * Extra CLI flags, space-separated, appended after the bridge's own. The
@@ -97,6 +117,31 @@ if (!BRIDGE_TOKEN) {
     console.error(
         "agent-bridge: BRIDGE_TOKEN is required. Without it anything on " +
             "the Docker network could spend your subscription.",
+    );
+    process.exit(1);
+}
+
+if (PRIVATE_MODELS.length > 0 && !/^https?:\/\//.test(PRIVATE_SERVER.baseUrl)) {
+    console.error(
+        "agent-bridge: BRIDGE_PRIVATE_MODELS needs BRIDGE_PRIVATE_BASE_URL, " +
+            "the http(s) address of the server that runs them.",
+    );
+    process.exit(1);
+}
+
+if (!Number.isInteger(PRIVATE_CONTEXT_TOKENS) || PRIVATE_CONTEXT_TOKENS <= 0) {
+    console.error(
+        "agent-bridge: BRIDGE_PRIVATE_CONTEXT_TOKENS must be a whole number of tokens.",
+    );
+    process.exit(1);
+}
+
+const misnamedModels = hostedLookingIds(PRIVATE_MODELS);
+if (misnamedModels.length > 0) {
+    console.error(
+        `agent-bridge: BRIDGE_PRIVATE_MODELS lists ${misnamedModels.join(", ")}, ` +
+            "which reads as a hosted model. Serve it under a name that does " +
+            'not start with "claude", "codex" or "gpt-".',
     );
     process.exit(1);
 }
@@ -219,19 +264,31 @@ async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
         const outPath = join(dir, "last-message.txt");
         const { options, env } = await learnOptions("codex", dir, learn);
         const input = await promptInput(dir, messages);
-        const { stdout } = await execCli(
-            CODEX_BIN,
-            buildArgs("codex", model, CODEX_EXTRA_ARGS, outPath, {
-                ...options,
-                pictures: await pictureFiles(dir, pictures),
-                systemPath: input.systemPath,
-            }),
-            prompt,
-            env,
-            learn.mcp ? [learn.mcp.token] : [],
-            signal,
-            buildPrompt(input.messages),
-        );
+        const picturePaths = await pictureFiles(dir, pictures);
+        const run = (modelArgs, stdinText, extraEnv = {}) =>
+            execCli(
+                CODEX_BIN,
+                buildArgs(
+                    "codex",
+                    model,
+                    [...CODEX_EXTRA_ARGS, ...modelArgs],
+                    outPath,
+                    {
+                        ...options,
+                        pictures: picturePaths,
+                        systemPath: input.systemPath,
+                    },
+                ),
+                prompt,
+                { ...env, ...extraEnv },
+                learn.mcp ? [learn.mcp.token] : [],
+                signal,
+                stdinText,
+            );
+        const stdinText = buildPrompt(input.messages);
+        const { stdout } = PRIVATE_MODELS.includes(model)
+            ? await runOnPrivateServer(run, stdinText, learn)
+            : await run([], stdinText);
 
         const text = (await readFile(outPath, "utf8")).trim();
         if (!text) {
@@ -242,6 +299,24 @@ async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
         }
         return { content: text, usage: parseCodexUsage(stdout, model) };
     });
+}
+
+/** One Codex run against the operator's server, through its own adapter. */
+async function runOnPrivateServer(run, stdinText, learn) {
+    const adapter = await openResponsesAdapter({
+        upstream: PRIVATE_SERVER,
+        namespace: CODEX_TOOL_NAMESPACE,
+        tools: learn.mcp?.tools,
+    });
+    try {
+        return await run(
+            privateProviderArgs(adapter.baseUrl, PRIVATE_CONTEXT_TOKENS),
+            learn.mcp ? `${stdinText}\n\n${LOOKUP_REMINDER}` : stdinText,
+            withoutLoopbackProxy(process.env),
+        );
+    } finally {
+        adapter.close();
+    }
 }
 
 const RUNNERS = { claude: runClaude, codex: runCodex };
@@ -476,7 +551,7 @@ async function handleChatCompletions(req, res) {
         typeof payload?.model === "string" ? payload.model.trim() : "";
     if (!model) throw new BridgeError(400, "`model` is required");
 
-    const backend = resolveBackend(model);
+    const backend = resolveBackend(model, PRIVATE_MODELS);
     if (!backend) {
         // Echo the rejected id back sanitized: this is the one place an
         // unvalidated model reaches a response body.

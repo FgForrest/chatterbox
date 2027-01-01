@@ -39,10 +39,10 @@ RUN case "$CLAUDE_CODE_VERSION" in ""|latest) CLAUDE_CODE_VERSION="$DEFAULT_CLAU
 RUN mkdir -p /work /home/node/.claude /home/node/.codex /srv/agent-bridge \
     && chown -R node:node /work /home/node /srv/agent-bridge
 
-# Both files. `server.mjs` imports `./lib.mjs`, and copying only the
+# Every module. `server.mjs` imports the others, and copying only the
 # entrypoint produced an image that died at startup with
 # ERR_MODULE_NOT_FOUND -- the first thing that happened on a real host.
-COPY --chown=node:node server.mjs lib.mjs /srv/agent-bridge/
+COPY --chown=node:node server.mjs lib.mjs responses-adapter.mjs /srv/agent-bridge/
 
 USER node
 ENV HOME=/home/node \
