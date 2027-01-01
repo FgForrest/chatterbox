@@ -1115,7 +1115,10 @@ export function OutlineEditor({
             (entry) => entry.id === point.authorUserId,
         );
         const proposer = author?.name ?? i18n("Unknown author");
-        const indent = outlineMove(shownPoints, point.id, false);
+        const movable = !point.inHiddenBlock;
+        const indent = movable
+            ? outlineMove(shownPoints, point.id, false)
+            : null;
         const outdent = storedMove(
             detail.points,
             shownPoints,
@@ -1142,8 +1145,8 @@ export function OutlineEditor({
                   }
                 : null;
         };
-        const up = siblingMove(-1);
-        const down = siblingMove(1);
+        const up = movable ? siblingMove(-1) : null;
+        const down = movable ? siblingMove(1) : null;
         const after = rows.findIndex((row) => row.point.id === point.id) + 1;
         const following = rows.slice(after);
         const sibling = following.findIndex((row) => row.depth <= depth);
@@ -1168,7 +1171,7 @@ export function OutlineEditor({
             <ActionTooltip label={i18n("Drag")}>
                 <button
                     type="button"
-                    draggable={!subtreePending}
+                    draggable={movable && !subtreePending}
                     aria-label={i18n("Drag point")}
                     className="flex h-6 items-center cursor-grab text-muted-foreground"
                     onDragStart={(event) => {

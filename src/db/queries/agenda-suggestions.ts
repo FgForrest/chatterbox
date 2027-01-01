@@ -52,14 +52,16 @@ import {
     recordingTasks,
     taskMentions,
 } from "@/db/schema";
-import { decryptText } from "@/lib/encryption/fields";
+import { decryptJsonField, decryptText } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { dateTimeInput } from "@/lib/i18n/time-zone";
 import { userTimeZone } from "@/lib/i18n/user-time-zone";
+import { canJoinBlock } from "@/lib/meetings/agenda-arrange";
 import {
     type AgendaDraftInput,
     clipAgendaDraftInput,
 } from "@/lib/meetings/agenda-draft-input";
+import { blockDraftPayloadSchema } from "@/lib/meetings/block-draft";
 import { taskMentionVisible } from "@/lib/tasks/mentions";
 
 const FOLDER_ITEM_LIMIT = 100;
@@ -543,6 +545,40 @@ function agendaPointsFor(tx: MeetingTx, agenda: Agenda) {
         .orderBy(asc(agendaPoints.position), asc(agendaPoints.id));
 }
 
+/** What a dismissed block proposed: its title, or its lines when it added to an existing point. */
+export function dismissedDraftTexts(
+    row: Pick<typeof agendaSuggestions.$inferSelect, "text" | "payload">,
+): string[] {
+    const title = decryptText(row.text);
+    if (title) return [title];
+    const payload = blockDraftPayloadSchema.safeParse(
+        decryptJsonField<unknown>(row.payload),
+    );
+    return payload.success
+        ? payload.data.lines.flatMap((line) =>
+              line.kind === "point" ? [line.text] : [],
+          )
+        : [];
+}
+
+/** Top-level points that hold tasks of the review, and so are blocks. */
+export async function agendaBlockPointIds(
+    executor: Pick<MeetingTx, "select">,
+    agenda: Pick<Agenda, "id" | "userId">,
+): Promise<Set<string>> {
+    const rows = await executor
+        .select({ id: agendaTasks.blockPointId })
+        .from(agendaTasks)
+        .where(
+            and(
+                eq(agendaTasks.agendaId, agenda.id),
+                eq(agendaTasks.userId, agenda.userId),
+                isNotNull(agendaTasks.blockPointId),
+            ),
+        );
+    return new Set(rows.flatMap((row) => (row.id ? [row.id] : [])));
+}
+
 function pointTree<T>(
     points: Point[],
     project: (point: Point, rootIndex: number) => T,
@@ -633,6 +669,7 @@ export async function agendaSuggestionInputs(input: {
                     tx
                         .select({
                             text: agendaSuggestions.text,
+                            payload: agendaSuggestions.payload,
                             sources: agendaSuggestions.sources,
                         })
                         .from(agendaSuggestions)
@@ -723,6 +760,7 @@ export async function agendaSuggestionInputs(input: {
                 statusSince: row.statusSince.toISOString(),
                 sourceDate: row.sourceDate?.toISOString() ?? null,
             });
+            const blockPointIds = await agendaBlockPointIds(tx, agenda);
             const previousSourcesByRoot: NonNullable<Point["sources"]>[][] = [];
             const draft: AgendaDraftInput = {
                 meeting: {
@@ -777,9 +815,19 @@ export async function agendaSuggestionInputs(input: {
                 })),
                 tasks: [...recent, ...older].map(toTask),
                 currentPoints: pointTree(visibleCurrent, (point) => ({
+                    ...(point.parentId === null
+                        ? {
+                              id: point.id,
+                              canMove: canJoinBlock(
+                                  currentPoints,
+                                  point,
+                                  blockPointIds,
+                              ),
+                          }
+                        : {}),
                     text: decryptText(point.text),
                 })),
-                dismissed: visibleDismissed.map((row) => decryptText(row.text)),
+                dismissed: visibleDismissed.flatMap(dismissedDraftTexts),
             };
             const { omitted, prompt } = clipAgendaDraftInput(draft, {
                 folderItems: (folderRows[0]?.total ?? 0) - folderRows.length,
@@ -860,6 +908,9 @@ export async function agendaSuggestionInputs(input: {
                 omitted,
                 prompt,
                 recordingVersions,
+                currentPointSources: new Map(
+                    visibleCurrent.map((row) => [row.id, row.sources]),
+                ),
                 predecessorItemId: previous?.predecessorItemId ?? null,
                 sinceItemId: previous?.sinceItemId ?? null,
                 predecessorLineage,

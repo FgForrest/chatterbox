@@ -563,15 +563,15 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
             .where(eq(recordingTasks.id, "missing-task"));
         const before = await detail();
         await expect(
-            acceptBlockSuggestion("owner", "agenda", suggestion.id, [
-                "unknown",
-            ]),
+            acceptBlockSuggestion("owner", "agenda", suggestion.id, {
+                lineKeys: ["unknown"],
+            }),
         ).rejects.toMatchObject({ statusCode: 400 });
         expect((await detail()).version).toBe(before.version);
         await expect(
-            acceptBlockSuggestion("owner", "agenda", suggestion.id, [
-                "Keep line",
-            ]),
+            acceptBlockSuggestion("owner", "agenda", suggestion.id, {
+                lineKeys: ["Keep line"],
+            }),
         ).rejects.toMatchObject(stale);
         expect((await detail()).pointTree).toEqual([]);
     });
@@ -598,7 +598,9 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
                 pointLine("Audio line", "discuss", ["audio"]),
             ),
         );
-        await acceptBlockSuggestion("owner", "agenda", suggestion.id, lineKeys);
+        await acceptBlockSuggestion("owner", "agenda", suggestion.id, {
+            lineKeys,
+        });
         const points = await db
             .select()
             .from(agendaPoints)
@@ -711,6 +713,549 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
         expect((await detail()).pointTree.at(-1)).toMatchObject({
             text: "Left open",
             children: [{ text: "Another line" }],
+        });
+    });
+
+    describe("existing points", () => {
+        const arranged = (
+            suggestion: BlockDraftSuggestion,
+            payload: Partial<BlockDraftSuggestion["payload"]>,
+        ): BlockDraftSuggestion => ({
+            title: payload.rootPointId ? null : suggestion.title,
+            payload: { ...suggestion.payload, ...payload },
+        });
+        const texts = async (userId = "owner") =>
+            (await detail(userId)).pointTree.map(({ text, children }) => [
+                text,
+                ...children.map((child) => child.text),
+            ]);
+
+        async function outline() {
+            const holidays = await addPoint("owner", "agenda", {
+                text: "Holidays",
+            });
+            const budget = await addPoint("owner", "agenda", {
+                text: "Budget",
+            });
+            const testing = await addPoint("owner", "agenda", {
+                text: "Testing",
+            });
+            await addPoint("owner", "agenda", {
+                text: "Who tests",
+                parentId: testing.id,
+            });
+            await changePoint("owner", "agenda", testing.id, {
+                note: "Ask first",
+                discussed: true,
+                version: testing.version,
+            });
+            await replace(
+                arranged(block("", 0, pointLine("Raise it")), {
+                    rootPointId: budget.id,
+                }),
+                arranged(block("Release", 1, pointLine("Migration done")), {
+                    pointIds: [testing.id],
+                }),
+            );
+            return { holidays, budget, testing };
+        }
+
+        it("arranges them with the whole draft and keeps their content", async () => {
+            const { testing } = await outline();
+            const before = await detail();
+            expect(
+                before.suggestions.map(({ text, block }) => [
+                    text,
+                    block?.pointIds,
+                ]),
+            ).toEqual(
+                expect.arrayContaining([
+                    ["Budget", undefined],
+                    ["Release", [testing.id]],
+                ]),
+            );
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Budget", "Raise it"],
+                ["Release", "Migration done", "Testing"],
+            ]);
+            const after = await detail();
+            expect(after.version).toBe(before.version + 1);
+            const old = before.points.find(({ id }) => id === testing.id);
+            const moved = after.points.find(({ id }) => id === testing.id);
+            expect(moved).toMatchObject({
+                text: "Testing",
+                note: "Ask first",
+                origin: "manual",
+                discussedAt: old?.discussedAt,
+                authorUserId: "owner",
+                version: (old?.version ?? 0) + 1,
+            });
+            expect(
+                after.points.find(({ text }) => text === "Who tests"),
+            ).toMatchObject({ parentId: testing.id });
+        });
+
+        it("moves none of them unless asked, and then only the chosen ones", async () => {
+            const { testing } = await outline();
+            const open = (await detail()).suggestions;
+            const release = open.find(({ text }) => text === "Release");
+            await acceptBlockSuggestion(
+                "owner",
+                "agenda",
+                release?.id ?? "",
+                { pointIds: [] },
+                { arrange: true },
+            );
+            await acceptAllBlockSuggestions("owner", "agenda");
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Budget", "Raise it"],
+                ["Testing", "Who tests"],
+                ["Release", "Migration done"],
+            ]);
+            expect(
+                (await detail()).points.find(({ id }) => id === testing.id),
+            ).toMatchObject({ parentId: null });
+        });
+
+        it("adds a single block without reordering the point it builds on", async () => {
+            await outline();
+            const budget = (await detail()).suggestions.find(
+                ({ text }) => text === "Budget",
+            );
+            await decideSuggestion(
+                "owner",
+                "agenda",
+                budget?.id ?? "",
+                "added",
+                {
+                    arrange: true,
+                },
+            );
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Budget", "Raise it"],
+                ["Testing", "Who tests"],
+            ]);
+        });
+
+        it("skips a block whose point is gone, and refuses it when chosen", async () => {
+            const { budget } = await outline();
+            const open = (await detail()).suggestions;
+            const chosen = open.find(({ text }) => text === "Budget");
+            await changePoint(
+                "owner",
+                "agenda",
+                budget.id,
+                { version: budget.version },
+                true,
+            );
+            expect(
+                (await detail()).suggestions.map(({ text }) => text),
+            ).toEqual(["Release"]);
+            await expect(
+                decideSuggestion("owner", "agenda", chosen?.id ?? "", "added"),
+            ).rejects.toMatchObject(stale);
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Release", "Migration done", "Testing"],
+            ]);
+        });
+
+        it("leaves a colleague's points alone for someone who cannot manage", async () => {
+            await outline();
+            await share("meeting");
+            const own = await addPoint("other", "agenda", { text: "Mine" });
+            const theirs = (await detail()).points.find(
+                ({ text }) => text === "Testing",
+            );
+            await replace(
+                arranged(block("Topic", 0, pointLine("Line")), {
+                    pointIds: [own.id, theirs?.id ?? ""],
+                }),
+            );
+            expect(
+                (await detail("other")).suggestions[0].block?.pointIds,
+            ).toEqual([own.id]);
+            await acceptAllBlockSuggestions("other", "agenda", undefined, {
+                arrange: true,
+            });
+            expect(await texts("other")).toEqual([
+                ["Holidays"],
+                ["Budget"],
+                ["Testing", "Who tests"],
+                ["Topic", "Line", "Mine"],
+            ]);
+        });
+
+        it("keeps a moved point visible to a viewer who cannot see its block", async () => {
+            await outline();
+            await share("meeting");
+            await source("private-audio", "private-folder");
+            await task("private-task", "private-audio");
+            const testing = (await detail()).points.find(
+                ({ text }) => text === "Testing",
+            );
+            await replace(
+                arranged(block("Hidden topic", 0, taskLine("private-task")), {
+                    pointIds: [testing?.id ?? ""],
+                }),
+            );
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            expect(await texts("other")).not.toContainEqual(["Hidden topic"]);
+            expect(await texts("other")).toContainEqual([
+                "Testing",
+                "Who tests",
+            ]);
+        });
+
+        it("places tasks after the ones the existing block already holds", async () => {
+            await source("audio", "private-folder");
+            await task("first", "audio");
+            await task("second", "audio");
+            await replace(block("Topic", 0, taskLine("first")));
+            await acceptAllBlockSuggestions("owner", "agenda");
+            const root = (await detail()).pointTree[0];
+            await replace(
+                arranged(block("", 0, taskLine("second")), {
+                    rootPointId: root.id,
+                }),
+            );
+            await acceptAllBlockSuggestions("owner", "agenda");
+            expect(
+                (await detail()).tasks.map(
+                    ({ id, blockPointId, blockPosition }) => [
+                        id,
+                        blockPointId,
+                        blockPosition,
+                    ],
+                ),
+            ).toEqual([
+                ["first", root.id, 0],
+                ["second", root.id, 1],
+            ]);
+        });
+
+        it("keeps a block that only groups points open until they may move", async () => {
+            const { budget, testing } = await outline();
+            const grouping = arranged(block("Money", 0), {
+                pointIds: [budget.id],
+            });
+            await replace(grouping, block("Other", 1, pointLine("Line")));
+            const id = (await detail()).suggestions.find(
+                ({ text }) => text === "Money",
+            )?.id;
+            await expect(
+                decideSuggestion("owner", "agenda", id ?? "", "added"),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            await acceptAllBlockSuggestions("owner", "agenda");
+            expect(
+                (await detail()).suggestions.find(
+                    (suggestion) => suggestion.id === id,
+                )?.state,
+            ).toBe("open");
+            await expect(
+                acceptBlockSuggestion(
+                    "owner",
+                    "agenda",
+                    id ?? "",
+                    { pointIds: [testing.id] },
+                    { arrange: true },
+                ),
+            ).rejects.toMatchObject({ statusCode: 400 });
+            await decideSuggestion("owner", "agenda", id ?? "", "added", {
+                arrange: true,
+            });
+            expect(await texts()).toContainEqual(["Money", "Budget"]);
+
+            await replace(
+                arranged(block("Title only", 0), { pointIds: [testing.id] }),
+            );
+            const last = (await detail()).suggestions.find(
+                ({ state }) => state === "open",
+            );
+            await acceptBlockSuggestion(
+                "owner",
+                "agenda",
+                last?.id ?? "",
+                { lineKeys: [], pointIds: [] },
+                { arrange: true },
+            );
+            expect(await texts()).toContainEqual(["Title only"]);
+            expect(await texts()).toContainEqual(["Testing", "Who tests"]);
+        });
+
+        it("hides a title written from a point its viewer may not see", async () => {
+            const { budget } = await outline();
+            await share("meeting");
+            await source("private-audio", "private-folder");
+            await task("private-task", "private-audio");
+            await replace({
+                ...arranged(block("Private topic", 0), {
+                    pointIds: [budget.id],
+                }),
+                titleSources: { itemIds: [], taskIds: ["private-task"] },
+            });
+            expect((await detail("other")).suggestions).toEqual([]);
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            expect(await texts()).toContainEqual(["Private topic", "Budget"]);
+            const seen = await texts("other");
+            expect(seen).toHaveLength(3);
+            expect(seen).toEqual(
+                expect.arrayContaining([
+                    ["Holidays"],
+                    ["Budget"],
+                    ["Testing", "Who tests"],
+                ]),
+            );
+        });
+
+        it("reorders what a viewer sees around a block hidden from them", async () => {
+            await share("meeting");
+            await source("private-audio", "private-folder");
+            await task("private-task", "private-audio");
+            const moved = [
+                await addPoint("other", "agenda", { text: "A" }),
+                await addPoint("other", "agenda", { text: "B" }),
+            ];
+            const first = await addPoint("other", "agenda", { text: "First" });
+            await addPoint("other", "agenda", { text: "Last" });
+            await replace(
+                arranged(block("Hidden", 0, taskLine("private-task")), {
+                    pointIds: moved.map(({ id }) => id),
+                }),
+            );
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            const seen = await detail("other");
+            const order = [...seen.pointTree].map(({ text }) => text);
+            expect([...order].sort()).toEqual(["A", "B", "First", "Last"]);
+            const point = (text: string) => {
+                const found = seen.points.find((entry) => entry.text === text);
+                if (!found) throw new Error(`Missing ${text}`);
+                return found;
+            };
+            expect(point("A")).toMatchObject({
+                parentId: null,
+                inHiddenBlock: true,
+            });
+            await changePoint("other", "agenda", first.id, {
+                parentId: null,
+                siblingIndex: order.length - 1,
+                version: point("First").version,
+            });
+            expect((await texts()).map(([text]) => text)).toEqual([
+                "Last",
+                "First",
+                "Hidden",
+            ]);
+            await expect(
+                changePoint("other", "agenda", point("A").id, {
+                    parentId: null,
+                    siblingIndex: 0,
+                    version: point("A").version,
+                }),
+            ).rejects.toMatchObject({ statusCode: 403 });
+        });
+
+        it("lets an MCP caller without mail reorder around a hidden block", async () => {
+            await share("meeting");
+            await source("private-audio", "private-folder");
+            await task("private-task", "private-audio");
+            await db.insert(chatterItems).values({
+                id: "mail",
+                userId: "owner",
+                kind: "mail",
+                title: encryptText("Mail"),
+                occurredAt: at,
+            });
+            const first = await addPoint("other", "agenda", { text: "A" });
+            const second = await addPoint("other", "agenda", { text: "C" });
+            const mail = await addPoint("other", "agenda", { text: "Mail" });
+            await db
+                .update(agendaPoints)
+                .set({ sources: { itemIds: ["mail"], taskIds: [] } })
+                .where(eq(agendaPoints.id, mail.id));
+            const inside = await addPoint("other", "agenda", { text: "P" });
+            await replace(
+                arranged(block("Hidden", 0, taskLine("private-task")), {
+                    pointIds: [inside.id],
+                }),
+            );
+            await acceptAllBlockSuggestions("owner", "agenda", undefined, {
+                arrange: true,
+            });
+            const seen = (await detail("other")).pointTree.map(
+                ({ text }) => text,
+            );
+            await mcp(
+                "edit_agenda",
+                {
+                    operations: [
+                        {
+                            action: "update_point",
+                            pointId: second.id,
+                            version: second.version,
+                            siblingIndex: seen.indexOf("A"),
+                        },
+                    ],
+                },
+                Object.assign(caller(), { userId: "other" }),
+            );
+            expect((await texts()).map(([text]) => text)).toEqual([
+                "C",
+                first.text,
+                "Mail",
+                "Hidden",
+            ]);
+        });
+
+        it("adds the visible draft over MCP when another block is hidden", async () => {
+            await share("meeting");
+            await source("private-audio", "private-folder");
+            await task("private-task", "private-audio");
+            await replace(
+                block("Hidden", 0, taskLine("private-task")),
+                block("Seen", 1, pointLine("Line")),
+            );
+            await mcp(
+                "edit_agenda",
+                { operations: [{ action: "add_draft" }] },
+                Object.assign(caller(true), {
+                    userId: "other",
+                    email: "other@example.com",
+                }),
+            );
+            expect(await texts()).toEqual([["Seen", "Line"]]);
+        });
+
+        it("takes the arrangement through both routes", async () => {
+            vi.mocked(requireApiSession).mockResolvedValue({
+                user: { id: "owner" },
+            } as Awaited<ReturnType<typeof requireApiSession>>);
+            const { testing } = await outline();
+            const open = (await detail()).suggestions;
+            const id = (text: string) =>
+                open.find((entry) => entry.text === text)?.id ?? "";
+            const single = await decideDraft(
+                new Request("https://example.com/", {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        state: "added",
+                        lineKeys: [],
+                        pointIds: [testing.id],
+                        arrange: true,
+                    }),
+                }),
+                {
+                    params: Promise.resolve({
+                        id: "agenda",
+                        sid: id("Release"),
+                    }),
+                },
+            );
+            expect(single.status).toBe(200);
+            const batch = await acceptDraft(
+                new Request("https://example.com/", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        blocks: [
+                            { id: id("Budget"), lineKeys: [], pointIds: [] },
+                        ],
+                        arrange: true,
+                    }),
+                }),
+                { params: Promise.resolve({ id: "agenda" }) },
+            );
+            expect(batch.status).toBe(200);
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Release", "Testing"],
+                ["Budget"],
+            ]);
+        });
+
+        it("adds the draft over MCP and moves points only when asked", async () => {
+            await outline();
+            await mcp("edit_agenda", { operations: [{ action: "add_draft" }] });
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Budget", "Raise it"],
+                ["Testing", "Who tests"],
+                ["Release", "Migration done"],
+            ]);
+            const testing = (await detail()).points.find(
+                ({ text }) => text === "Testing",
+            );
+            await replace(
+                arranged(block("Quality", 0, pointLine("Plan")), {
+                    pointIds: [testing?.id ?? ""],
+                }),
+            );
+            await mcp("edit_agenda", {
+                operations: [{ action: "add_draft", arrange: true }],
+            });
+            expect(await texts()).toContainEqual([
+                "Quality",
+                "Plan",
+                "Testing",
+            ]);
+        });
+
+        it("keeps mail-derived points out of an MCP caller's arrangement", async () => {
+            const { budget, testing } = await outline();
+            await db.insert(chatterItems).values({
+                id: "mail",
+                userId: "owner",
+                kind: "mail",
+                title: encryptText("Mail"),
+                occurredAt: at,
+            });
+            const child = (await detail()).points.find(
+                ({ parentId }) => parentId === testing.id,
+            );
+            for (const id of [budget.id, child?.id ?? ""])
+                await db
+                    .update(agendaPoints)
+                    .set({ sources: { itemIds: ["mail"], taskIds: [] } })
+                    .where(eq(agendaPoints.id, id));
+            expect(await mcp("get_meeting")).toMatchObject({
+                meeting: {
+                    suggestions: [{ text: "Release", block: { pointIds: [] } }],
+                },
+            });
+            await mcp("edit_agenda", {
+                operations: [{ action: "add_draft", arrange: true }],
+            });
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Budget"],
+                ["Testing", "Who tests"],
+                ["Release", "Migration done"],
+            ]);
+            await mcp(
+                "edit_agenda",
+                { operations: [{ action: "add_draft", arrange: true }] },
+                caller(true),
+            );
+            expect(await texts()).toEqual([
+                ["Holidays"],
+                ["Testing", "Who tests"],
+                ["Release", "Migration done"],
+                ["Budget", "Raise it"],
+            ]);
         });
     });
 
@@ -990,7 +1535,9 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
         );
         if (!suggestion) throw new Error("Missing stale block");
         await expect(
-            acceptBlockSuggestion("other", "agenda", suggestion.id, ["review"]),
+            acceptBlockSuggestion("other", "agenda", suggestion.id, {
+                lineKeys: ["review"],
+            }),
         ).rejects.toMatchObject(stale);
         expect(await detail("other")).toMatchObject({
             version: before.version,
@@ -1080,16 +1627,17 @@ describe.skipIf(!databaseUrl)("agenda block drafts (PostgreSQL)", () => {
             .set({ status: "dropped" })
             .where(eq(recordingTasks.id, "review"));
         await expect(
-            acceptBlockSuggestion("owner", "agenda", draft.id, [
-                "Discuss",
-                "review",
-            ]),
+            acceptBlockSuggestion("owner", "agenda", draft.id, {
+                lineKeys: ["Discuss", "review"],
+            }),
         ).rejects.toMatchObject(stale);
         expect(await detail()).toMatchObject({
             suggestionTasks: [],
             suggestions: [{ block: { lines: [pointLine("Discuss")] } }],
         });
-        await acceptBlockSuggestion("owner", "agenda", draft.id, ["Discuss"]);
+        await acceptBlockSuggestion("owner", "agenda", draft.id, {
+            lineKeys: ["Discuss"],
+        });
         expect((await detail()).pointTree).toMatchObject([
             { text: "Review", children: [{ text: "Discuss" }] },
         ]);

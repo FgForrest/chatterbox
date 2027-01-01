@@ -1,14 +1,14 @@
 ---
 title: Agenda drafts are topic blocks with tasks inside, accepted by a person and drawn from the meeting series window
 date: 2026-12-05
-updated: 2026-12-06 19:10
-status: partially-implemented
+updated: 2027-01-01 12:40
+status: superseded
 kind: feature
 issues: []
 prs: [498]
 areas: [src/lib/meetings, src/db/queries/agenda-suggestions.ts, src/db/schema.ts, src/lib/profiles, src/lib/ai/default-provider.ts, src/components/meetings, src/app/api/meetings]
 supersedes: [2026-10-27-meeting-agendas, 2026-10-28-agendas-use-all-folder-placements]
-superseded-by: []
+superseded-by: [2027-01-01-agenda-draft-arranges-existing-points]
 relates: [2026-12-06-tasks-assigned-without-a-recording]
 ---
 
@@ -22,6 +22,10 @@ preview; a person adds all of it, a block, or chosen lines, and nothing is added
 draft reads summaries and tasks from the period since the previous occurrence of the Calendar
 series, or the last 30 days. The task review by person stays as a collapsed **Tasks by person**
 view.
+
+**Superseded in part:** a block whose title repeats a current point is no longer dropped, and a plain
+root can become a block: the draft adds its lines under that point and may move other points under
+its blocks. See [the newer record](2027-01-01-agenda-draft-arranges-existing-points.md). The rest still holds.
 
 ## Why
 

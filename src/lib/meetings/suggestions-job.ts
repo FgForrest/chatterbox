@@ -1,7 +1,9 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
+    agendaBlockPointIds,
     agendaSuggestionInputs,
+    dismissedDraftTexts,
     lockAgendaSuggestionSourcesInTx,
 } from "@/db/queries/agenda-suggestions";
 import { enqueueJob } from "@/db/queries/async-jobs";
@@ -188,34 +190,49 @@ export const agendaSuggestionsJobHandler: JobHandler<{
                 { viewer: access.viewer, executor: tx, lock: true },
             );
             signal.throwIfAborted();
-            const [currentPoints, currentSuggestions] = await Promise.all([
-                tx
-                    .select()
-                    .from(agendaPoints)
-                    .where(
-                        and(
-                            eq(agendaPoints.agendaId, current.agenda.id),
-                            eq(agendaPoints.userId, current.agenda.userId),
+            const [currentPoints, dismissed, blockPointIds] = await Promise.all(
+                [
+                    tx
+                        .select()
+                        .from(agendaPoints)
+                        .where(
+                            and(
+                                eq(agendaPoints.agendaId, current.agenda.id),
+                                eq(agendaPoints.userId, current.agenda.userId),
+                            ),
                         ),
-                    ),
-                tx
-                    .select()
-                    .from(agendaSuggestions)
-                    .where(
-                        and(
-                            eq(agendaSuggestions.agendaId, current.agenda.id),
-                            eq(agendaSuggestions.userId, current.agenda.userId),
-                            eq(agendaSuggestions.kind, "block"),
-                            eq(agendaSuggestions.state, "dismissed"),
+                    tx
+                        .select()
+                        .from(agendaSuggestions)
+                        .where(
+                            and(
+                                eq(
+                                    agendaSuggestions.agendaId,
+                                    current.agenda.id,
+                                ),
+                                eq(
+                                    agendaSuggestions.userId,
+                                    current.agenda.userId,
+                                ),
+                                eq(agendaSuggestions.kind, "block"),
+                                eq(agendaSuggestions.state, "dismissed"),
+                            ),
                         ),
-                    ),
-            ]);
+                    agendaBlockPointIds(tx, current.agenda),
+                ],
+            );
             const blocks = normalizeAgendaDraft(
                 parsed.output,
                 input.draft,
-                [...currentPoints, ...currentSuggestions].map((row) =>
-                    decryptText(row.text),
-                ),
+                {
+                    points: currentPoints.map((point) => ({
+                        ...point,
+                        text: decryptText(point.text),
+                        sources: input.currentPointSources.get(point.id),
+                    })),
+                    blockPointIds,
+                    dismissed: dismissed.flatMap(dismissedDraftTexts),
+                },
                 {
                     since: input.draft.window.since,
                     until: input.draft.window.until,
