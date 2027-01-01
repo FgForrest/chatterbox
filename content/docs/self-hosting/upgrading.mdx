@@ -119,6 +119,23 @@ docker compose pull && docker compose up -d
 Do not start the previous image against the upgraded database. It can show
 settled proposals as pending and accepting one can apply an obsolete change.
 
+### Tables of the former hosted mode
+
+Releases after 2026.46 delete 11 tables and 9 columns of `users` that the former
+hosted mode used for billing, campaigns and the newsletter (migration 0181).
+Nothing has read or written them since 2026.45, and a self-hosted instance never
+used them, with two exceptions. `users.marketing_email_consent` may hold people's
+choice of the former **Product updates** switch, which had no effect there, and
+`install_script_hits` may hold download counts if your instance served the former
+`install.sh`. Any data in them is deleted for good.
+
+- **Take a `pg_dump` before you upgrade.** Release 2026.46 and older cannot run on
+  the upgraded database, so every rollback to them needs that dump. First finish
+  the steps the sections below describe for the new release (such as decrypting
+  audio), then stop the app, restore the dump and start the older image.
+- **Stop all app processes of the older release** before you start the new one.
+  They fail as soon as the columns are gone.
+
 ### Meeting screenshots
 
 Releases after 2026.45 receive screenshots taken with the Meeting Recorder

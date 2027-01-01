@@ -1,7 +1,7 @@
 ---
 title: The hosted mode and its included transcription go; hosting for strangers stays possible through separate settings, first an allow-list of AI provider hosts
 date: 2026-12-18
-updated: 2026-12-19 19:58
+updated: 2027-01-01 10:00
 status: accepted
 kind: refactor
 issues: [576]
@@ -80,7 +80,7 @@ keeps the old protection (public answers only, pinned connection).
 matter of separate settings, each useful alone: `AI_PROVIDER_ALLOWED_HOSTS`,
 `WEBHOOKS_REQUIRE_PUBLIC_TARGETS`, `SELF_HOST_MODE=local`, `DISABLE_REGISTRATION` and the rate-limit
 proxy headers. If Chatterbox is ever offered as a service, what it needs beyond these (plans, billing)
-is designed anew. The database tables of the hosted mode are dropped later (issue #576), because schema
+is designed anew. The database tables of the hosted mode were dropped later (issue #576), because schema
 changes are additive.
 
 ## Key technical details
@@ -126,10 +126,10 @@ changes are additive.
 - **Asking for a verification e-mail or a change of address now fails openly.** The mails were sent in
   hosted mode only. Elsewhere Better Auth's `/send-verification-email` and `/change-email` answered as if
   they had been sent; now they answer 400. No screen calls either of them.
-- **The tables and columns are dropped later, in one migration.** Eleven tables and nine columns of
-  `users` have no reader and no writer. `src/db/deprecated-columns.ts` lists them with the date by which
-  they must go (issue #576), so that an installation can still go back one release; a test fails after
-  that date.
+- **The tables and columns went in one migration (0181), after the releases 2026.45 and 2026.46.** Eleven
+  tables and nine columns of `users` had no reader and no writer, and waited so that an installation could
+  go back one release (issue #576). 2026.46 and older cannot run on the migrated database; going back
+  needs the dump taken before the upgrade.
 - **A setting may still name the included transcription.** Its id was `riffado-included`, never a
   credential. As a default or a profile pin it now fails like any provider that no longer exists, with
   no other provider tried.
@@ -139,8 +139,8 @@ changes are additive.
 - `STORAGE_QUOTA_EXCEEDED` stays a known error code although nothing returns it: released recorder
   extensions handle it.
 - **`admin_action_log` is in use although it came with the administration.** Every change of the
-  Organization's AI providers writes a row (`src/lib/profiles/organization-providers.ts`), so a later
-  drop of the hosted tables must keep it.
+  Organization's AI providers writes a row (`src/lib/profiles/organization-providers.ts`), so the
+  drop of the hosted tables kept it.
 - **The administration was the only screen that suspends an account**, and it never worked outside the
   hosted mode. The operator sets `users.suspended_at` in the database; sign-in, the API, sync and sharing
   go on checking it.
@@ -174,3 +174,4 @@ changes are additive.
   and refusal to start implemented.
 - **2026-12-19**: public pages, PostHog and Rybbit removed; then the administration, campaigns and
   newsletter; then billing and Mynah; then the switch and the second product name.
+- **2027-01-01**: the tables, columns and enums dropped (migration 0181).

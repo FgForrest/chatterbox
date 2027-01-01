@@ -128,6 +128,23 @@ docker compose pull && docker compose up -d
 Předchozí obraz nespouštějte nad databází po aktualizaci. Může v ní zobrazit
 vyřešené návrhy jako čekající a jejich přijetí může použít zastaralou změnu.
 
+### Tabulky bývalého hostovaného režimu
+
+Vydání novější než 2026.46 mažou 11 tabulek a 9 sloupců tabulky `users`, které
+bývalý hostovaný režim používal pro platby, kampaně a newsletter (migrace 0181).
+Od vydání 2026.45 je nic nečte ani nezapisuje a vlastní instance je nikdy
+nepoužívala, až na dvě výjimky. V `users.marketing_email_consent` může být volba
+někdejšího přepínače **Aktualizace produktu**, která na vlastní instanci neměla žádný
+účinek, a v `install_script_hits` počty stažení, pokud instance poskytovala někdejší
+`install.sh`. Případná data v nich se smažou nenávratně.
+
+- **Před aktualizací vytvořte `pg_dump`.** Vydání 2026.46 a starší na aktualizované
+  databázi nefungují, takže každý návrat k nim vyžaduje tento výpis. Nejprve dokončete
+  kroky, které oddíly níže popisují pro nové vydání (například dešifrování zvuku), pak
+  zastavte aplikaci, obnovte výpis a spusťte starší vydání.
+- **Zastavte všechny procesy aplikace ve starším vydání**, než spustíte nové. Po
+  odstranění sloupců přestanou fungovat.
+
 ### Snímky obrazovky ze schůzek
 
 Vydání novější než 2026.45 přijímají snímky pořízené rozšířením pro nahrávání

@@ -25,22 +25,6 @@ import { nanoid } from "nanoid";
 import type { EncryptedJsonEnvelope } from "@/lib/encryption/fields";
 import type { PipelinePhases } from "@/lib/pipeline/types";
 
-export const userPlanEnum = pgEnum("user_plan", [
-    "self_host",
-    "hosted_free",
-    "hosted_pro",
-]);
-
-export const foundingMemberReservationStatusEnum = pgEnum(
-    "founding_member_reservation_status",
-    ["reserved", "consumed", "released", "expired"],
-);
-
-export const stripeWebhookEventStatusEnum = pgEnum(
-    "stripe_webhook_event_status",
-    ["pending", "processing", "completed", "failed"],
-);
-
 // Better Auth tables (handled by Better Auth)
 export const users = pgTable(
     "users",
@@ -69,31 +53,6 @@ export const users = pgTable(
         // database.
         suspendedAt: timestamp("suspended_at"),
         suspendedReason: text("suspended_reason"),
-        // The billing, included transcription and marketing mail of the former
-        // hosted mode; see `src/db/deprecated-columns.ts`.
-        deprecatedMarketingEmailConsent: boolean("marketing_email_consent")
-            .notNull()
-            .default(false),
-        deprecatedPlan: userPlanEnum("plan"),
-        deprecatedPlanTransitionUntil: timestamp("plan_transition_until"),
-        deprecatedMonthlyMynahSecondsRemaining: integer(
-            "monthly_mynah_seconds_remaining",
-        )
-            .notNull()
-            .default(0),
-        deprecatedMonthlyMynahGrantResetAt: timestamp(
-            "monthly_mynah_grant_reset_at",
-        ),
-        deprecatedFoundingMember: boolean("founding_member")
-            .notNull()
-            .default(false),
-        deprecatedFoundingMemberClaimedAt: timestamp(
-            "founding_member_claimed_at",
-        ),
-        deprecatedEverPaidAt: timestamp("ever_paid_at"),
-        deprecatedAccountDeletionScheduledAt: timestamp(
-            "account_deletion_scheduled_at",
-        ),
         // The last single sign-on, which keeps the user's mail addresses
         // receiving (MAIL_INACTIVE_DAYS). Null: never, or not since this
         // column came (backfilled from sessions); reads as inactive.
@@ -110,37 +69,6 @@ export const users = pgTable(
     }),
 );
 
-// Read-access audit log of the former hosted administration.
-export const deprecatedAdminAuditLog = pgTable(
-    "admin_audit_log",
-    {
-        id: text("id")
-            .primaryKey()
-            .$defaultFn(() => nanoid()),
-        // Audit retention: keep the row even if the admin's user record is
-        // later deleted. `adminUserEmail` snapshots the email at log time so
-        // the trail remains attributable post-deletion. `adminUserId` becomes
-        // null on user delete (set null), so the FK relationship survives a
-        // user purge without erasing history.
-        adminUserId: text("admin_user_id").references(() => users.id, {
-            onDelete: "set null",
-        }),
-        adminUserEmail: text("admin_user_email").notNull(),
-        route: text("route").notNull(),
-        method: varchar("method", { length: 10 }).notNull(),
-        ip: text("ip"),
-        userAgent: text("user_agent"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        adminCreatedIdx: index("admin_audit_log_admin_created_idx").on(
-            table.adminUserId,
-            table.createdAt,
-        ),
-        createdIdx: index("admin_audit_log_created_idx").on(table.createdAt),
-    }),
-);
-
 // Log of administrative changes: who changed the Organization's AI providers,
 // and how (`src/lib/profiles/organization-providers.ts`). before/after JSON
 // captures the minimum diff needed to understand the change without storing
@@ -151,8 +79,8 @@ export const adminActionLog = pgTable(
         id: text("id")
             .primaryKey()
             .$defaultFn(() => nanoid()),
-        // Same retention model as admin_audit_log: actor user-id becomes
-        // null on delete; email snapshot keeps the row attributable.
+        // The row outlives the actor: the user id becomes null when they are
+        // deleted, and the email snapshot keeps the row attributable.
         // targetUserId already has no FK to allow logging actions on
         // already-deleted target users.
         adminUserId: text("admin_user_id").references(() => users.id, {
@@ -4311,252 +4239,6 @@ export const mcpAccessLog = pgTable(
         userAtIdx: index("mcp_access_log_user_at_idx").on(
             table.userId,
             table.at,
-        ),
-    }),
-);
-
-/**
- * Aggregate hit counter of the former install.sh routes: (day, version) ->
- * count, with no identifier of any kind.
- */
-export const deprecatedInstallScriptHits = pgTable(
-    "install_script_hits",
-    {
-        day: date("day").notNull(),
-        /** "latest" for the unversioned route, "vX.Y.Z" for versioned, "invalid" for anything that fails the version regex. */
-        version: text("version").notNull(),
-        count: integer("count").notNull().default(0),
-    },
-    (table) => ({
-        pk: primaryKey({ columns: [table.day, table.version] }),
-    }),
-);
-
-// The tables from here to `stripe_webhook_events` held the campaigns, the
-// newsletter and the billing of the former hosted mode.
-export const deprecatedEmailSuppressions = pgTable(
-    "email_suppressions",
-    {
-        email: text("email").primaryKey(),
-        reason: varchar("reason", { length: 20 }).notNull(),
-        note: text("note"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        createdAtIdx: index("email_suppressions_created_at_idx").on(
-            table.createdAt,
-        ),
-    }),
-);
-
-export const deprecatedEmailCampaigns = pgTable("email_campaigns", {
-    id: text("id")
-        .primaryKey()
-        .$defaultFn(() => nanoid()),
-    slug: text("slug").notNull().unique(),
-    subject: text("subject").notNull(),
-    kind: varchar("kind", { length: 20 }).notNull(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-});
-
-export const deprecatedEmailDeliveries = pgTable(
-    "email_deliveries",
-    {
-        id: text("id")
-            .primaryKey()
-            .$defaultFn(() => nanoid()),
-        campaignId: text("campaign_id")
-            .notNull()
-            .references(() => deprecatedEmailCampaigns.id, {
-                onDelete: "cascade",
-            }),
-        userId: text("user_id").references(() => users.id, {
-            onDelete: "set null",
-        }),
-        subscriberId: text("subscriber_id").references(
-            () => deprecatedNewsletterSubscriptions.id,
-            { onDelete: "set null" },
-        ),
-        email: text("email").notNull(),
-        status: varchar("status", { length: 30 }).notNull(),
-        messageId: text("message_id"),
-        error: text("error"),
-        sentAt: timestamp("sent_at"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-        updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        campaignEmailUnique: unique(
-            "email_deliveries_campaign_email_unique",
-        ).on(table.campaignId, table.email),
-        campaignStatusIdx: index("email_deliveries_campaign_status_idx").on(
-            table.campaignId,
-            table.status,
-        ),
-        userIdIdx: index("email_deliveries_user_id_idx").on(table.userId),
-        subscriberIdIdx: index("email_deliveries_subscriber_id_idx")
-            .on(table.subscriberId)
-            .where(sql`${table.subscriberId} is not null`),
-    }),
-);
-
-export const deprecatedEmailValidations = pgTable(
-    "email_validations",
-    {
-        email: text("email").primaryKey(),
-        reachable: varchar("reachable", { length: 20 }).notNull(),
-        isDisposable: boolean("is_disposable").notNull().default(false),
-        isRoleAccount: boolean("is_role_account").notNull().default(false),
-        hasFullInbox: boolean("has_full_inbox").notNull().default(false),
-        isCatchAll: boolean("is_catch_all").notNull().default(false),
-        mxAccepts: boolean("mx_accepts").notNull().default(false),
-        rawResponse: jsonb("raw_response"),
-        provider: varchar("provider", { length: 30 })
-            .notNull()
-            .default("reacher-stacked"),
-        checkedAt: timestamp("checked_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        checkedAtIdx: index("email_validations_checked_at_idx").on(
-            table.checkedAt,
-        ),
-    }),
-);
-
-export const deprecatedNewsletterSubscriptions = pgTable(
-    "newsletter_subscriptions",
-    {
-        id: text("id")
-            .primaryKey()
-            .$defaultFn(() => nanoid()),
-        email: text("email").notNull().unique(),
-        source: varchar("source", { length: 20 }).notNull(), // 'landing' | 'install' | 'admin'
-        locale: varchar("locale", { length: 10 }).notNull().default("en"),
-        consentedAt: timestamp("consented_at").notNull().defaultNow(),
-        confirmedAt: timestamp("confirmed_at"),
-        unsubscribedAt: timestamp("unsubscribed_at"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-        updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        confirmedAtIdx: index("newsletter_subscriptions_confirmed_at_idx").on(
-            table.confirmedAt,
-        ),
-    }),
-);
-
-export const deprecatedBillingCustomers = pgTable("billing_customers", {
-    userId: text("user_id")
-        .primaryKey()
-        .references(() => users.id, { onDelete: "cascade" }),
-    stripeCustomerId: text("stripe_customer_id").notNull().unique(),
-    createdAt: timestamp("created_at").notNull().defaultNow(),
-    updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
-
-export const deprecatedFoundingMemberReservations = pgTable(
-    "founding_member_reservations",
-    {
-        id: text("id")
-            .primaryKey()
-            .$defaultFn(() => nanoid()),
-        userId: text("user_id").references(() => users.id, {
-            onDelete: "set null",
-        }),
-        stripeCheckoutSessionId: text("stripe_checkout_session_id").unique(),
-        stripePriceId: text("stripe_price_id").notNull(),
-        status: foundingMemberReservationStatusEnum("status")
-            .notNull()
-            .default("reserved"),
-        reservedAt: timestamp("reserved_at").notNull().defaultNow(),
-        expiresAt: timestamp("expires_at").notNull(),
-        consumedAt: timestamp("consumed_at"),
-        releasedAt: timestamp("released_at"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-        updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        statusExpiresAtIdx: index(
-            "founding_member_reservations_status_expires_at_idx",
-        ).on(table.status, table.expiresAt),
-        userStatusIdx: index("founding_member_reservations_user_status_idx").on(
-            table.userId,
-            table.status,
-        ),
-        userReservedUnique: uniqueIndex(
-            "founding_member_reservations_user_reserved_unique",
-        )
-            .on(table.userId)
-            .where(sql`${table.status} = 'reserved'`),
-    }),
-);
-
-export const deprecatedSubscriptions = pgTable(
-    "subscriptions",
-    {
-        id: text("id").primaryKey(),
-        userId: text("user_id")
-            .notNull()
-            .references(() => users.id, { onDelete: "cascade" }),
-        stripeCustomerId: text("stripe_customer_id").notNull(),
-        stripePriceId: text("stripe_price_id"),
-        status: varchar("status", { length: 24 }).notNull(),
-        amountValue: text("amount_value").notNull(),
-        amountCurrency: varchar("amount_currency", { length: 3 }).notNull(),
-        interval: text("interval").notNull(),
-        description: text("description"),
-        /** ISO-3166-1 alpha-2 billing country, for our own VAT-OSS records. */
-        billingCountry: varchar("billing_country", { length: 2 }),
-        startDate: timestamp("start_date"),
-        nextPaymentAt: timestamp("next_payment_at"),
-        canceledAt: timestamp("canceled_at"),
-        withdrawalWaiverAcceptedAt: timestamp("withdrawal_waiver_accepted_at"),
-        metadata: jsonb("metadata"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-        updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        userIdActiveUnique: uniqueIndex("subscriptions_user_id_active_unique")
-            .on(table.userId)
-            .where(sql`${table.status} IN ('active', 'trialing', 'past_due')`),
-        userStatusIdx: index("subscriptions_user_status_idx").on(
-            table.userId,
-            table.status,
-        ),
-    }),
-);
-
-export const deprecatedStripeWebhookEvents = pgTable(
-    "stripe_webhook_events",
-    {
-        eventId: text("event_id").primaryKey(),
-        type: varchar("type", { length: 60 }).notNull(),
-        eventCreatedAt: timestamp("event_created_at").notNull(),
-        payload: jsonb("payload")
-            .$type<Record<string, unknown>>()
-            .notNull()
-            .default({}),
-        // Existing claim-only rows predate the durable inbox and must remain
-        // completed on migration; new inbox inserts explicitly set pending.
-        status: stripeWebhookEventStatusEnum("status")
-            .notNull()
-            .default("completed"),
-        attempts: integer("attempts").notNull().default(0),
-        claimToken: text("claim_token"),
-        startedAt: timestamp("started_at"),
-        nextAttemptAt: timestamp("next_attempt_at").notNull().defaultNow(),
-        lastError: text("last_error"),
-        completedAt: timestamp("completed_at"),
-        failedAt: timestamp("failed_at"),
-        createdAt: timestamp("created_at").notNull().defaultNow(),
-        updatedAt: timestamp("updated_at").notNull().defaultNow(),
-    },
-    (table) => ({
-        dueScanIdx: index("stripe_webhook_events_due_idx")
-            .on(table.nextAttemptAt, table.createdAt)
-            .where(sql`${table.status} in ('pending', 'processing')`),
-        createdAtIdx: index("stripe_webhook_events_created_at_idx").on(
-            table.createdAt,
         ),
     }),
 );

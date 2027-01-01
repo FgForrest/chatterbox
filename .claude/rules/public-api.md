@@ -51,9 +51,8 @@ protections without noticing. Why, and what an instance open to strangers uses i
 
 - Nothing but that refusal reads `IS_HOSTED`. Do not add a branch on it or another mode switch; a
   protection such an instance needs is a setting of its own (see above).
-- Its database tables and columns are unused and wait for their drop in
-  `src/db/deprecated-columns.ts` (issue #576). `admin_action_log` is not one of them: every change of
-  the Organization's AI providers writes to it.
+- Its database tables and columns are gone (migration 0181, issue #576). `admin_action_log` stays:
+  every change of the Organization's AI providers writes to it.
 - Protections that look like leftovers of it serve every instance and stay: the caller check on every
   query, fair queues, rate limits, `DISABLE_REGISTRATION`, and the `suspendedAt` checks (set in the
   database by the operator; nothing in the app writes the column).
