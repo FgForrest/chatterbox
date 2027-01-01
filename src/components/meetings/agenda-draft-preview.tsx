@@ -8,14 +8,16 @@ import { Button } from "@/components/ui/button";
 import { ActionTooltip } from "@/components/ui/tooltip";
 import { useViewerTimeZone } from "@/hooks/use-date-time-formatter";
 import type { BlockDraftLine } from "@/lib/meetings/block-draft";
+import { pointSiblings } from "@/lib/meetings/point-order";
 import { useWorkInProgress } from "@/lib/work-in-progress";
 import { AgendaBlockGroup } from "./agenda-block-group";
 import {
     applyAgendaDraft,
+    canMovePoint,
     type DraftSelection,
     openDraftBlocks,
 } from "./agenda-draft";
-import type { MeetingDetail } from "./types";
+import type { MeetingDetail, MeetingPoint } from "./types";
 import type { AgendaController } from "./use-agenda";
 
 /** Preview of the drafted agenda blocks with add-all, add-block and per-line selection. */
@@ -54,7 +56,19 @@ export function AgendaDraftPreview({
     const [unchecked, setUnchecked] = useState<
         ReadonlyMap<string, ReadonlySet<string>>
     >(() => new Map());
+    const [arrangeChosen, setArrange] = useState(true);
     const blocks = live ? [] : openDraftBlocks(detail);
+    const pointById = new Map(detail.points.map((point) => [point.id, point]));
+    const canArrange = blocks.some(({ block }) => {
+        const root = pointById.get(block.rootPointId ?? "");
+        return block.pointIds?.length || canMovePoint(detail, root, userId);
+    });
+    const arrange = canArrange && arrangeChosen;
+    const shownBlocks = blocks.flatMap((suggestion, index) =>
+        arrange || suggestion.block.lines.length || !suggestion.block.pointIds
+            ? [{ suggestion, index }]
+            : [],
+    );
     useWorkInProgress(
         blocks.some(({ id }) => (unchecked.get(id)?.size ?? 0) > 0),
     );
@@ -69,7 +83,28 @@ export function AgendaDraftPreview({
         lineKeys: block.lines
             .filter((line) => !unchecked.get(id)?.has(line.key))
             .map((line) => line.key),
+        ...(arrange
+            ? {
+                  pointIds: (block.pointIds ?? []).filter(
+                      (pointId) => !unchecked.get(id)?.has(pointId),
+                  ),
+              }
+            : {}),
     }));
+    const placedPointIds = new Set(
+        blocks.flatMap(({ block }, index) => [
+            ...(block.rootPointId &&
+            canMovePoint(detail, pointById.get(block.rootPointId), userId)
+                ? [block.rootPointId]
+                : []),
+            ...(selections[index].pointIds ?? []),
+        ]),
+    );
+    const unplaced = arrange
+        ? pointSiblings(detail.points, null).filter(
+              (point) => !placedPointIds.has(point.id),
+          )
+        : [];
     const activityWindow = blocks[0]?.block.window;
     const windowDate = (date: string) =>
         format.dateTime(new Date(date), { dateStyle: "medium", timeZone });
@@ -83,8 +118,18 @@ export function AgendaDraftPreview({
                 ? "/suggestions/accept-all"
                 : `/suggestions/${encodeURIComponent(blocks[0].id)}`,
             all ? "POST" : "PATCH",
-            all ? { blocks } : { state: "added", lineKeys: blocks[0].lineKeys },
-            (value) => applyAgendaDraft(value, blocks, userId, at),
+            {
+                ...(all
+                    ? { blocks }
+                    : {
+                          state: "added",
+                          lineKeys: blocks[0].lineKeys,
+                          ...(arrange ? { pointIds: blocks[0].pointIds } : {}),
+                      }),
+                ...(arrange ? { arrange } : {}),
+            },
+            (value) =>
+                applyAgendaDraft(value, blocks, userId, at, all && arrange),
         );
     };
     const dismiss = (id: string) => {
@@ -102,6 +147,44 @@ export function AgendaDraftPreview({
             }),
         );
     };
+    const toggle = (id: string, key: string, checked: boolean) =>
+        setUnchecked((previous) => {
+            const next = new Map(previous);
+            const keys = new Set(previous.get(id));
+            if (checked) keys.delete(key);
+            else keys.add(key);
+            if (keys.size) next.set(id, keys);
+            else next.delete(id);
+            return next;
+        });
+    const pointSource = (point: MeetingPoint) => (
+        <span className="text-xs font-normal text-muted-foreground">
+            {point.authorUserId === userId
+                ? i18n("Your point")
+                : i18n("Already on the agenda")}
+        </span>
+    );
+    const renderPoint = (id: string, point: MeetingPoint) => (
+        <label
+            key={point.id}
+            className="flex items-start gap-2 rounded px-1 py-1 text-sm"
+        >
+            <input
+                type="checkbox"
+                checked={!unchecked.get(id)?.has(point.id)}
+                disabled={disabled}
+                className="mt-1 size-4 shrink-0 accent-primary"
+                aria-label={point.text}
+                onChange={(event) =>
+                    toggle(id, point.id, event.currentTarget.checked)
+                }
+            />
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <span className="wrap-anywhere">{point.text}</span>
+                {pointSource(point)}
+            </span>
+        </label>
+    );
     const renderLine = (id: string, line: BlockDraftLine) => {
         const task =
             line.kind === "task" ? taskById.get(line.taskId) : undefined;
@@ -121,18 +204,9 @@ export function AgendaDraftPreview({
                     disabled={disabled}
                     className="mt-1 size-4 shrink-0 accent-primary"
                     aria-label={text}
-                    onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        setUnchecked((previous) => {
-                            const next = new Map(previous);
-                            const keys = new Set(previous.get(id));
-                            if (checked) keys.delete(line.key);
-                            else keys.add(line.key);
-                            if (keys.size) next.set(id, keys);
-                            else next.delete(id);
-                            return next;
-                        });
-                    }}
+                    onChange={(event) =>
+                        toggle(id, line.key, event.currentTarget.checked)
+                    }
                 />
                 <span className="min-w-0">
                     <span className="block wrap-break-word">{text}</span>
@@ -202,18 +276,50 @@ export function AgendaDraftPreview({
                         </p>
                     )}
                 </div>
-                {blocks.length > 0 && (
+                {shownBlocks.length > 0 && (
                     <ActionTooltip label={titleOnlyTip}>
                         <Button
                             size="sm"
                             disabled={disabled}
-                            onClick={() => apply(selections, true)}
+                            onClick={() =>
+                                apply(
+                                    shownBlocks.map(
+                                        ({ index }) => selections[index],
+                                    ),
+                                    true,
+                                )
+                            }
                         >
                             {i18n("Add all")}
                         </Button>
                     </ActionTooltip>
                 )}
             </div>
+            {canArrange && (
+                <div className="space-y-1">
+                    <label className="flex items-center gap-2 text-sm">
+                        <input
+                            type="checkbox"
+                            checked={arrange}
+                            disabled={disabled}
+                            className="size-4 shrink-0 accent-primary"
+                            onChange={(event) =>
+                                setArrange(event.currentTarget.checked)
+                            }
+                        />
+                        {i18n("Arrange existing points too")}
+                    </label>
+                    {unplaced.length > 0 && (
+                        <p className="wrap-anywhere text-xs text-muted-foreground">
+                            {i18n("Stays at the top unchanged: {points}", {
+                                points: format.list(
+                                    unplaced.map((point) => point.text),
+                                ),
+                            })}
+                        </p>
+                    )}
+                </div>
+            )}
             {suggesting && (
                 <output className="flex items-center gap-2 text-sm text-muted-foreground">
                     <LoaderCircle
@@ -253,7 +359,7 @@ export function AgendaDraftPreview({
             {!suggesting && !failed && !blocks.length && emptyMessage && (
                 <p className="text-sm text-muted-foreground">{emptyMessage}</p>
             )}
-            {blocks.map((suggestion, index) => {
+            {shownBlocks.map(({ suggestion, index }, shownIndex) => {
                 const { id, block, text } = suggestion;
                 const delivered = block.lines.filter(
                     (line) =>
@@ -271,6 +377,24 @@ export function AgendaDraftPreview({
                 const discuss = block.lines.filter(
                     (line) => line.kind === "point" && line.group === "discuss",
                 );
+                const root = block.rootPointId
+                    ? pointById.get(block.rootPointId)
+                    : undefined;
+                const joining = arrange
+                    ? (block.pointIds ?? []).flatMap(
+                          (pointId) => pointById.get(pointId) ?? [],
+                      )
+                    : [];
+                const addButton = (
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => apply([selections[index]], false)}
+                    >
+                        {i18n("Add block")}
+                    </Button>
+                );
                 return (
                     <article
                         key={id}
@@ -278,9 +402,10 @@ export function AgendaDraftPreview({
                     >
                         <h4 className="text-sm font-semibold">
                             <span className="mr-2 text-muted-foreground tabular-nums">
-                                {format.number(index + 1)}.
+                                {format.number(shownIndex + 1)}.
                             </span>
                             {text}
+                            {root && <> {pointSource(root)}</>}
                         </h4>
                         {(delivered.length > 0 || done.length > 0) && (
                             <AgendaBlockGroup group="delivered">
@@ -294,24 +419,20 @@ export function AgendaDraftPreview({
                                 {missing.map((line) => renderLine(id, line))}
                             </AgendaBlockGroup>
                         )}
-                        {discuss.length > 0 && (
+                        {(discuss.length > 0 || joining.length > 0) && (
                             <AgendaBlockGroup group="discuss">
                                 {discuss.map((line) => renderLine(id, line))}
+                                {joining.map((point) => renderPoint(id, point))}
                             </AgendaBlockGroup>
                         )}
                         <div className="flex flex-wrap gap-2">
-                            <ActionTooltip label={titleOnlyTip}>
-                                <Button
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={disabled}
-                                    onClick={() =>
-                                        apply([selections[index]], false)
-                                    }
-                                >
-                                    {i18n("Add block")}
-                                </Button>
-                            </ActionTooltip>
+                            {root ? (
+                                addButton
+                            ) : (
+                                <ActionTooltip label={titleOnlyTip}>
+                                    {addButton}
+                                </ActionTooltip>
+                            )}
                             <Button
                                 size="sm"
                                 variant="ghost"

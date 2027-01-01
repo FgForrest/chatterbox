@@ -11,6 +11,9 @@ export const blockDraftTextSchema = z
     .max(2000)
     .refine((value) => !/[\r\n\u2028\u2029]/u.test(value));
 
+/** Most existing points one block may take in. */
+export const MAX_BLOCK_POINTS = 50;
+
 const blockDraftLineSchema = z.discriminatedUnion("kind", [
     z.object({
         key: id,
@@ -25,6 +28,10 @@ const blockDraftLineSchema = z.discriminatedUnion("kind", [
 export const blockDraftPayloadSchema = z.object({
     v: z.literal(1),
     order: z.number().int().nonnegative(),
+    /** The existing top-level point this block adds to, instead of a new one. */
+    rootPointId: id.optional(),
+    /** Existing top-level points that belong under this block. */
+    pointIds: z.array(id).max(MAX_BLOCK_POINTS).optional(),
     lines: z.array(blockDraftLineSchema).superRefine((lines, ctx) => {
         const keys = new Set<string>();
         const tasks = new Set<string>();
@@ -66,7 +73,10 @@ export const blockDraftPayloadSchema = z.object({
 export type BlockDraftLine = z.infer<typeof blockDraftLineSchema>;
 export type BlockDraftPayload = z.infer<typeof blockDraftPayloadSchema>;
 export type BlockDraftSuggestion = {
-    title: string;
+    /** Null when the block adds to an existing point, whose text is its title. */
+    title: string | null;
+    /** Sources of the existing points the title may have been written from. */
+    titleSources?: { itemIds: string[]; taskIds: string[] };
     payload: BlockDraftPayload;
 };
 

@@ -1,4 +1,10 @@
-type CurrentPoint = { text: string; children: CurrentPoint[] };
+type CurrentPoint = {
+    /** Top-level points only, as is `canMove`. */
+    id?: string;
+    text: string;
+    canMove?: boolean;
+    children: CurrentPoint[];
+};
 type PreviousPoint = {
     text: string;
     outcome: "covered" | "not_covered" | "discussed" | "open";

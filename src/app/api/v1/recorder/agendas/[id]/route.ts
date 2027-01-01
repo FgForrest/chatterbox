@@ -39,7 +39,12 @@ export const GET = meetingRoute(async ({ userId, params, url }) => {
         ...agenda,
         own: detail.userId === userId,
         points: points.map(
-            ({ groupKey: _groupKey, summaryOutcome: _outcome, ...point }) => ({
+            ({
+                groupKey: _groupKey,
+                summaryOutcome: _outcome,
+                inHiddenBlock: _inHiddenBlock,
+                ...point
+            }) => ({
                 ...point,
                 canEditText:
                     detail.state !== "live" &&

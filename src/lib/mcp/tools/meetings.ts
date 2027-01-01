@@ -7,6 +7,7 @@ import { McpToolError } from "@/lib/mcp/errors";
 import { defineTool, type McpToolDef } from "@/lib/mcp/registry";
 import { mayReadMail } from "@/lib/mcp/scope";
 import { requireMeetingAccess } from "@/lib/meetings/access";
+import { subtreeIds } from "@/lib/meetings/agenda-arrange";
 import { dismissSuggestions } from "@/lib/meetings/dismiss-suggestions";
 import {
     createMeetingInput,
@@ -17,8 +18,9 @@ import {
     patchPointInput,
     reorderAgendaTasksInput,
 } from "@/lib/meetings/model";
-import { moveAgendaPoint } from "@/lib/meetings/point-order";
+import { moveAgendaPoint, pointSiblings } from "@/lib/meetings/point-order";
 import {
+    acceptAllBlockSuggestions,
     addAgendaTask,
     addPoint,
     changeAgendaTask,
@@ -63,6 +65,12 @@ const pointVersion = patchPointInput.shape.version.describe(
 const parentId = createPointInput.shape.parentId.describe(
     "Parent point ID creates a sub-point or indents/outdents an existing point; null makes it top level. At most three levels, including descendants.",
 );
+const arrange = z
+    .boolean()
+    .default(false)
+    .describe(
+        "True also moves the existing top-level points in block.pointIds under their block, with their sub-points; add_draft then also puts points that act as blocks (block.rootPointId) into the draft's order, below the points the draft does not mention. Text, notes and discussed state never change. Use it only when the user asked to arrange their points.",
+    );
 const position = createPointInput.shape.position.describe(
     "Stored ordering position within the parent. For update_point use either position or siblingIndex, never both; prefer siblingIndex to move among siblings. Omit on add to append.",
 );
@@ -250,9 +258,31 @@ async function projectDetail(
             ...group,
             key: agendaTaskGroupKey(group.name),
         })),
-        suggestions: detail.suggestions.filter(
-            (suggestion) => !mail?.suggestionIds.has(suggestion.id),
-        ),
+        suggestions: detail.suggestions
+            .filter(
+                ({ id, block }) =>
+                    !mail?.suggestionIds.has(id) &&
+                    !(
+                        block?.rootPointId &&
+                        mail?.pointIds.has(block.rootPointId)
+                    ),
+            )
+            .map((suggestion) =>
+                mail && suggestion.block?.pointIds
+                    ? {
+                          ...suggestion,
+                          block: {
+                              ...suggestion.block,
+                              pointIds: suggestion.block.pointIds.filter(
+                                  (id) =>
+                                      ![...subtreeIds(detail.points, id)].some(
+                                          (entry) => mail.pointIds.has(entry),
+                                      ),
+                              ),
+                          },
+                      }
+                    : suggestion,
+            ),
         points,
         pointTree: pointTree(null),
     };
@@ -477,9 +507,18 @@ const operation = z
             action: z
                 .literal("add_suggestion")
                 .describe(
-                    "Accept an open suggestion, creating at most one agenda point.",
+                    "Accept one open suggestion. A suggestion of kind block adds its topic with all its lines, or adds them under the existing point named in block.rootPointId.",
                 ),
             suggestionId,
+            arrange,
+        }),
+        z.object({
+            action: z
+                .literal("add_draft")
+                .describe(
+                    "Accept every visible open block of the agenda draft at once, in draft order. Without arrange, blocks that only group existing points stay open.",
+                ),
+            arrange,
         }),
         z.object({
             action: z
@@ -606,13 +645,26 @@ async function requireVisibleOperation(
                 const point = detail.points.find(
                     (point) => point.id === op.pointId,
                 );
-                const moved = moveAgendaPoint(
-                    detail.points,
-                    op.pointId,
+                const parentId =
                     op.parentId !== undefined
                         ? op.parentId
-                        : (point?.parentId ?? null),
-                    op.siblingIndex,
+                        : (point?.parentId ?? null);
+                // Points shown outside their hidden block take no place here.
+                const placed = detail.points.filter(
+                    (entry) => !entry.inHiddenBlock,
+                );
+                const moved = moveAgendaPoint(
+                    placed,
+                    op.pointId,
+                    parentId,
+                    pointSiblings(
+                        detail.points.filter(
+                            (entry) => entry.id !== op.pointId,
+                        ),
+                        parentId,
+                    )
+                        .slice(0, op.siblingIndex)
+                        .filter((entry) => !entry.inHiddenBlock).length,
                 );
                 for (const point of moved ?? [])
                     if (
@@ -724,7 +776,7 @@ const suggest = defineTool({
     title: "Draft agenda topic blocks",
     anyOf: ["tasks:write"],
     description:
-        "Draft agenda topic blocks for the user to accept or dismiss. This uses the web editor's provider and access rules, reserves a model call and may incur provider costs. An active job is reused. Returns jobId and the agenda with aiSuggestions.job state. Poll get_meeting, then use add_suggestion or dismiss_suggestion. Requires an editable standalone agenda and a configured AI provider.",
+        "Draft agenda topic blocks for the user to accept or dismiss. This uses the web editor's provider and access rules, reserves a model call and may incur provider costs. An active job is reused. Returns jobId and the agenda with aiSuggestions.job state. Poll get_meeting, then use add_draft, add_suggestion or dismiss_suggestion. The draft also arranges existing points: block.rootPointId is an existing point that acts as the block and block.pointIds are existing points that belong under it; they move only with arrange: true. Requires an editable standalone agenda and a configured AI provider.",
     annotations: { ...write, openWorldHint: true },
     input: {
         meetingId,
@@ -888,16 +940,55 @@ const edit = defineTool({
                             );
                             break;
                         case "add_suggestion":
+                            await decideSuggestion(
+                                userId,
+                                input.meetingId,
+                                op.suggestionId,
+                                "added",
+                                {
+                                    arrange: op.arrange,
+                                    hiddenPointIds: mayReadMail(caller)
+                                        ? undefined
+                                        : (await visibility.mailContent())
+                                              .pointIds,
+                                },
+                            );
+                            break;
                         case "dismiss_suggestion":
                             await decideSuggestion(
                                 userId,
                                 input.meetingId,
                                 op.suggestionId,
-                                op.action === "add_suggestion"
-                                    ? "added"
-                                    : "dismissed",
+                                "dismissed",
                             );
                             break;
+                        case "add_draft": {
+                            const detail = await detailFor(
+                                caller,
+                                input.meetingId,
+                                visibility,
+                            );
+                            if (detail.unchanged) break;
+                            await acceptAllBlockSuggestions(
+                                userId,
+                                input.meetingId,
+                                detail.suggestions
+                                    .filter(
+                                        (suggestion) =>
+                                            suggestion.kind === "block" &&
+                                            suggestion.state === "open",
+                                    )
+                                    .map(({ id }) => ({ id })),
+                                {
+                                    arrange: op.arrange,
+                                    hiddenPointIds: mayReadMail(caller)
+                                        ? undefined
+                                        : (await visibility.mailContent())
+                                              .pointIds,
+                                },
+                            );
+                            break;
+                        }
                         case "dismiss_suggestions": {
                             if (mayReadMail(caller)) {
                                 await dismissSuggestions(

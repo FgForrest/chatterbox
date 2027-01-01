@@ -914,3 +914,118 @@ it("removes a stale optimistic block and refreshes the draft without a cursor", 
     expect(screen.queryByText("Release")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
 });
+
+describe("existing points in the draft", () => {
+    const data = () => {
+        const budget = point("Budget", { position: 1, authorUserId: "owner" });
+        const testing = point("Testing", {
+            position: 2,
+            authorUserId: "other",
+        });
+        const line = (key: string) => ({
+            key,
+            kind: "point" as const,
+            text: key,
+            group: "discuss" as const,
+            sources: { itemIds: [], taskIds: [] },
+        });
+        return detail({
+            points: [point("Holidays"), budget, testing],
+            suggestions: [
+                blockSuggestion("budget", "Budget", {
+                    order: 0,
+                    rootPointId: budget.id,
+                    lines: [line("Raise it")],
+                }),
+                blockSuggestion("release", "Release", {
+                    order: 1,
+                    pointIds: [testing.id],
+                    lines: [line("Migration")],
+                }),
+            ],
+        });
+    };
+    const body = () =>
+        JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body));
+
+    const names = [
+        "Holidays",
+        "Budget",
+        "Raise it",
+        "Release",
+        "Migration",
+        "Testing",
+    ];
+    const outlineTexts = () =>
+        screen
+            .getAllByRole("group")
+            .map((row) => row.getAttribute("aria-label") ?? "")
+            .filter((label) => names.includes(label));
+
+    it("arranges them by default and shows the result at once", async () => {
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+        mount(data());
+        const preview = draftRegion();
+        expect(
+            preview.getByRole("checkbox", {
+                name: "Arrange existing points too",
+            }),
+        ).toHaveProperty("checked", true);
+        expect(
+            preview.getByText("Stays at the top unchanged: Holidays"),
+        ).toBeTruthy();
+        expect(preview.getByText("Your point")).toBeTruthy();
+        expect(preview.getByText("Already on the agenda")).toBeTruthy();
+        await act(async () =>
+            fireEvent.click(preview.getByRole("button", { name: "Add all" })),
+        );
+        expect(body()).toEqual({
+            blocks: [
+                { id: "budget", lineKeys: ["Raise it"], pointIds: [] },
+                {
+                    id: "release",
+                    lineKeys: ["Migration"],
+                    pointIds: ["Testing"],
+                },
+            ],
+            arrange: true,
+        });
+        expect(outlineTexts()).toEqual([
+            "Holidays",
+            "Budget",
+            "Raise it",
+            "Release",
+            "Migration",
+            "Testing",
+        ]);
+    });
+
+    it("leaves them where they are when switched off", async () => {
+        fetchMock.mockImplementation(() => new Promise(() => {}));
+        mount(data());
+        const preview = draftRegion();
+        fireEvent.click(
+            preview.getByRole("checkbox", {
+                name: "Arrange existing points too",
+            }),
+        );
+        expect(preview.queryByText("Testing")).toBeNull();
+        await act(async () =>
+            fireEvent.click(preview.getByRole("button", { name: "Add all" })),
+        );
+        expect(body()).toEqual({
+            blocks: [
+                { id: "budget", lineKeys: ["Raise it"] },
+                { id: "release", lineKeys: ["Migration"] },
+            ],
+        });
+        expect(outlineTexts()).toEqual([
+            "Holidays",
+            "Budget",
+            "Raise it",
+            "Testing",
+            "Release",
+            "Migration",
+        ]);
+    });
+});

@@ -498,6 +498,8 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
         expect(input.draft.dismissed).toEqual([]);
         expect(input.draft.currentPoints).toHaveLength(10);
         expect(input.draft.currentPoints).toContainEqual({
+            id: "private-mail-point",
+            canMove: true,
             text: "private mail accepted point",
             children: [],
         });
@@ -624,7 +626,12 @@ describe.skipIf(!url)("#324 shared agenda viewer privacy (PostgreSQL)", () => {
             const input = await generationInput(viewer);
             expect(input.draft.dismissed).toEqual([]);
             expect(input.draft.currentPoints).toEqual([
-                { text: "Manual plan", children: [] },
+                {
+                    id: "manual-point",
+                    canMove: true,
+                    text: "Manual plan",
+                    children: [],
+                },
             ]);
             expect(input.draft.tasks).toEqual([]);
             expect(input.draft.folderItems).toEqual([]);
