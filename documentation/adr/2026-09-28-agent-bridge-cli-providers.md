@@ -165,6 +165,12 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   cannot be removed in the tested versions and relies on the read-only sandbox.
 - **CI does not build the bridge Dockerfile.** A `COPY` line that omitted `lib.mjs` shipped with
   every test green, because the tests import the source tree.
+- **A model on the operator's own server runs through Codex and a loopback adapter**
+  (`agent-bridge/responses-adapter.mjs`), only for ids named in `BRIDGE_PRIVATE_MODELS`. It exists
+  because vLLM 0.22 reads neither Codex's tool `namespace` nor tools together with a JSON Schema;
+  no Codex setting of 0.174 or 0.180 sends the plain form. Drop it once the server handles both:
+  newer vLLM versions claim namespaces, which was not tested. Ids that look hosted are refused, so
+  a lost setting cannot send a transcript to a vendor.
 - **Terms:** both subscriptions are licensed for the individual subscriber, and neither vendor
   documents the headless token as a backend path. Keeping one API-key provider as a fallback is the
   documented insurance.
@@ -193,3 +199,5 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
 - **2026-10-22**: follow-up: newest Codex model priced (PR #231).
 - **2026-10-22**: reconstructed from session history, memories and PR descriptions.
 - **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged (PR #627).
+- **2027-01-01**: follow-ups: the request's system messages replace the CLIs' own coding prompts;
+  models of the operator's own server run through Codex.

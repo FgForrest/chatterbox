@@ -70,18 +70,28 @@ export function sanitizeForLog(value, maxLength = 128) {
     );
 }
 
+/** The ids in a comma-separated setting. */
+export function parseModelIds(value) {
+    return (value || "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+}
+
 /**
  * One sidecar serves both CLIs, so the `model` field is what picks the
  * backend. Returns "claude", "codex", or null.
  *
  * Valid ids starting with `claude` route to Claude Code. Valid ids
- * starting with `codex` or `gpt-` route to Codex. Any other id is a hard
+ * starting with `codex` or `gpt-` route to Codex, and so does an id the
+ * operator named as a model of their own server. Any other id is a hard
  * error upstream.
  */
-export function resolveBackend(model) {
+export function resolveBackend(model, privateModels = []) {
     if (typeof model !== "string") return null;
     const id = model.trim();
     if (!MODEL_ID_PATTERN.test(id)) return null;
+    if (privateModels.includes(id)) return "codex";
     if (id.startsWith("claude")) return "claude";
     if (id.startsWith("codex") || id.startsWith("gpt-")) return "codex";
     return null;
@@ -435,6 +445,41 @@ const CODEX_LEAN_ARGS = [
 
 /** The MCP server name Learn's tools are offered under. */
 const MCP_SERVER = "riffado";
+
+/**
+ * The listed ids that would look like a hosted model. They are refused: with
+ * the setting lost, such a request would go to the vendor unnoticed.
+ */
+export function hostedLookingIds(privateModels) {
+    return privateModels.filter((id) => resolveBackend(id) !== null);
+}
+
+/** The child's environment with the adapter's address kept off any proxy. */
+export function withoutLoopbackProxy(env) {
+    const hosts = [env.NO_PROXY || env.no_proxy, "127.0.0.1"]
+        .filter(Boolean)
+        .join(",");
+    return { NO_PROXY: hosts, no_proxy: hosts };
+}
+
+/** How Codex names that server's tools as a group. */
+export const CODEX_TOOL_NAMESPACE = `mcp__${MCP_SERVER}`;
+
+/** Codex flags that send a run to the operator's own model server. */
+export function privateProviderArgs(baseUrl, contextTokens) {
+    return [
+        'model_provider="private"',
+        `model_providers.private={name="Private",base_url=${JSON.stringify(baseUrl)},wire_api="responses",supports_websockets=false,request_max_retries=0,stream_max_retries=0}`,
+        `model_context_window=${contextTokens}`,
+    ].flatMap((value) => ["-c", value]);
+}
+
+/**
+ * Said again after the transcript: a small model that read the instruction
+ * only before a long one answered without looking anything up.
+ */
+export const LOOKUP_REMINDER =
+    "END OF INPUT. Do not answer yet: first look up the names and terms above with the tools you were given, several calls at a time. Use only ids the tools or the input gave you.";
 
 /**
  * The environment variable a Learn request's run token reaches the CLI
