@@ -386,7 +386,7 @@ Any routed id other than a bare backend id passes through to the CLI unchanged.
 
 ## Your own model server
 
-A model on your own hardware can run Learn with Chatterbox's tools, so nothing leaves your network. Name it in `.env`, check that the service passes the `BRIDGE_PRIVATE_*` variables on, and recreate the bridge:
+A model on your own hardware can run Learn with Chatterbox's tools, so nothing leaves your network. Name it in `.env`, check that the service passes the `BRIDGE_PRIVATE_*` variables on, and rebuild the bridge (`docker compose --profile agent-bridge up -d --build agent-bridge`; an image built before this feature ignores them):
 
 ```sh
 BRIDGE_PRIVATE_MODELS=my-model

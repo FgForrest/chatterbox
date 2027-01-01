@@ -1,5 +1,9 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
     CODEX_TOOL_NAMESPACE,
@@ -262,5 +266,163 @@ describe("agent-bridge with the operator's own model", () => {
         expect(
             privateProviderArgs("http://127.0.0.1:1/x/v1", 1000).join(" "),
         ).toContain('base_url="http://127.0.0.1:1/x/v1"');
+    });
+});
+
+/** Codex as far as the bridge sees it: one call to the provider it was given. */
+const FAKE_CODEX = `#!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+let stdin = "";
+for await (const chunk of process.stdin) stdin += chunk;
+const provider = args.find((arg) => arg.startsWith("model_providers.private="));
+const baseUrl = /base_url="([^"]+)"/.exec(provider ?? "")?.[1] ?? null;
+const reply = baseUrl && await fetch(baseUrl + "/responses", {
+    method: "POST",
+    body: JSON.stringify({ model: "my-model", stream: true, input: [] }),
+});
+writeFileSync(args[args.indexOf("--output-last-message") + 1], JSON.stringify({
+    baseUrl,
+    stdin,
+    answered: reply ? (await reply.text()).includes("from my server") : null,
+    provider: args.includes('model_provider="private"'),
+    context: args.includes("model_context_window=5000"),
+    noProxy: process.env.NO_PROXY ?? null,
+    sawKey: JSON.stringify([process.env, args]).includes("example-server-key"),
+}));
+if (stdin.includes("FAIL_CASE")) {
+    console.error("ERROR: failed at " + baseUrl);
+    process.exitCode = 1;
+}
+`;
+
+describe("agent-bridge server with the operator's own model", () => {
+    const cleanup: (() => unknown)[] = [];
+    afterEach(async () => {
+        for (const undo of cleanup.splice(0).reverse()) await undo();
+    });
+
+    async function startBridge(settings: Record<string, string>) {
+        const directory = await mkdtemp(join(tmpdir(), "bridge-private-"));
+        cleanup.push(() => rm(directory, { recursive: true, force: true }));
+        const codex = join(directory, "fake-codex.mjs");
+        await writeFile(codex, FAKE_CODEX, { mode: 0o700 });
+
+        const keys: (string | undefined)[] = [];
+        const upstream = createServer((req, res) => {
+            keys.push(req.headers.authorization);
+            req.resume();
+            res.setHeader("Content-Type", "application/json");
+            res.end(
+                JSON.stringify({
+                    status: "completed",
+                    output: [message("from my server")],
+                }),
+            );
+        });
+        await new Promise<void>((done) =>
+            upstream.listen(0, "127.0.0.1", done),
+        );
+        cleanup.push(() => upstream.close());
+
+        const port = await new Promise<number>((done) => {
+            const probe = createServer().listen(0, "127.0.0.1", () => {
+                const { port } = probe.address() as AddressInfo;
+                probe.close(() => done(port));
+            });
+        });
+        const bridge = spawn(
+            process.execPath,
+            [resolve("agent-bridge/server.mjs")],
+            {
+                env: {
+                    NODE_ENV: "test",
+                    PATH: process.env.PATH,
+                    BRIDGE_TOKEN: "example-token",
+                    BRIDGE_WORKDIR: directory,
+                    CODEX_BIN: codex,
+                    TMPDIR: directory,
+                    PORT: String(port),
+                    NO_PROXY: "example.com",
+                    BRIDGE_PRIVATE_MODELS: "my-model",
+                    BRIDGE_PRIVATE_BASE_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/v1/`,
+                    BRIDGE_PRIVATE_API_KEY: "example-server-key",
+                    BRIDGE_PRIVATE_CONTEXT_TOKENS: "5000",
+                    ...settings,
+                },
+            },
+        );
+        cleanup.push(() => bridge.kill("SIGKILL"));
+        let stderr = "";
+        bridge.stderr.on("data", (chunk) => {
+            stderr += chunk;
+        });
+        const started = await new Promise<boolean>((done) => {
+            bridge.stdout.on("data", (chunk) => {
+                if (String(chunk).includes("listening on")) done(true);
+            });
+            bridge.once("close", () => done(false));
+        });
+        const ask = async (model: string, content: string) => {
+            const response = await fetch(
+                `http://127.0.0.1:${port}/v1/chat/completions`,
+                {
+                    method: "POST",
+                    headers: { Authorization: "Bearer example-token" },
+                    body: JSON.stringify({
+                        model,
+                        messages: [{ role: "user", content }],
+                    }),
+                },
+            );
+            return { status: response.status, body: await response.json() };
+        };
+        return { started, stderr: () => stderr, ask, keys };
+    }
+
+    it("runs the named model through an adapter that is gone afterwards", async () => {
+        const { ask, keys } = await startBridge({});
+        const { status, body } = await ask("my-model", "Hello");
+        expect(status).toBe(200);
+        const seen = JSON.parse(body.choices[0].message.content);
+        expect(seen).toMatchObject({
+            stdin: "Hello",
+            answered: true,
+            provider: true,
+            context: true,
+            noProxy: "example.com,127.0.0.1",
+            sawKey: false,
+        });
+        expect(keys).toEqual(["Bearer example-server-key"]);
+        await expect(fetch(`${seen.baseUrl}/responses`)).rejects.toThrow();
+    });
+
+    it("closes the adapter when the CLI fails", async () => {
+        const { ask, stderr } = await startBridge({});
+        expect((await ask("my-model", "FAIL_CASE")).status).toBe(502);
+        const url = /failed at (http:\S+)/.exec(stderr())?.[1];
+        expect(url).toBeDefined();
+        await expect(fetch(`${url}/responses`)).rejects.toThrow();
+    });
+
+    it("leaves a hosted model on its own provider", async () => {
+        const { ask, keys } = await startBridge({});
+        const { body } = await ask("gpt-6-luna", "Hello");
+        expect(JSON.parse(body.choices[0].message.content)).toMatchObject({
+            baseUrl: null,
+            provider: false,
+            noProxy: "example.com",
+        });
+        expect(keys).toEqual([]);
+    });
+
+    it.each([
+        ["BRIDGE_PRIVATE_BASE_URL", ""],
+        ["BRIDGE_PRIVATE_MODELS", "gpt-6-luna"],
+        ["BRIDGE_PRIVATE_CONTEXT_TOKENS", "128k"],
+    ])("does not start with a wrong %s", async (name, value) => {
+        const { started, stderr } = await startBridge({ [name]: value });
+        expect(started).toBe(false);
+        expect(stderr()).toContain(name);
     });
 });

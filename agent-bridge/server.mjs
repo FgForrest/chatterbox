@@ -129,6 +129,13 @@ if (PRIVATE_MODELS.length > 0 && !/^https?:\/\//.test(PRIVATE_SERVER.baseUrl)) {
     process.exit(1);
 }
 
+if (!Number.isInteger(PRIVATE_CONTEXT_TOKENS) || PRIVATE_CONTEXT_TOKENS <= 0) {
+    console.error(
+        "agent-bridge: BRIDGE_PRIVATE_CONTEXT_TOKENS must be a whole number of tokens.",
+    );
+    process.exit(1);
+}
+
 const misnamedModels = hostedLookingIds(PRIVATE_MODELS);
 if (misnamedModels.length > 0) {
     console.error(
