@@ -219,7 +219,7 @@ The bridge only turns a prompt into text, so it runs both CLIs with no tools and
 
 The stand-in logs in with an API key, so what only loads for a subscription login (claude.ai connectors, ChatGPT apps, hosted tools) could not be observed; those are switched off by the flags above but were not seen being switched off.
 
-**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. Run `smoke.sh` after every CLI upgrade.
+**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. A `-c` key it no longer knows is silently ignored, so `smoke.sh` checks the two that matter most by their effect: the system message reaches the model, and naming a skill in a transcript loads nothing. Run `smoke.sh` after every CLI upgrade.
 
 ### Purging session data from before this fix (optional)
 
@@ -444,6 +444,7 @@ That is a real trade, not a free win -- N concurrent agent sessions draw on the 
 | `429 … usage limit` | The CLI account has reached a usage or rate limit. The response carries `Retry-After` when the CLI supplied a usable delay. |
 | `502 … exited with code 1: … unknown/unexpected argument` | A flag in `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS`, or one of the built-in [hardening flags](#hardening-no-tools-no-persistence), isn't in the installed version. Check with `docker compose exec agent-bridge claude --help`; pin a version the hardening was verified against. |
 | `502 … Unknown feature flag: <name>` | The installed Codex no longer knows a feature the bridge disables. Pin a verified version, then check `codex features list` for what the feature became before changing `lib.mjs`. |
+| `smoke.sh`: `did not take the system prompt as sent` | The installed CLI ignores a setting the bridge relies on, or reports no token usage. Pin a verified version. |
 | `smoke.sh`: `the round trips wrote session files` | The running image predates the hardening, or a flag stopped working in the installed CLI. Rebuild the image. Files written before that stay where they are; removing them is optional (see [Purging](#purging-session-data-from-before-this-fix-optional)). |
 | `401` / `403` mentioning login or account access | Authentication or account access failed. Re-run the status commands under [Authentication](#authentication). |
 | `502 … produced output that is not the expected JSON envelope` | The Claude CLI's `--output-format json` envelope changed shape. Pin the version and check `parseClaudeEnvelope` in `lib.mjs`. |

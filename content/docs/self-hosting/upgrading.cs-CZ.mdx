@@ -182,6 +182,18 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 
 Do té doby vše funguje jako dřív a tito poskytovatelé dostávají jen časy snímků.
 
+### Kratší prompty přes můstek
+
+Vydání novější než 2026.46 přestávají s každým požadavkem posílat vlastní
+programátorské prompty Claude Code a Codexu. Každý požadavek tak ušetří několik
+tisíc vstupních tokenů. Žádné nastavení nepřibylo. Pokud můstek používáte, sestavte
+ho z tohoto vydání znovu. Do té doby funguje jako dřív:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
 ### Návrhy změn Almanachu přes MCP
 
 Vydání novější než 2026.46 mění, pro koho může AI klient připojený přes

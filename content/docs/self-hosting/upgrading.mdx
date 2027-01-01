@@ -175,6 +175,18 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 Until then everything works as before, and these providers get only the times of
 the screenshots.
 
+### Shorter prompts through the agent bridge
+
+Releases after 2026.46 stop sending Claude Code's and Codex's own coding prompts
+with every request, which saves the same few thousand input tokens each time. There
+is no new setting. If you use the bridge, rebuild it from this release; until then it
+works as before:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
 ### Almanac proposals over MCP
 
 Releases after 2026.46 change who an AI client connected over
