@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    buildTranscriptionParams,
     getResponseFormat,
     parseTranscriptionResponse,
 } from "@/lib/transcription/format";
@@ -12,6 +13,32 @@ describe("getResponseFormat", () => {
         );
         expect(getResponseFormat("gpt-4o-transcribe")).toBe("json");
         expect(getResponseFormat("whisper-1")).toBe("verbose_json");
+    });
+});
+
+describe("buildTranscriptionParams", () => {
+    const params = (model: string) =>
+        buildTranscriptionParams({
+            file: new File(["x"], "a.ogg"),
+            model,
+            responseFormat: getResponseFormat(model),
+        });
+
+    it("asks for speaker labels by the +diarize suffix and sends the plain model id", () => {
+        expect(params("large-v3-turbo+diarize")).toMatchObject({
+            model: "large-v3-turbo",
+            response_format: "diarized_json",
+        });
+    });
+
+    it("sends any other model id as it is", () => {
+        expect(params("large-v3-turbo")).toMatchObject({
+            model: "large-v3-turbo",
+            response_format: "verbose_json",
+        });
+        expect(params("gpt-4o-transcribe-diarize").model).toBe(
+            "gpt-4o-transcribe-diarize",
+        );
     });
 });
 
@@ -83,6 +110,27 @@ describe("parseTranscriptionResponse", () => {
             "diarized_json",
         );
 
+        expectTextAndTurnsAgree(parsed.text, parsed.turns);
+    });
+
+    it("reads WhisperX's padded labels as plain speaker numbers", () => {
+        const parsed = parseTranscriptionResponse(
+            {
+                segments: [
+                    { speaker: "SPEAKER_00", start: 0, end: 1, text: "one" },
+                    { speaker: "SPEAKER_10", start: 1, end: 2, text: "two" },
+                    { speaker: null, start: 2, end: 3, text: "three" },
+                ],
+            },
+            "diarized_json",
+        );
+
+        expect(parsed.turns?.map((turn) => turn.speaker)).toEqual([
+            "speaker_0",
+            "speaker_10",
+            "",
+        ]);
+        expect(parsed.text).not.toContain("null");
         expectTextAndTurnsAgree(parsed.text, parsed.turns);
     });
 
