@@ -150,6 +150,22 @@ as it is for Scribe.
 Speechmatics is transcription only — it has no `chat/completions`
 endpoint, so keep a separate provider as your summarization default.
 
+### Self-hosted WhisperX
+
+A WhisperX server with an OpenAI-compatible API, such as
+[whisperx-openai-api](https://github.com/etalab-ia/whisperx-openai-api), transcribes
+on your own hardware and can tell speakers apart. Add a **Custom** provider with the
+server's address ending in `/v1`, its key, and the model id with `+diarize` added:
+`large-v3-turbo+diarize`. Chatterbox sends the id without the suffix and asks for
+the `diarized_json` format. Without the suffix you get a transcript without speakers.
+
+One request carries the whole recording and stays open until the transcript is
+done, several minutes for a long meeting. A reverse proxy in front of the server
+needs a read timeout that allows it; Chatterbox itself waits up to
+`WHISPER_REQUEST_TIMEOUT_MS` (60 minutes). If you set `AI_PROVIDER_ALLOWED_HOSTS`, list
+the server there by name: a host that only `public` covers is cut off after five silent
+minutes.
+
 ## What gets sent to the provider
 
 Plaintext audio (for transcription) and plaintext transcript text
@@ -254,7 +270,8 @@ from a path that labels speakers, the workstation renders one block per
 turn with the speaker's name above it, colour-coded, with consecutive
 turns from the same speaker grouped together. That applies to
 `gpt-4o-transcribe-diarize`, `scribe_v3+diarize`, `scribe_v2+diarize`, the Speechmatics
-`+diarize` models, and transcripts imported from Plaud.
+`+diarize` models, a [self-hosted WhisperX](#self-hosted-whisperx) model with `+diarize`, and
+transcripts imported from Plaud.
 
 Every other transcript is rendered exactly as before, as plain text.
 That is deliberate rather than a limitation: Gemini and the chat-style
