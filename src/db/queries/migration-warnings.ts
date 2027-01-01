@@ -20,3 +20,21 @@ export async function warnPendingRecordingColumnDrop(
         );
     }
 }
+
+/** Warns operators before migration removes what the former hosted mode left in the database. */
+export async function warnPendingHostedModeDrop(
+    client: postgres.Sql,
+): Promise<void> {
+    const [row] = await client<{ pending: boolean }[]>`
+        SELECT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'users'
+              AND column_name = 'monthly_mynah_seconds_remaining'
+        ) AS pending
+    `;
+    if (row?.pending) {
+        console.warn(
+            "WARNING: this upgrade deletes 11 tables and 9 columns of users left from the former hosted mode (billing, campaigns, newsletter), with any data in them. Release 2026.46 and older fail on the migrated database: rolling back needs the database dump taken before this upgrade, not only the old image.",
+        );
+    }
+}

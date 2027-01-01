@@ -26,16 +26,16 @@ describeWithDatabase("PostgreSQL migration chain", () => {
         if (!database) throw new Error("test database was not initialized");
 
         const rows = await database.sql<
-            { users_table: string | null; founding_table: string | null }[]
+            { users_table: string | null; action_log_table: string | null }[]
         >`
             select
                 to_regclass('public.users')::text as users_table,
-                to_regclass('public.founding_member_reservations')::text as founding_table
+                to_regclass('public.admin_action_log')::text as action_log_table
         `;
 
         expect(rows[0]).toEqual({
             users_table: "users",
-            founding_table: "founding_member_reservations",
+            action_log_table: "admin_action_log",
         });
     });
 });
