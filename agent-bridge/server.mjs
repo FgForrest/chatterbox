@@ -51,6 +51,7 @@ import {
     schemaForCodex,
     sanitizeForLog,
     splitArgs,
+    splitSystem,
 } from "./lib.mjs";
 
 const PORT = Number(process.env.PORT || 8787);
@@ -137,22 +138,36 @@ async function learnOptions(backend, dir, learn) {
     return { options, env };
 }
 
+/**
+ * What the CLI reads: the system text in a `0600` file that replaces its own
+ * system prompt (argv would show it in the process list), the rest on stdin.
+ */
+async function promptInput(dir, allMessages) {
+    const { system, messages } = splitSystem(allMessages);
+    if (!system) return { messages, systemPath: "" };
+    const systemPath = join(dir, "system.txt");
+    await writeFile(systemPath, system, { mode: 0o600 });
+    return { messages, systemPath };
+}
+
 async function runClaude(model, { messages, prompt, learn, pictures }, signal) {
     return withRequestDir(async (dir) => {
         const { options, env } = await learnOptions("claude", dir, learn);
+        const input = await promptInput(dir, messages);
         const { stdout } = await execCli(
             CLAUDE_BIN,
             buildArgs("claude", model, CLAUDE_EXTRA_ARGS, "", {
                 ...options,
                 pictures,
+                systemPath: input.systemPath,
             }),
             prompt,
             env,
             learn.mcp ? [learn.mcp.token] : [],
             signal,
             pictures.length > 0
-                ? claudePictureInput(messages, pictures)
-                : prompt,
+                ? claudePictureInput(input.messages, pictures)
+                : buildPrompt(input.messages),
         );
         return parseClaudeEnvelope(stdout, CLAUDE_BIN, {
             structured: Boolean(learn.schema),
@@ -199,20 +214,23 @@ async function pictureFiles(dir, pictures) {
     return paths;
 }
 
-async function runCodex(model, { prompt, learn, pictures }, signal) {
+async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
     return withRequestDir(async (dir) => {
         const outPath = join(dir, "last-message.txt");
         const { options, env } = await learnOptions("codex", dir, learn);
+        const input = await promptInput(dir, messages);
         const { stdout } = await execCli(
             CODEX_BIN,
             buildArgs("codex", model, CODEX_EXTRA_ARGS, outPath, {
                 ...options,
                 pictures: await pictureFiles(dir, pictures),
+                systemPath: input.systemPath,
             }),
             prompt,
             env,
             learn.mcp ? [learn.mcp.token] : [],
             signal,
+            buildPrompt(input.messages),
         );
 
         const text = (await readFile(outPath, "utf8")).trim();

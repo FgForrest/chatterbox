@@ -89,6 +89,23 @@ process.stdin.on("end", () => {
         }
         return;
     }
+    if (prompt.includes("SYSTEM_CASE")) {
+        const args = process.argv.slice(2);
+        const claude = args.indexOf("--system-prompt-file");
+        const codex = args.find((arg) => arg.startsWith("model_instructions_file="));
+        const path = claude !== -1 ? args[claude + 1] : codex && JSON.parse(codex.slice(codex.indexOf("=") + 1));
+        const seen = JSON.stringify({
+            stdin: prompt,
+            path: path ?? null,
+            system: path ? readFileSync(path, "utf8") : null,
+            mode: path ? (statSync(path).mode & 0o777).toString(8) : null,
+            inArgv: args.some((arg) => arg.includes("Write minutes")),
+        });
+        const out = args.indexOf("--output-last-message");
+        if (out !== -1) writeFileSync(args[out + 1], seen);
+        else console.log(JSON.stringify({ type: "result", result: seen }));
+        return;
+    }
     if (prompt.includes("RATE_CASE")) {
         console.log(JSON.stringify({
             type: "turn.failed",
@@ -324,6 +341,49 @@ process.stdin.on("end", () => {
         );
         expect(failed.status).toBe(429);
         expect(await readdir(temp)).toEqual([]);
+    });
+
+    const systemRequest = async (
+        model: string,
+        messages: { role: string; content: string }[],
+    ) => {
+        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ model, messages }),
+        });
+        expect(response.status).toBe(200);
+        return JSON.parse((await response.json()).choices[0].message.content);
+    };
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("gives %s the system message as its system prompt, in a private file", async (model) => {
+        const seen = await systemRequest(model, [
+            { role: "system", content: "Write minutes." },
+            { role: "user", content: "SYSTEM_CASE" },
+        ]);
+        expect(seen).toMatchObject({
+            stdin: "SYSTEM_CASE",
+            system: "Write minutes.",
+            mode: "600",
+            inArgv: false,
+        });
+        await expect(access(seen.path)).rejects.toThrow();
+    });
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("leaves %s its own system prompt without a system message", async (model) => {
+        const seen = await systemRequest(model, [
+            { role: "user", content: "SYSTEM_CASE" },
+        ]);
+        expect(seen).toMatchObject({ stdin: "SYSTEM_CASE", path: null });
     });
 
     it("refuses a picture by address", async () => {

@@ -447,6 +447,34 @@ describe("agent-bridge", () => {
         // The prompt is a user's transcript, and anything in it can act as
         // an instruction. A tool would let that instruction read the
         // credentials volume and put what it found into the summary.
+        it("leaves out the texts Codex adds to every request", () => {
+            const args = buildArgs("codex", "gpt-6-luna", [], "/tmp/o");
+            expect(args.filter((arg) => arg.endsWith("=false"))).toEqual([
+                "include_permissions_instructions=false",
+                "include_environment_context=false",
+                "include_collaboration_mode_instructions=false",
+                "skills.include_instructions=false",
+                "skills.bundled.enabled=false",
+            ]);
+        });
+
+        it("replaces the CLI's system prompt only when given one", () => {
+            const argsFor = (backend: string, systemPath?: string) =>
+                buildArgs(backend, "a-model", [], "/tmp/o", {
+                    systemPath,
+                }).join(" ");
+            const path = "/tmp/x/system.txt";
+            expect(argsFor("claude", path)).toContain(
+                `--system-prompt-file ${path}`,
+            );
+            expect(argsFor("codex", path)).toContain(
+                `model_instructions_file="${path}"`,
+            );
+            expect(argsFor("claude") + argsFor("codex")).not.toMatch(
+                /system-prompt|model_instructions_file/,
+            );
+        });
+
         describe("runs each CLI without tools or session persistence", () => {
             /** Values that follow each occurrence of `flag`. */
             const valuesOf = (args: string[], flag: string) =>
@@ -1191,6 +1219,7 @@ describe("agent-bridge", () => {
                 expect.arrayContaining([
                     `mcp_servers.riffado.url=${JSON.stringify(URL)}`,
                     `mcp_servers.riffado.bearer_token_env_var="${MCP_TOKEN_ENV}"`,
+                    'mcp_servers.riffado.enabled_tools=["find_entities"]',
                 ]),
             );
             expect(valuesOf(codex, "--output-schema")).toEqual([
