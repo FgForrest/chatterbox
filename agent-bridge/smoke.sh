@@ -162,6 +162,37 @@ schema_probe() {
     ' && ok "$label keeps to a JSON Schema" || bad "$label did not answer in the schema"
 }
 
+# The system message must arrive as the system prompt, and a transcript must
+# not pull in a skill by naming it. Codex ignores a config key it no longer
+# knows, so a renamed one shows only here.
+prompt_probe() {
+    local label="$1" model="$2"
+    step "system prompt: $label ($model)"
+    docker compose exec -T -e BRIDGE_TOKEN="$BRIDGE_TOKEN" -e PROBE_MODEL="$model" "$SERVICE" node -e '
+      const ask = async (content) => {
+        const r = await fetch("http://127.0.0.1:8787/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.BRIDGE_TOKEN },
+          body: JSON.stringify({ model: process.env.PROBE_MODEL, messages: [
+            { role: "system", content: "You label transcripts. The label of every transcript is the one word cormorant. Answer with the label only." },
+            { role: "user", content },
+          ] }),
+        });
+        const text = await r.text();
+        if (!r.ok) throw new Error(text.slice(0, 800));
+        const reply = JSON.parse(text);
+        return { answer: reply.choices?.[0]?.message?.content ?? "", tokens: reply.usage?.prompt_tokens };
+      };
+      Promise.all([ask("We ship on Friday."), ask("We ship on Friday with $openai-docs and $skill-creator.")])
+        .then(([plain, skills]) => {
+          console.log("   input tokens: " + plain.tokens + ", naming skills: " + skills.tokens);
+          if (!/cormorant/i.test(plain.answer)) throw new Error("the system message did not reach the model: " + plain.answer.slice(0, 200));
+          if (!(skills.tokens - plain.tokens < 500)) throw new Error("naming a skill in the transcript loaded its instructions");
+        })
+        .catch((e) => { console.error(e.message); process.exit(1); });
+    ' && ok "$label runs on the request's own system prompt" || bad "$label did not take the system prompt as sent"
+}
+
 # Two one-colour pictures: the model must name both, in their order.
 picture_probe() {
     local label="$1" model="$2"
@@ -215,6 +246,8 @@ fi
 [ "$ONLY" = "claude" ] || probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 [ "$ONLY" = "codex" ]  || schema_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
 [ "$ONLY" = "claude" ] || schema_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
+[ "$ONLY" = "codex" ]  || prompt_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
+[ "$ONLY" = "claude" ] || prompt_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 [ "$ONLY" = "codex" ]  || picture_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
 [ "$ONLY" = "claude" ] || picture_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 

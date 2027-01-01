@@ -215,7 +215,7 @@ The bridge only turns a prompt into text, so it runs both CLIs with no tools and
 
 The stand-in logs in with an API key, so what only loads for a subscription login (claude.ai connectors, ChatGPT apps, hosted tools) could not be observed; those are switched off by the flags above but were not seen being switched off.
 
-**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. Run `smoke.sh` after every CLI upgrade.
+**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. A `-c` key it no longer knows is silently ignored, so `smoke.sh` checks the two that matter most by their effect: the system message reaches the model, and naming a skill in a transcript loads nothing. Run `smoke.sh` after every CLI upgrade.
 
 ### Purging session data from before this fix (optional)
 
@@ -285,7 +285,7 @@ Chatterbox's Learn reads a transcript and proposes speaker names, corrections an
 
 | | Claude Code | Codex |
 |---|---|---|
-| Tools | `--tools` and `--allowedTools` list exactly `mcp__riffado__<tool>`; nothing built in | the one server via `-c mcp_servers.riffado.url=…`; the shell and every other feature stay disabled |
+| Tools | `--tools` and `--allowedTools` list exactly `mcp__riffado__<tool>`; nothing built in | the one server via `-c mcp_servers.riffado.url=…`, with only the requested tools of that server (`enabled_tools`); Codex adds its own helpers for listing and reading MCP resources; the shell and every other feature stay disabled |
 | Server | `--strict-mcp-config --mcp-config <0600 file>` with one HTTP server | `--ignore-user-config` keeps any other out |
 | Token | `Authorization: Bearer ${RIFFADO_MCP_TOKEN}` in the file, expanded by the CLI from its environment | `-c mcp_servers.riffado.bearer_token_env_var="RIFFADO_MCP_TOKEN"` |
 
@@ -377,7 +377,9 @@ Any routed id other than a bare backend id passes through to the CLI unchanged.
 
 ## Things worth knowing
 
-**These are coding agents, not completion endpoints.** Claude Code carries a system prompt tuned for tool use. Chatterbox's summary prompt demands bare JSON, and an agent sometimes prefaces it with a sentence. The bridge compensates: `extractJson` pulls a JSON payload out of a fenced block or surrounding prose, which Chatterbox's own fence-stripping (anchored to the very start and end of the string) cannot do. Anything not recognisably JSON passes through untouched, so plain-text callers like title generation are unaffected.
+**Chatterbox's system prompt replaces the CLI's own.** Each CLI brings a long system prompt for coding, and every request pays for it. The bridge writes the request's system messages to a `0600` file in the request's temp dir and passes it as Claude Code's `--system-prompt-file` or Codex's `model_instructions_file`. For Codex it also turns off the sandbox, environment, collaboration-mode and skills texts, and the bundled skills, which a transcript could otherwise call up by saying `$openai-docs`. A request without a system message keeps the CLI's own prompt. Measured on a two-sentence prompt, input tokens per call went from 2,983 to 750 with `claude-sonnet-5-6` and from 10,753 to 4,055 with `gpt-6.2-sol`; most of what Codex still sends is its built-in tool description. The saving is a fixed amount per call, so it matters most for titles and topics and least for long transcripts.
+
+**These are coding agents, not completion endpoints.** Chatterbox's summary prompt demands bare JSON, and an agent sometimes prefaces it with a sentence. The bridge compensates: `extractJson` pulls a JSON payload out of a fenced block or surrounding prose, which Chatterbox's own fence-stripping (anchored to the very start and end of the string) cannot do. Anything not recognisably JSON passes through untouched, so plain-text callers like title generation are unaffected.
 
 **`temperature` and `max_tokens` are dropped.** Chatterbox sends them; neither CLI exposes them. Summaries come out at whatever the agent's own defaults are.
 
@@ -416,6 +418,7 @@ That is a real trade, not a free win -- N concurrent agent sessions draw on the 
 | `429 … usage limit` | The CLI account has reached a usage or rate limit. The response carries `Retry-After` when the CLI supplied a usable delay. |
 | `502 … exited with code 1: … unknown/unexpected argument` | A flag in `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS`, or one of the built-in [hardening flags](#hardening-no-tools-no-persistence), isn't in the installed version. Check with `docker compose exec agent-bridge claude --help`; pin a version the hardening was verified against. |
 | `502 … Unknown feature flag: <name>` | The installed Codex no longer knows a feature the bridge disables. Pin a verified version, then check `codex features list` for what the feature became before changing `lib.mjs`. |
+| `smoke.sh`: `did not take the system prompt as sent` | The installed CLI ignores a setting the bridge relies on, or reports no token usage. Pin a verified version. |
 | `smoke.sh`: `the round trips wrote session files` | The running image predates the hardening, or a flag stopped working in the installed CLI. Rebuild the image. Files written before that stay where they are; removing them is optional (see [Purging](#purging-session-data-from-before-this-fix-optional)). |
 | `401` / `403` mentioning login or account access | Authentication or account access failed. Re-run the status commands under [Authentication](#authentication). |
 | `502 … produced output that is not the expected JSON envelope` | The Claude CLI's `--output-format json` envelope changed shape. Pin the version and check `parseClaudeEnvelope` in `lib.mjs`. |

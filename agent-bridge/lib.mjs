@@ -229,9 +229,8 @@ export function contentToText(content, placePicture = () => "") {
 /**
  * Flatten `messages` into the single prompt a CLI turn accepts.
  *
- * System content is prepended as plain text rather than passed through a
- * `--append-system-prompt`-style flag: it behaves identically for both
- * backends and keeps one more per-CLI flag off the critical path.
+ * System content is prepended as plain text. What the CLIs run on is split
+ * first (`splitSystem`); this whole form is what error text is cleaned of.
  *
  * Riffado only ever sends one system + one user message, which is why
  * that case emits the user text verbatim -- adding a "user:" label would
@@ -261,6 +260,20 @@ export function buildPrompt(messages, placePicture = pictureLabels()) {
 
     if (!body) return system;
     return system ? `${system}\n\n${body}` : body;
+}
+
+/**
+ * The system text apart from the messages, for the CLIs to take in place of
+ * their own coding-agent prompt. Without a system message, or with nothing
+ * else, `system` is empty and the messages stay as they are.
+ */
+export function splitSystem(messages) {
+    const isSystem = (m) => m?.role === "system";
+    const system = buildPrompt(messages.filter(isSystem));
+    const rest = messages.filter((m) => !isSystem(m));
+    return system.trim() && buildPrompt(rest).trim()
+        ? { system, messages: rest }
+        : { system: "", messages };
 }
 
 function isJson(value) {
@@ -406,6 +419,20 @@ const CODEX_LOCKDOWN_ARGS = [
     'history.persistence="none"',
 ];
 
+/**
+ * Leaves out what Codex adds to every request about its sandbox, working
+ * directory, collaboration modes and skills: none of it applies to a prompt
+ * that only asks for text. The bundled skills go altogether: a transcript
+ * that says `$openai-docs` would pull that skill's instructions in.
+ */
+const CODEX_LEAN_ARGS = [
+    "include_permissions_instructions",
+    "include_environment_context",
+    "include_collaboration_mode_instructions",
+    "skills.include_instructions",
+    "skills.bundled.enabled",
+].flatMap((key) => ["-c", `${key}=false`]);
+
 /** The MCP server name Learn's tools are offered under. */
 const MCP_SERVER = "riffado";
 
@@ -545,16 +572,18 @@ export function redact(text, secrets) {
  *   mcp?: { tools: string[]; configPath?: string; url?: string } | null;
  *   schema?: { json?: string; path?: string } | null;
  *   pictures?: string[];
+ *   systemPath?: string;
  * }} [options] Learn's tools and answer schema (see `parseLearnRequest`), and
  *   the files of the attached pictures. Claude gets those on stdin instead
- *   (`claudePictureInput`), so only their presence matters to it.
+ *   (`claudePictureInput`), so only their presence matters to it. `systemPath`
+ *   is a file whose text replaces the CLI's own system prompt.
  */
 export function buildArgs(
     backend,
     model,
     extraArgs = [],
     codexOutPath = "",
-    { mcp = null, schema = null, pictures = [] } = {},
+    { mcp = null, schema = null, pictures = [], systemPath = "" } = {},
 ) {
     // A bare backend id -- "claude", "codex" -- means "whatever this
     // account would pick", and omits --model entirely. That is not a
@@ -601,6 +630,7 @@ export function buildArgs(
                 : ["--output-format", "json"]),
             ...toolArgs,
             ...CLAUDE_LOCKDOWN_ARGS,
+            ...(systemPath ? ["--system-prompt-file", systemPath] : []),
             ...(schema?.json ? ["--json-schema", schema.json] : []),
             ...modelArgs,
             ...extraArgs,
@@ -619,6 +649,13 @@ export function buildArgs(
             "--sandbox",
             "read-only",
             ...CODEX_LOCKDOWN_ARGS,
+            ...CODEX_LEAN_ARGS,
+            ...(systemPath
+                ? [
+                      "-c",
+                      `model_instructions_file=${JSON.stringify(systemPath)}`,
+                  ]
+                : []),
             // `--image` is variadic, so each has its own and a flag follows.
             // `view_image` above stays off: the model cannot open a file.
             ...pictures.flatMap((path) => ["--image", path]),
@@ -630,6 +667,8 @@ export function buildArgs(
                       `mcp_servers.${MCP_SERVER}.url=${JSON.stringify(String(mcp.url))}`,
                       "-c",
                       `mcp_servers.${MCP_SERVER}.bearer_token_env_var="${MCP_TOKEN_ENV}"`,
+                      "-c",
+                      `mcp_servers.${MCP_SERVER}.enabled_tools=${JSON.stringify(mcp.tools)}`,
                   ]
                 : []),
             ...(schema?.path ? ["--output-schema", schema.path] : []),
