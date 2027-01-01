@@ -190,6 +190,9 @@ export async function renameRecording(input: {
         throw error;
     }
 
+    // The files were changing: they get their name once that is over.
+    if (reconciled.deferred)
+        await enqueueStorageReconciliationJob({ userId, recordingId: id });
     await refreshExistingRecordingSidecars(userId, id);
     await emitEvent("recording.updated", userId, id);
     await notifyItemChanged(id, input.origin);

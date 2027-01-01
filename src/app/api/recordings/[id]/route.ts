@@ -19,6 +19,7 @@ import {
     lockScreenshotOwner,
     releaseRecordingScreenshotsInTx,
 } from "@/db/queries/recording-screenshots";
+import { recordingAudioPathsInTx } from "@/db/queries/recording-storage";
 import {
     aiEnhancements,
     asyncJobs,
@@ -55,7 +56,10 @@ import {
     demoRecordingContent,
     loadRecordingContent,
 } from "@/lib/recordings/content";
-import { deleteRecordingStorageArtifacts } from "@/lib/recordings/erase";
+import {
+    DELETE_FILES_UNDER_LOCK_MS,
+    deleteRecordingStorageArtifacts,
+} from "@/lib/recordings/erase";
 import { renameRecording, requireItemTitle } from "@/lib/recordings/rename";
 import {
     requestedRecordingView,
@@ -319,9 +323,6 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
     return NextResponse.json({ filename });
 });
 
-// Bounds how long a slow storage backend holds the Organization tree lock.
-const DELETE_FILES_UNDER_LOCK_MS = 10_000;
-
 function storageDeleteFailed(id: string, storageError: unknown): AppError {
     console.error(
         `Failed to delete storage files for recording ${id}:`,
@@ -424,6 +425,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                 .select({
                     deletedAt: recordings.deletedAt,
                     storagePath: recordings.storagePath,
+                    storageFilename: recordings.storageFilename,
                 })
                 .from(recordings)
                 .where(
@@ -435,15 +437,22 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // A concurrent DELETE already tombstoned and committed; nothing
             // for us to do. Return false so we don't emit a duplicate event.
             if (!locked || locked.deletedAt) return false;
+            const audioPaths = await recordingAudioPathsInTx(tx, {
+                ...locked,
+                id,
+                userId,
+            });
             // Under the recording lock, so no writer recreates a file before
             // the tombstone commits; a throw here rolls everything back.
             try {
-                await deleteRecordingStorageArtifacts(
-                    storage,
-                    locked.storagePath,
-                    "all",
-                    AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS),
-                );
+                const signal = AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS);
+                for (const audioPath of audioPaths)
+                    await deleteRecordingStorageArtifacts(
+                        storage,
+                        audioPath,
+                        "all",
+                        signal,
+                    );
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);
             }

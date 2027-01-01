@@ -1,5 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db } from "@/db";
+import { recordingAudioPathsInTx } from "@/db/queries/recording-storage";
+import {
+    forgetStorageDeletions,
+    queueStorageDeletionInTx,
+    UNCERTAIN_WRITE_MARGIN_MS,
+} from "@/db/queries/storage-deletions";
 import { asyncJobs, recordings } from "@/db/schema";
 import {
     audioExtension,
@@ -8,12 +15,16 @@ import {
 import {
     copyExistingRecordingFiles,
     deleteOldRecordingFiles,
-    sidecarKey,
+    recordingFileKeys,
 } from "@/lib/recordings/storage-files";
+import { STORAGE_RECONCILIATION_TIMEOUT_MS } from "@/lib/recordings/storage-reconciliation-job";
+import { awaitStorageOperation } from "@/lib/storage/abortable";
 import { createPlainStorage } from "@/lib/storage/factory";
 import type { StorageProvider } from "@/lib/storage/types";
 
 const MAX_FILENAME_CANDIDATES = 1_000;
+/** Bounds how long slow storage keeps the recording locked while its files are looked up. */
+const CHECK_FILES_UNDER_LOCK_MS = 10_000;
 const STORAGE_FILENAME_UNIQUE =
     "recordings_user_id_storage_filename_stem_unique";
 
@@ -88,15 +99,9 @@ async function storageKeyExists(
     storage: StorageProvider,
     audioPath: string,
 ): Promise<boolean> {
-    const results = await Promise.all([
-        storage.exists(audioPath),
-        storage.exists(sidecarKey(audioPath, "transcript")),
-        storage.exists(sidecarKey(audioPath, "summary")),
-        storage.exists(sidecarKey(audioPath, "transcript", "plaud")),
-        storage.exists(sidecarKey(audioPath, "summary", "plaud")),
-        storage.exists(sidecarKey(audioPath, "transcript", "riffado")),
-        storage.exists(sidecarKey(audioPath, "summary", "riffado")),
-    ]);
+    const results = await Promise.all(
+        recordingFileKeys(audioPath).map((key) => storage.exists(key)),
+    );
     return results.some(Boolean);
 }
 
@@ -172,9 +177,99 @@ async function reserveStorageFilename(
     );
 }
 
+/** Where one attempt keeps its copies: never shared, as two attempts may move one recording. */
+function newMoveKey(state: RecordingStorageState): string {
+    return `${state.userId}/.renaming/${state.id}-${randomUUID()}.${audioExtension(state.storagePath)}`;
+}
+
+/**
+ * Remove what an unfinished move left at the name reserved for this recording, before another name
+ * is reserved and this one is free for others.
+ */
+async function clearReservedName(
+    storage: StorageProvider,
+    state: RecordingStorageState,
+): Promise<void> {
+    await db.transaction(async (tx) => {
+        const [latest] = await tx
+            .select({
+                storagePath: recordings.storagePath,
+                storageFilename: recordings.storageFilename,
+            })
+            .from(recordings)
+            .where(
+                and(
+                    eq(recordings.id, state.id),
+                    eq(recordings.userId, state.userId),
+                    isNull(recordings.deletedAt),
+                ),
+            )
+            .for("update");
+        if (
+            latest?.storagePath !== state.storagePath ||
+            latest.storageFilename !== state.storageFilename
+        )
+            return;
+        const paths = await recordingAudioPathsInTx(tx, state);
+        const originals = new Set(recordingFileKeys(state.storagePath));
+        await deleteOldRecordingFiles(
+            storage,
+            paths
+                .slice(1)
+                .flatMap(recordingFileKeys)
+                .filter((key) => !originals.has(key)),
+            state.id,
+        );
+    });
+}
+
+/**
+ * Remove files moved to their new name by a transaction that failed, unless it was committed all
+ * the same. The name is this recording's only as long as its row holds it.
+ */
+async function undoMoves(
+    storage: StorageProvider,
+    state: RecordingStorageState,
+    storageFilename: string,
+    movedKeys: string[],
+): Promise<void> {
+    const newPath = `${state.userId}/${storageFilename}`;
+    await db.transaction(async (tx) => {
+        const [latest] = await tx
+            .select({
+                storagePath: recordings.storagePath,
+                storageFilename: recordings.storageFilename,
+            })
+            .from(recordings)
+            .where(
+                and(
+                    eq(recordings.id, state.id),
+                    eq(recordings.userId, state.userId),
+                    isNull(recordings.deletedAt),
+                ),
+            )
+            .for("update");
+        if (
+            latest?.storageFilename !== storageFilename ||
+            latest.storagePath === newPath
+        )
+            return;
+        const originals = new Set(recordingFileKeys(latest.storagePath));
+        await deleteOldRecordingFiles(
+            storage,
+            movedKeys.filter((key) => !originals.has(key)),
+            state.id,
+        );
+    });
+}
+
 /**
  * Move a recording's audio and existing sidecars to its canonical title-based
- * key, then atomically make that key authoritative in PostgreSQL.
+ * key and make that key authoritative in PostgreSQL. The files are copied to a
+ * place of their own first and get the new name under the recording's lock, so
+ * a copy that finishes late touches nothing in use. Deferred, with the files
+ * left where they were, when the recording is being cut or its files changed
+ * or were removed during the copy.
  */
 export async function reconcileRecordingStorage(
     state: RecordingStorageState,
@@ -183,6 +278,9 @@ export async function reconcileRecordingStorage(
         storagePath: recordings.storagePath,
         storageFilename: recordings.storageFilename,
         cutAt: recordings.cutAt,
+        fileMd5: recordings.fileMd5,
+        downloadedAt: recordings.downloadedAt,
+        audioReapedAt: recordings.audioReapedAt,
     };
     const recordingCondition = and(
         eq(recordings.id, state.id),
@@ -216,6 +314,14 @@ export async function reconcileRecordingStorage(
     if (cut) return deferred();
 
     const storage = createPlainStorage();
+    const reserveNewName = async () => {
+        if (
+            state.storageFilename &&
+            state.storagePath !== `${state.userId}/${state.storageFilename}`
+        )
+            await clearReservedName(storage, state);
+        return reserveStorageFilename(state, storage, current.cutAt);
+    };
     const storageFilename =
         state.storageFilename &&
         storageFilenameMatchesTitle(
@@ -224,7 +330,7 @@ export async function reconcileRecordingStorage(
             audioExtension(state.storagePath),
         )
             ? state.storageFilename
-            : await reserveStorageFilename(state, storage, current.cutAt);
+            : await reserveNewName();
     const expectedStoragePath = `${state.userId}/${storageFilename}`;
     if (expectedStoragePath === state.storagePath) {
         return {
@@ -247,77 +353,137 @@ export async function reconcileRecordingStorage(
               )
               .limit(1)
         : [];
-    const copiedSources = state.storagePath
-        ? await copyExistingRecordingFiles(
-              storage,
-              state.storagePath,
-              expectedStoragePath,
-          )
-        : [];
 
-    const result = await db.transaction(async (tx) => {
-        const [latest] = await tx
-            .select(currentColumns)
-            .from(recordings)
-            .where(recordingCondition)
-            .for("update");
-        if (
-            !latest ||
-            latest.storagePath !== state.storagePath ||
-            latest.cutAt?.getTime() !== current.cutAt?.getTime() ||
-            latest.storageFilename !== storageFilename
-        )
-            return deferred(latest);
-        const [activeCut] = await tx
-            .select({ id: asyncJobs.id })
-            .from(asyncJobs)
-            .where(cutCondition)
-            .limit(1);
-        if (activeCut) return deferred(latest);
-
-        const [relocated] = await tx
-            .update(recordings)
-            .set({
-                storagePath: expectedStoragePath,
-                // Copied before the lock: maybe from before a conversion.
-                audioEncryption: null,
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    recordingCondition,
-                    eq(recordings.storagePath, state.storagePath),
-                    eq(recordings.storageFilename, storageFilename),
-                ),
-            )
-            .returning({ storagePath: recordings.storagePath });
-        if (!relocated) return deferred(latest);
+    // Nothing to move: lost, or on a volume that is not mounted now.
+    if (
+        state.storagePath &&
+        !current.audioReapedAt &&
+        !(await storage.exists(state.storagePath))
+    )
         return {
-            changed: true,
-            storagePath: relocated.storagePath,
+            changed: false,
+            storagePath: state.storagePath,
             storageFilename,
         };
-    });
-    if (!result.changed && result.storagePath !== expectedStoragePath) {
-        const oldStem = sidecarKey(state.storagePath, "transcript").slice(
-            0,
-            -".transcript.md".length,
-        );
-        const newStem = sidecarKey(expectedStoragePath, "transcript").slice(
-            0,
-            -".transcript.md".length,
-        );
+
+    const copyPath = newMoveKey(state);
+    const copyKeys = recordingFileKeys(copyPath);
+    const oldKeys = recordingFileKeys(state.storagePath);
+    const newKeys = recordingFileKeys(expectedStoragePath);
+    const movedKeys: string[] = [];
+    let copied: string[] = [];
+    let result: RecordingStorageReconciliation;
+    try {
+        if (state.storagePath) {
+            const dispatchDeadline = new Date(
+                Date.now() + STORAGE_RECONCILIATION_TIMEOUT_MS,
+            );
+            await db.transaction(async (tx) => {
+                for (const storageKey of copyKeys)
+                    await queueStorageDeletionInTx(tx, {
+                        ownerId: state.userId,
+                        storageKey,
+                        reason: "rename-copy",
+                        dispatchDeadline,
+                        notBefore: new Date(
+                            dispatchDeadline.getTime() +
+                                UNCERTAIN_WRITE_MARGIN_MS,
+                        ),
+                    });
+            });
+            copied = await copyExistingRecordingFiles(
+                storage,
+                state.storagePath,
+                copyPath,
+            );
+            // Not under the lock: it can take seconds.
+            for (const key of copied)
+                await storage.flushFile?.(copyKeys[oldKeys.indexOf(key)]);
+        }
+        result = await db.transaction(async (tx) => {
+            const [latest] = await tx
+                .select(currentColumns)
+                .from(recordings)
+                .where(recordingCondition)
+                .for("update");
+            if (
+                !latest ||
+                latest.storagePath !== state.storagePath ||
+                latest.storageFilename !== storageFilename ||
+                latest.fileMd5 !== current.fileMd5 ||
+                latest.cutAt?.getTime() !== current.cutAt?.getTime() ||
+                latest.downloadedAt?.getTime() !==
+                    current.downloadedAt?.getTime() ||
+                latest.audioReapedAt?.getTime() !==
+                    current.audioReapedAt?.getTime()
+            )
+                return deferred(latest);
+            const [activeCut] = await tx
+                .select({ id: asyncJobs.id })
+                .from(asyncJobs)
+                .where(cutCondition)
+                .limit(1);
+            if (activeCut) return deferred(latest);
+            // The audio went missing after it was looked up.
+            if (
+                state.storagePath &&
+                !latest.audioReapedAt &&
+                !copied.includes(state.storagePath)
+            )
+                return deferred(latest);
+            // An erased file must not live on in its copy.
+            const present = await awaitStorageOperation(
+                AbortSignal.timeout(CHECK_FILES_UNDER_LOCK_MS),
+                () => Promise.all(copied.map((key) => storage.exists(key))),
+            );
+            if (!present.every(Boolean)) return deferred(latest);
+
+            for (const key of copied) {
+                if (!storage.moveFile)
+                    throw new Error("The storage cannot move an object");
+                const index = oldKeys.indexOf(key);
+                movedKeys.push(newKeys[index]);
+                await storage.moveFile(copyKeys[index], newKeys[index]);
+            }
+            await forgetStorageDeletions(tx, state.userId, copyKeys);
+            await tx
+                .update(recordings)
+                .set({
+                    storagePath: expectedStoragePath,
+                    // Copied before the lock: maybe from before a conversion.
+                    audioEncryption: null,
+                    updatedAt: new Date(),
+                })
+                .where(recordingCondition);
+            return {
+                changed: true,
+                storagePath: expectedStoragePath,
+                storageFilename,
+            };
+        });
+    } catch (error) {
+        try {
+            // They stay queued: a copy that timed out may still appear.
+            await deleteOldRecordingFiles(storage, copyKeys, state.id);
+            if (movedKeys.length > 0)
+                await undoMoves(storage, state, storageFilename, movedKeys);
+        } catch (cleanupError) {
+            console.error(
+                `Failed to remove the copied files of recording ${state.id}:`,
+                cleanupError,
+            );
+        }
+        throw error;
+    }
+    if (!result.changed) {
+        if (await deleteOldRecordingFiles(storage, copyKeys, state.id))
+            await forgetStorageDeletions(db, state.userId, copyKeys);
+    } else if (!shared) {
         await deleteOldRecordingFiles(
             storage,
-            copiedSources.map((key) =>
-                key === state.storagePath
-                    ? expectedStoragePath
-                    : `${newStem}${key.slice(oldStem.length)}`,
-            ),
+            copied.filter((key) => !newKeys.includes(key)),
             state.id,
         );
-    } else if (result.changed && !shared) {
-        await deleteOldRecordingFiles(storage, copiedSources, state.id);
     }
     return result;
 }

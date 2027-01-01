@@ -90,9 +90,9 @@ describe("reapRecording", () => {
                 _ownerUserId: string,
                 _governor: unknown,
                 _at: Date,
-                removeFile: () => Promise<void>,
+                removeFile: (storagePath: string) => Promise<void>,
             ) => {
-                await removeFile();
+                await removeFile("user-1/Board meeting.mp3");
                 return true;
             },
         );

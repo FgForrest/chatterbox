@@ -248,7 +248,7 @@ function isRefusedByDatabase(error: unknown): boolean {
     );
 }
 
-/** Delete the audio of a new recording that got no row. Never throws. */
+/** Delete audio that was stored but is not used by its recording. Never throws. */
 async function discardUnusedAudio(
     storage: StorageProvider,
     recordingId: string,
@@ -629,9 +629,13 @@ async function processRecording(
                             !overwrites && locked?.storagePath !== storageKey,
                     };
                 }
+                // Its files may have been renamed during the download.
+                const storagePath = overwrites
+                    ? locked.storagePath
+                    : storageKey;
                 if (overwrites) {
                     await storage.uploadFile(
-                        storageKey,
+                        storagePath,
                         audioBuffer,
                         contentType,
                     );
@@ -670,6 +674,7 @@ async function processRecording(
                     .update(recordings)
                     .set({
                         ...recordingData,
+                        storagePath,
                         ...(isV4 && {
                             duration,
                             endTime: end,
@@ -716,17 +721,8 @@ async function processRecording(
             });
 
             if (!update.updated) {
-                // Best-effort cleanup of the orphaned blob, when one was
-                // written beside the recording's audio.
-                try {
-                    if (update.discardStagedAudio)
-                        await storage.deleteFile(storageKey);
-                } catch (cleanupError) {
-                    console.error(
-                        `Failed to clean up orphaned storage object ${storageKey} after concurrent delete:`,
-                        cleanupError,
-                    );
-                }
+                if (update.discardStagedAudio)
+                    await discardUnusedAudio(storage, recordingId, storageKey);
                 return { status: "skipped" };
             }
 

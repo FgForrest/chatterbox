@@ -114,8 +114,25 @@ export const storageReconciliationJobHandler: JobHandler<StorageReconciliationJo
             if (result.deferred)
                 throw new JobDeferredError(
                     5000,
-                    "Recording cutting is still running",
+                    "The recording's files are being changed",
                 );
+            const [renamed] = await db
+                .select({ title: chatterItems.title })
+                .from(chatterItems)
+                .where(
+                    and(
+                        eq(chatterItems.id, recording.id),
+                        eq(chatterItems.userId, userId),
+                        isNull(chatterItems.deletedAt),
+                    ),
+                )
+                .limit(1);
+            // A rename meanwhile could not queue its own job beside this one.
+            if (
+                renamed &&
+                decryptText(renamed.title) !== decryptText(recording.filename)
+            )
+                throw new JobDeferredError(5000, "The recording was renamed");
             await rewriteExistingRecordingSidecars(userId, recording.id);
             return { reconciled: result.changed };
         },

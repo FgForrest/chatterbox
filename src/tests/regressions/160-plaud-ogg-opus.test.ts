@@ -269,7 +269,7 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
             );
         });
 
-        function stubUpdateTransaction() {
+        function stubUpdateTransaction(storagePath: string) {
             const setPayloads: Array<{ storagePath?: string }> = [];
             (db.transaction as Mock).mockImplementation(
                 async (cb: (tx: unknown) => Promise<boolean>) => {
@@ -278,7 +278,9 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
                             for: vi.fn().mockReturnValue({
                                 limit: vi
                                     .fn()
-                                    .mockResolvedValue([{ deletedAt: null }]),
+                                    .mockResolvedValue([
+                                        { deletedAt: null, storagePath },
+                                    ]),
                             }),
                         }),
                     };
@@ -336,7 +338,7 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
                 ],
                 [],
             ]);
-            const { setPayloads } = stubUpdateTransaction();
+            const { setPayloads } = stubUpdateTransaction(oldPath);
 
             const result = await syncRecordingsForUser(mockUserId);
 
@@ -374,7 +376,7 @@ describe("issue #160 — Plaud .mp3 that is actually Ogg/Opus", () => {
                 [{ id: "other-rec" }],
                 [],
             ]);
-            const { setPayloads } = stubUpdateTransaction();
+            const { setPayloads } = stubUpdateTransaction(sharedPath);
 
             const result = await syncRecordingsForUser(mockUserId);
 
