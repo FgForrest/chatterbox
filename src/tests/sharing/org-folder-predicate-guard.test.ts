@@ -102,6 +102,14 @@ const ALLOWED: Record<string, string> = {
         "Restored person invitations require mapped private-folder ownership.",
     "lib/sharing/person-shares.ts":
         "Receiver filing and visible private folder aliases follow invitation membership.",
+    "lib/recordings/care.ts":
+        "Care of a person's own recordings names their own placements only, withheld ones apart; sharing is read with the publication predicate.",
+    "lib/folders/private-folder-use.ts":
+        "Subfolders of the caller's own private folders, to tell whether one is unused; the caller has checked whose they are.",
+    "lib/recordings/change-proposals.ts":
+        "Proposed filing is checked in the caller's Private tree, in folders shared with nobody; the Organization's tree is checked by organization-filing.ts.",
+    "lib/recordings/organization-filing.ts":
+        "The caller's own placements in the Organization's tree, withheld ones included; folder access is checked by the filing functions.",
     "lib/mail/detail.ts":
         "Owners see their own placement ids; other viewers use the common viewer-aware withheld filter.",
     "lib/mail/addresses.ts":

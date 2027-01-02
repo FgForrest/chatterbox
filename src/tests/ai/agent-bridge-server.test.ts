@@ -1,5 +1,13 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+    access,
+    chmod,
+    mkdir,
+    mkdtemp,
+    readdir,
+    rm,
+    writeFile,
+} from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -44,6 +52,7 @@ function waitForOutput(read: () => string, needle: string): Promise<void> {
 
 describe("agent-bridge server CLI failures", () => {
     let directory = "";
+    let temp = "";
     let server: ChildProcessWithoutNullStreams;
     let baseUrl = "";
     let stdout = "";
@@ -55,10 +64,48 @@ describe("agent-bridge server CLI failures", () => {
         await writeFile(
             fakeCodex,
             `#!/usr/bin/env node
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 let prompt = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => { prompt += chunk; });
 process.stdin.on("end", () => {
+    if (prompt.includes("PICTURE_CASE")) {
+        const args = process.argv.slice(2);
+        const files = args.flatMap((arg, index) => arg === "--image" ? [args[index + 1]] : []);
+        const seen = JSON.stringify({
+            files: files.map((path) => ({
+                path,
+                mode: (statSync(path).mode & 0o777).toString(8),
+                base64: readFileSync(path).toString("base64"),
+            })),
+            stdin: prompt,
+        });
+        const out = args.indexOf("--output-last-message");
+        if (out !== -1) {
+            writeFileSync(args[out + 1], seen);
+        } else {
+            console.log(JSON.stringify({ type: "system" }));
+            console.log(JSON.stringify({ type: "result", result: seen }));
+        }
+        return;
+    }
+    if (prompt.includes("SYSTEM_CASE")) {
+        const args = process.argv.slice(2);
+        const claude = args.indexOf("--system-prompt-file");
+        const codex = args.find((arg) => arg.startsWith("model_instructions_file="));
+        const path = claude !== -1 ? args[claude + 1] : codex && JSON.parse(codex.slice(codex.indexOf("=") + 1));
+        const seen = JSON.stringify({
+            stdin: prompt,
+            path: path ?? null,
+            system: path ? readFileSync(path, "utf8") : null,
+            mode: path ? (statSync(path).mode & 0o777).toString(8) : null,
+            inArgv: args.some((arg) => arg.includes("Write minutes")),
+        });
+        const out = args.indexOf("--output-last-message");
+        if (out !== -1) writeFileSync(args[out + 1], seen);
+        else console.log(JSON.stringify({ type: "result", result: seen }));
+        return;
+    }
     if (prompt.includes("RATE_CASE")) {
         console.log(JSON.stringify({
             type: "turn.failed",
@@ -109,6 +156,10 @@ process.stdin.on("end", () => {
 
         const port = await unusedPort();
         baseUrl = `http://127.0.0.1:${port}`;
+        temp = join(directory, "tmp");
+        await mkdir(join(temp, `agent-bridge-${port}-left`), {
+            recursive: true,
+        });
         server = spawn(process.execPath, [resolve("agent-bridge/server.mjs")], {
             cwd: directory,
             env: {
@@ -127,6 +178,7 @@ process.stdin.on("end", () => {
                 DATABASE_URL: "postgres://example.com/db",
                 RIFFADO_MCP_TOKEN: "example-stale-run-token",
                 PORT: String(port),
+                TMPDIR: temp,
             },
             stdio: ["pipe", "pipe", "pipe"],
         });
@@ -217,6 +269,129 @@ process.stdin.on("end", () => {
 
         expect(response.status).toBe(403);
         expect(body.error.message).toContain("account access was denied");
+    });
+
+    const png = Buffer.from("89504e470d0a1a0a49454e44", "hex").toString(
+        "base64",
+    );
+    const pictureRequest = (
+        model: string,
+        url: string,
+        text = "PICTURE_CASE",
+    ) =>
+        fetch(`${baseUrl}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                model,
+                messages: [
+                    {
+                        role: "user",
+                        content: [
+                            { type: "text", text },
+                            { type: "image_url", image_url: { url } },
+                        ],
+                    },
+                ],
+            }),
+        });
+
+    it("announces that it passes images on", async () => {
+        const health = await fetch(`${baseUrl}/health`);
+        expect(await health.json()).toMatchObject({ ok: true, images: true });
+    });
+
+    it("hands Codex a picture as a private file that is gone afterwards", async () => {
+        const response = await pictureRequest(
+            "gpt-6-luna",
+            `data:image/png;base64,${png}`,
+        );
+        expect(response.status).toBe(200);
+        const { files, stdin } = JSON.parse(
+            (await response.json()).choices[0].message.content,
+        );
+        expect(stdin).toBe("PICTURE_CASE\n[Image #1]");
+        expect(files).toMatchObject([{ mode: "600", base64: png }]);
+        await expect(access(files[0].path)).rejects.toThrow();
+        expect(stdout).toContain("pictures=1");
+        expect(stdout).not.toContain("PICTURE_CASE");
+    });
+
+    it("hands Claude a picture on stdin", async () => {
+        const response = await pictureRequest(
+            "claude-sonnet-5",
+            `data:image/png;base64,${png}`,
+        );
+        expect(response.status).toBe(200);
+        const { files, stdin } = JSON.parse(
+            (await response.json()).choices[0].message.content,
+        );
+        expect(files).toEqual([]);
+        expect(JSON.parse(stdin).message.content[1].source.data).toBe(png);
+    });
+
+    it("leaves no request files behind, not even after a restart or a failure", async () => {
+        const failed = await pictureRequest(
+            "gpt-6-luna",
+            `data:image/png;base64,${png}`,
+            "RATE_CASE",
+        );
+        expect(failed.status).toBe(429);
+        expect(await readdir(temp)).toEqual([]);
+    });
+
+    const systemRequest = async (
+        model: string,
+        messages: { role: string; content: string }[],
+    ) => {
+        const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${TOKEN}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ model, messages }),
+        });
+        expect(response.status).toBe(200);
+        return JSON.parse((await response.json()).choices[0].message.content);
+    };
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("gives %s the system message as its system prompt, in a private file", async (model) => {
+        const seen = await systemRequest(model, [
+            { role: "system", content: "Write minutes." },
+            { role: "user", content: "SYSTEM_CASE" },
+        ]);
+        expect(seen).toMatchObject({
+            stdin: "SYSTEM_CASE",
+            system: "Write minutes.",
+            mode: "600",
+            inArgv: false,
+        });
+        await expect(access(seen.path)).rejects.toThrow();
+    });
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("leaves %s its own system prompt without a system message", async (model) => {
+        const seen = await systemRequest(model, [
+            { role: "user", content: "SYSTEM_CASE" },
+        ]);
+        expect(seen).toMatchObject({ stdin: "SYSTEM_CASE", path: null });
+    });
+
+    it("refuses a picture by address", async () => {
+        const response = await pictureRequest(
+            "claude-sonnet-5",
+            "http://app.test/a.png",
+        );
+        expect(response.status).toBe(400);
     });
 
     it.each([

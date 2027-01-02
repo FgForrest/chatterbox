@@ -40,7 +40,7 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 ./agent-bridge/smoke.sh
 ```
 
-This checks both CLIs run, both are authenticated *against a subscription*, `/health` answers, each backend completes a real round trip returning the JSON shape Chatterbox parses, and those round trips left no session files behind (see [Hardening](#hardening-no-tools-no-persistence)). It fails with the CLI's own error rather than a 502 three layers up.
+This checks both CLIs run, both are authenticated *against a subscription*, `/health` answers, each backend completes a real round trip returning the JSON shape Chatterbox parses, each sees an attached picture, and those round trips left no session files behind (see [Hardening](#hardening-no-tools-no-persistence)). It fails with the CLI's own error rather than a 502 three layers up.
 
 **6. Add the provider in Chatterbox** — Settings → AI Providers → Add, pick **Claude Code** or **Codex**. Base URL and model prefill; paste `BRIDGE_TOKEN` into the API Key field and tick *Use for AI enhancements*.
 
@@ -84,6 +84,10 @@ Add a service to the deployment's compose (or its override file) referencing the
       BRIDGE_TOKEN: ${BRIDGE_TOKEN:?set BRIDGE_TOKEN in .env}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       BRIDGE_MAX_CONCURRENCY: "1"
+      # Only for a model on your own server, see "Your own model server".
+      BRIDGE_PRIVATE_MODELS: ${BRIDGE_PRIVATE_MODELS:-}
+      BRIDGE_PRIVATE_BASE_URL: ${BRIDGE_PRIVATE_BASE_URL:-}
+      BRIDGE_PRIVATE_API_KEY: ${BRIDGE_PRIVATE_API_KEY:-}
     volumes:
       - agent_creds:/home/node
     healthcheck:
@@ -215,7 +219,7 @@ The bridge only turns a prompt into text, so it runs both CLIs with no tools and
 
 The stand-in logs in with an API key, so what only loads for a subscription login (claude.ai connectors, ChatGPT apps, hosted tools) could not be observed; those are switched off by the flags above but were not seen being switched off.
 
-**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. Run `smoke.sh` after every CLI upgrade.
+**Upgrading the CLIs.** A flag the installed version does not know fails every request, and Codex's `--disable` refuses a feature name it does not recognise (`Unknown feature flag: ...`). That is deliberate: a renamed feature fails loudly instead of quietly handing the shell back. A `-c` key it no longer knows is silently ignored, so `smoke.sh` checks the two that matter most by their effect: the system message reaches the model, and naming a skill in a transcript loads nothing. Run `smoke.sh` after every CLI upgrade.
 
 ### Purging session data from before this fix (optional)
 
@@ -285,13 +289,28 @@ Chatterbox's Learn reads a transcript and proposes speaker names, corrections an
 
 | | Claude Code | Codex |
 |---|---|---|
-| Tools | `--tools` and `--allowedTools` list exactly `mcp__riffado__<tool>`; nothing built in | the one server via `-c mcp_servers.riffado.url=…`; the shell and every other feature stay disabled |
+| Tools | `--tools` and `--allowedTools` list exactly `mcp__riffado__<tool>`; nothing built in | the one server via `-c mcp_servers.riffado.url=…`, with only the requested tools of that server (`enabled_tools`); Codex adds its own helpers for listing and reading MCP resources; the shell and every other feature stay disabled |
 | Server | `--strict-mcp-config --mcp-config <0600 file>` with one HTTP server | `--ignore-user-config` keeps any other out |
 | Token | `Authorization: Bearer ${RIFFADO_MCP_TOKEN}` in the file, expanded by the CLI from its environment | `-c mcp_servers.riffado.bearer_token_env_var="RIFFADO_MCP_TOKEN"` |
 
 The token is in the child's environment only: never in argv or a file, redacted from error text, never logged. It names one Learn run, expires, and works only while that run is running. The temp files go when the request ends. Verified with Claude Code 2.1.284 and Codex 0.155.1 (Spike 0.1, and a round trip through this bridge to a probe MCP server).
 
 The bridge must reach Chatterbox at that URL: on the compose network, `BRIDGE_LEARN_MCP_URL=http://app:3000/api/mcp/learn`. Set `LEARN_MCP_URL` to the same value on the app, and `LEARN_BRIDGE_URL` to this bridge's base URL as the provider names it (`http://agent-bridge:8787/v1`): Chatterbox sends a run's token only to a Claude Code or Codex provider whose base URL is exactly that, never to an endpoint merely named like one.
+
+## Pictures
+
+A user message may carry up to 20 pictures as `image_url` parts with a `data:` URL (JPEG, PNG or WebP in base64). Chatterbox sends meeting screenshots this way when **The model reads images** is on for the provider. A picture by address, of another type or in another role is refused with 400: the bridge never fetches anything a request names. So is a cut-off file, because both CLIs replace a picture they cannot read with a note to the model and still report success. When the vendor refuses a picture, Claude Code asks again without it; the bridge notices and answers 400, and Chatterbox then makes the summary without pictures. What still goes unnoticed: a complete file with damage inside, and a picture Codex leaves out, for example because its model takes text only.
+
+| | Claude Code | Codex |
+|---|---|---|
+| How | on stdin, `--input-format stream-json` with `--output-format stream-json --verbose`; each picture stands where the request has it | a `0600` file in the request's private temp directory, `--image <file>`; the prompt names it `[Image #1]`, which is also how Codex labels it |
+| Afterwards | nothing on disk | the directory is deleted when the request ends, before the container stops, and on start if the bridge was killed |
+
+The hardening flags are the same as for a request without pictures. Codex's `view_image` tool stays off, so the model still cannot open a file.
+
+**A bridge built before this dropped pictures silently.** So `GET /health` now answers `"images": true`, and Chatterbox sends pictures to a **Claude Code** or **Codex** provider only when it does. Until you rebuild the image, summaries get the times of the screenshots only, and the app logs a warning. A **Custom** provider pointing at the bridge is not asked; rebuild the bridge before you turn the switch on there.
+
+Verified with Claude Code 2.1.337 and 2.1.358 and Codex 0.174.0 and 0.180.0: against a local stand-in for the vendor API, both pictures reached the model request, Claude Code was offered no tool, and no file held the prompt afterwards. Claude Code recompresses a large picture itself (a 1.7 MB JPEG went out as 0.4 MB); seven of them, 12 MB together, all arrived. With the newer two and real models (`claude-haiku-5-5`, `claude-sonnet-5-6`, `gpt-6-luna`), all six captioned pictures behind a 20 kB prompt were matched to their numbers in every one of five runs.
 
 ## Configuration
 
@@ -302,8 +321,12 @@ The bridge must reach Chatterbox at that URL: on the compose network, `BRIDGE_LE
 | `CLAUDE_CODE_OAUTH_TOKEN` | — | From `claude setup-token`. Optional if you logged in interactively. |
 | `BRIDGE_MAX_CONCURRENCY` | `1` | Each request spawns a model session drawing on the same rolling window as your interactive coding. |
 | `BRIDGE_TIMEOUT_MS` | `300000` (compose: `900000`) | Per request. The child is SIGKILLed on expiry, and when the caller goes away. Learn with tools needs several minutes on a long recording. |
-| `BRIDGE_MAX_BODY_BYTES` | `20000000` | Transcripts are large; this is the ceiling. |
+| `BRIDGE_MAX_BODY_BYTES` | `20000000` | Transcripts are large, and a summary's screenshots take up to 16 MB in base64; this is the ceiling. |
 | `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS` | — | Extra flags, space-separated, applied verbatim after the bridge's own. |
+| `BRIDGE_PRIVATE_MODELS` | — | Comma-separated model ids of your own server, run through Codex. See [Your own model server](#your-own-model-server). |
+| `BRIDGE_PRIVATE_BASE_URL` | — | That server's address ending in `/v1`. Required with `BRIDGE_PRIVATE_MODELS`. |
+| `BRIDGE_PRIVATE_API_KEY` | — | Its bearer token, when it asks for one. Stays in the bridge process; the CLI never sees it. |
+| `BRIDGE_PRIVATE_CONTEXT_TOKENS` | `131072` | The models' context window. |
 | `CLAUDE_BIN` / `CODEX_BIN` | `claude` / `codex` | Override to test a different build. |
 
 ### The extra-args escape hatch
@@ -329,6 +352,7 @@ One sidecar serves both CLIs; the `model` field picks the backend.
 | `claude…` (e.g. `claude-sonnet-5`, `claude-haiku-4-5-20251001`) | Claude Code CLI |
 | `codex…`, `gpt-…` (any GPT model id, e.g. `gpt-6.2-sol`) | Codex CLI |
 | exactly `claude` or `codex` | that CLI, with **no `--model`** — the account's own default |
+| an id listed in `BRIDGE_PRIVATE_MODELS` | Codex CLI, on your own server |
 | anything else | **400** |
 
 Every valid id starting with `gpt-` routes to Codex and passes through to the CLI unchanged, so the usable set tracks whatever the installed CLI supports rather than a list this bridge has to keep current. Ids outside the `claude…`, `codex…`, and `gpt-…` families, such as `llama3` or `mistral-large`, return 400.
@@ -360,9 +384,28 @@ The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT account
 
 Any routed id other than a bare backend id passes through to the CLI unchanged.
 
+## Your own model server
+
+A model on your own hardware can run Learn with Chatterbox's tools, so nothing leaves your network. Name it in `.env`, check that the service passes the `BRIDGE_PRIVATE_*` variables on, and rebuild the bridge (`docker compose --profile agent-bridge up -d --build agent-bridge`; an image built before this feature ignores them):
+
+```sh
+BRIDGE_PRIVATE_MODELS=my-model
+BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
+```
+
+The name must not start with `claude`, `codex` or `gpt-`; the bridge refuses to start with one that does, so that a lost setting can never send a transcript to a hosted model of the same name.
+
+In Chatterbox add a **Codex** provider with the bridge's URL and `BRIDGE_TOKEN`, and `my-model` as its model. Summaries, titles and topics need no bridge: a **Custom** provider pointing straight at the server does the same work.
+
+The server must offer the Responses API with function calling and JSON Schema output. Codex groups MCP tools in a `namespace` and sends the answer's schema with every step; vLLM 0.22 understood neither, so its model saw no usable tool and made up ids. `responses-adapter.mjs` sits between the two on loopback for the length of one run: it passes the tools on as plain functions, turns calls back into Codex's form, and asks for the schema in a last step without tools. It answers only under a random path given to that one CLI, and refuses a call to a tool the request did not name. The hardening flags stay the same.
+
+**Check the results before you rely on them.** The adapter makes the lookups work, not the model good at using them. In a trial with a 26B mixture-of-experts model on real meetings, it made dozens of lookups and still found almost none of the name corrections a large hosted model had found.
+
 ## Things worth knowing
 
-**These are coding agents, not completion endpoints.** Claude Code carries a system prompt tuned for tool use. Chatterbox's summary prompt demands bare JSON, and an agent sometimes prefaces it with a sentence. The bridge compensates: `extractJson` pulls a JSON payload out of a fenced block or surrounding prose, which Chatterbox's own fence-stripping (anchored to the very start and end of the string) cannot do. Anything not recognisably JSON passes through untouched, so plain-text callers like title generation are unaffected.
+**Chatterbox's system prompt replaces the CLI's own.** Each CLI brings a long system prompt for coding, and every request pays for it. The bridge writes the request's system messages to a `0600` file in the request's temp dir and passes it as Claude Code's `--system-prompt-file` or Codex's `model_instructions_file`. For Codex it also turns off the sandbox, environment, collaboration-mode and skills texts, and the bundled skills, which a transcript could otherwise call up by saying `$openai-docs`. A request without a system message keeps the CLI's own prompt. Measured on a two-sentence prompt, input tokens per call went from 2,983 to 750 with `claude-sonnet-5-6` and from 10,753 to 4,055 with `gpt-6.2-sol`; most of what Codex still sends is its built-in tool description. The saving is a fixed amount per call, so it matters most for titles and topics and least for long transcripts.
+
+**These are coding agents, not completion endpoints.** Chatterbox's summary prompt demands bare JSON, and an agent sometimes prefaces it with a sentence. The bridge compensates: `extractJson` pulls a JSON payload out of a fenced block or surrounding prose, which Chatterbox's own fence-stripping (anchored to the very start and end of the string) cannot do. Anything not recognisably JSON passes through untouched, so plain-text callers like title generation are unaffected.
 
 **`temperature` and `max_tokens` are dropped.** Chatterbox sends them; neither CLI exposes them. Summaries come out at whatever the agent's own defaults are.
 
@@ -401,6 +444,7 @@ That is a real trade, not a free win -- N concurrent agent sessions draw on the 
 | `429 … usage limit` | The CLI account has reached a usage or rate limit. The response carries `Retry-After` when the CLI supplied a usable delay. |
 | `502 … exited with code 1: … unknown/unexpected argument` | A flag in `CLAUDE_EXTRA_ARGS` / `CODEX_EXTRA_ARGS`, or one of the built-in [hardening flags](#hardening-no-tools-no-persistence), isn't in the installed version. Check with `docker compose exec agent-bridge claude --help`; pin a version the hardening was verified against. |
 | `502 … Unknown feature flag: <name>` | The installed Codex no longer knows a feature the bridge disables. Pin a verified version, then check `codex features list` for what the feature became before changing `lib.mjs`. |
+| `smoke.sh`: `did not take the system prompt as sent` | The installed CLI ignores a setting the bridge relies on, or reports no token usage. Pin a verified version. |
 | `smoke.sh`: `the round trips wrote session files` | The running image predates the hardening, or a flag stopped working in the installed CLI. Rebuild the image. Files written before that stay where they are; removing them is optional (see [Purging](#purging-session-data-from-before-this-fix-optional)). |
 | `401` / `403` mentioning login or account access | Authentication or account access failed. Re-run the status commands under [Authentication](#authentication). |
 | `502 … produced output that is not the expected JSON envelope` | The Claude CLI's `--output-format json` envelope changed shape. Pin the version and check `parseClaudeEnvelope` in `lib.mjs`. |

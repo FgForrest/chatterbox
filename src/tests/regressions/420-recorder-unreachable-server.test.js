@@ -202,7 +202,10 @@ beforeEach(() => {
         dataUseAcknowledgedAt: "yes",
         serverUrl: auth.serverUrl,
         encryptedApiKey: { nonce: [1, 2, 3] },
-        serverDefaults: { encryptedRecordingProtocol: 1 },
+        serverDefaults: {
+            encryptedRecordingProtocol: 1,
+            fetchedAt: new Date().toISOString(),
+        },
     });
     removeEntry = vi.fn(async (id) => {
         if (!h.meta.has(id) && !h.chunks.has(id)) {

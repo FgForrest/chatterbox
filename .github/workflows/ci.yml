@@ -78,6 +78,14 @@ jobs:
         with:
           persist-credentials: false
 
+      # `next build` type-checks the tests too, but the image build sees only
+      # what `.dockerignore` lets through, and it runs after the merge. Taken
+      # before the install, so that files it generates cannot hide a missing one.
+      - name: Export the files the image build sees
+        run: |
+          printf 'FROM scratch\nCOPY . .\n' |
+            docker buildx build --file - --output "type=local,dest=$RUNNER_TEMP/image-context" .
+
       - name: Setup pnpm
         uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
@@ -94,6 +102,13 @@ jobs:
 
       - name: Run type check
         run: pnpm type-check
+
+      - name: Run type check on the files the image build sees
+        run: |
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/image-context/node_modules"
+          cp -r src/.source "$RUNNER_TEMP/image-context/src/.source"
+          cd "$RUNNER_TEMP/image-context"
+          node_modules/.bin/tsc --noEmit
 
   # Lists the known advisories against production dependencies on every run
   # without failing it: an advisory published today should not block

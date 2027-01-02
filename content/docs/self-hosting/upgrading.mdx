@@ -119,12 +119,31 @@ docker compose pull && docker compose up -d
 Do not start the previous image against the upgraded database. It can show
 settled proposals as pending and accepting one can apply an obsolete change.
 
+### Tables of the former hosted mode
+
+Releases after 2026.46 delete 11 tables and 9 columns of `users` that the former
+hosted mode used for billing, campaigns and the newsletter (migration 0181).
+Nothing has read or written them since 2026.45, and a self-hosted instance never
+used them, with two exceptions. `users.marketing_email_consent` may hold people's
+choice of the former **Product updates** switch, which had no effect there, and
+`install_script_hits` may hold download counts if your instance served the former
+`install.sh`. Any data in them is deleted for good.
+
+- **Take a `pg_dump` before you upgrade.** Release 2026.46 and older cannot run on
+  the upgraded database, so every rollback to them needs that dump. First finish
+  the steps the sections below describe for the new release (such as decrypting
+  audio), then stop the app, restore the dump and start the older image.
+- **Stop all app processes of the older release** before you start the new one.
+  They fail as soon as the columns are gone.
+
 ### Meeting screenshots
 
 Releases after 2026.45 receive screenshots taken with the Meeting Recorder
-extension 0.12.0 or later. There is nothing to turn on and no new setting. The extension
-reads what the server supports once a day and when the browser starts, so the
-camera can appear up to a day after the upgrade.
+extension 0.12.0 or later. There is nothing to turn on and no new setting.
+Extension 0.12.1 and later notices the upgrade when you open the extension or a
+meeting. Extension 0.12.0 asks once a day and when the browser starts, so restart
+the browser if the camera is missing. The camera appears from the next recording
+on.
 
 - When you upgrade from a release older than 2026.45, stop all app processes
   before you start the new version. The older version does not know screenshots
@@ -135,6 +154,119 @@ camera can appear up to a day after the upgrade.
   screenshots; the default text does.
 - Once the server has received a screenshot, roll back only to 2026.45 or later,
   which can store, back up and delete screenshots.
+
+### Screenshots in summaries
+
+Releases after 2026.46 can send meeting screenshots to the model that writes the
+summary. Nothing is sent until someone turns on **The model reads images** for a
+provider in **Settings → Providers**. Until then, the model is only told when
+each screenshot was taken. Existing summaries do not change and are not marked as
+outdated. The migration (0178) adds one column, `api_credentials.reads_images`,
+which is off for every existing provider.
+
+If you use Claude Code or Codex, rebuild the bridge from this release so that it
+passes screenshots on; there is no new setting:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+Until then everything works as before, and these providers get only the times of
+the screenshots.
+
+### Shorter prompts through the agent bridge
+
+Releases after 2026.46 stop sending Claude Code's and Codex's own coding prompts
+with every request, which saves the same few thousand input tokens each time. There
+is no new setting. If you use the bridge, rebuild it from this release; until then it
+works as before:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+### Almanac proposals over MCP
+
+Releases after 2026.46 change who an AI client connected over
+[MCP](mcp#proposing-changes) can propose Almanac changes for. There is no new
+setting, permission or migration.
+
+- Every person whose client carries `knowledge:curate` now has the four
+  Almanac tools (what needs tidying, proposing, the list of proposals, and
+  deciding them), for
+  their own Almanac. Before, only curators saw them. To keep the
+  tools from a client, take `knowledge:curate` out of its scope. The
+  Organization's Almanac still needs `org.curate`.
+- **`knowledge:curate` now also lets the client apply a proposal**, deletions and
+  merges in the Organization's Almanac included, when it states that the person
+  explicitly agreed. Until now only a person could, in the app. Chatterbox
+  [cannot check the consent](mcp#deciding-through-the-client). If you do not want
+  that, take the permission out of the client's scope, or have people block
+  `decide_almanac_changes` in their client.
+- A client reads the tool list when it connects, so people may have to
+  reconnect it.
+- An Organization proposal is seen and decided only by the curator whose client
+  sent it. One still open at the upgrade disappears for the other curators, so
+  decide them before you upgrade.
+
+### Recordings over MCP
+
+Releases after 2026.46 add the MCP permission `recordings:organize`. With it, an
+AI client can [look over a person's own recordings and propose how to file and
+name them, arrange the private folders, name the speakers and share recordings into the Organization's folders](mcp#looking-after-recordings). The person confirms each change in
+Chatterbox or in the conversation with the client, which then applies it
+([deciding through the client](mcp#deciding-through-the-client)).
+Nobody has it until you add it: create the role on the MCP resource client,
+assign it to people, and let the client carry it. With a client scope for each
+permission, create one of this name too. Without the role nothing changes.
+The proposals live in the new table `recording_change_proposals` (migration 0176),
+empty until someone uses it.
+
+### Encrypted recording audio
+
+Releases after 2026.46 encrypt recording audio in storage: new audio when it is
+written, and **audio stored earlier in the background after the first start**.
+Nothing has to be set. Before you upgrade:
+
+- **Back up the audio storage.** The conversion rewrites every stored recording.
+  It checks each encrypted copy before it replaces the original.
+- **Back up `ENCRYPTION_KEY` apart from the data.** Without it, no encrypted audio
+  can be recovered.
+- **Leave free space for the largest recording.** The encrypted copy exists beside
+  the original for a moment.
+- **To convert nothing, set `AUDIO_ENCRYPTION=new` before the first start.** Only new
+  audio is encrypted then. You can switch to `all` later.
+- **Upgrade in two steps if several app processes share one storage.** Run release
+  2026.45 or later in all of them first. An older process would serve an encrypted
+  file as broken audio.
+- **Do not roll back below 2026.45** once encrypted audio has been stored, which
+  under `all` is minutes after the first start. Older releases cannot play it, put unreadable audio into backups and delete an uploaded video
+  whose conversion failed. If you must roll back, first let running conversions and
+  recorder uploads finish, and make no backups until you upgrade again. Audio
+  already stored plays again then. What 2026.45 or 2026.46 writes over a converted
+  recording stays unencrypted until you run
+  [`audio-encryption.js encrypt`](../reference/encryption-at-rest#audio). To roll back
+  below 2026.45 with playable audio, first set `AUDIO_ENCRYPTION=off`, run
+  `docker compose up -d`, let recorder uploads and video conversions finish, and run
+  `audio-encryption.js decrypt` until it ends without an error.
+
+The conversion goes on after a restart. It pauses while a backup is being made or a
+person's files are being renamed; if a restart interrupted a backup, the pause can
+take up to three and a half hours. Lines starting with `[audio-encryption]` in the
+log name the pause, and at the end say how many recordings were
+converted, how many had a missing or unreadable file, and how many failed. None of
+those is changed; they are tried again every few hours and at the next start. The migration (0177) adds one empty column,
+`recordings.audio_encryption`. In a bucket with versioning the unencrypted versions
+stay until a [lifecycle rule](storage-s3#encryption-at-the-storage-layer) removes
+them. Backups of the storage folder made earlier also hold unencrypted audio.
+
+`AUDIO_ENCRYPTION=off` keeps new audio unencrypted. It does not decrypt files that
+are already encrypted; [the command](../reference/encryption-at-rest#audio) does. With a `docker-compose.yml` from an earlier release, setting
+it in `.env` is not enough: add `AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}` under
+`environment:` of the `app` service. The `[storage]` line in the startup log says
+what applies. See [Encryption at rest](../reference/encryption-at-rest).
 
 ## Backing up before an upgrade
 

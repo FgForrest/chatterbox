@@ -84,6 +84,10 @@ vi.mock("@/lib/learn/hold", () => ({
 vi.mock("@/lib/learn/summary-refresh", () => ({
     summaryRefreshDue: vi.fn().mockResolvedValue(null),
 }));
+vi.mock("@/lib/summary/summary-screenshots", () => ({
+    listSummaryScreenshots: vi.fn(async () => []),
+    readSummaryPictures: vi.fn(async () => []),
+}));
 vi.mock("@/lib/summary/replacement", () => ({
     mayAutomaticallyReplaceSummary: vi.fn().mockResolvedValue(true),
 }));

@@ -6,9 +6,11 @@ import {
     eq,
     exists,
     getTableColumns,
+    gt,
     inArray,
     isNotNull,
     lt,
+    or,
     sql,
 } from "drizzle-orm";
 import { db } from "@/db";
@@ -132,6 +134,32 @@ function usableCaptureKey(capture: CaptureKeyRow, now: Date) {
         : null;
 }
 
+/** Whether an unfinished capture can still be uploaded; see the condition below. */
+export function isRecoverableCapture(capture: CaptureKeyRow) {
+    return (
+        usableCaptureKey(capture, new Date()) !== null ||
+        (capture.offlineKid !== null &&
+            (capture.status === "active" || capture.status === "expired"))
+    );
+}
+
+/**
+ * Unfinished captures that can still be uploaded. A sealed one can be at any
+ * age, because its key is derived again; an older protocol's key expires.
+ */
+export function recoverableCaptureCondition() {
+    return or(
+        and(
+            eq(recordingCaptureKeys.status, "active"),
+            gt(recordingCaptureKeys.expiresAt, new Date()),
+        ),
+        and(
+            isNotNull(recordingCaptureKeys.offlineKid),
+            inArray(recordingCaptureKeys.status, ["active", "expired"]),
+        ),
+    );
+}
+
 async function bindOpenSealedSession(
     executor: Pick<typeof db, "select" | "update">,
     capture: CaptureKeyRow,
@@ -211,6 +239,7 @@ async function openRecordingSession(
             ? await meetingViewer(input.userId)
             : undefined;
     return db.transaction(async (tx) => {
+        await lockRecorderCredential(tx, input, "complete");
         const [capture] = await tx
             .insert(recordingCaptureKeys)
             .values({

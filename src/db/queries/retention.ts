@@ -1,5 +1,6 @@
 import {
     and,
+    desc,
     eq,
     exists,
     isNotNull,
@@ -21,6 +22,7 @@ import {
     lockScreenshotOwner,
     releaseRecordingScreenshotsInTx,
 } from "@/db/queries/recording-screenshots";
+import { recordingAudioPathsInTx } from "@/db/queries/recording-storage";
 import { resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     aiEnhancements,
@@ -38,6 +40,7 @@ import {
     pruneUnsupportedFactsInTx,
 } from "@/lib/knowledge/fact-evidence";
 import { bumpScopeInTx } from "@/lib/knowledge/scope-generation";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import { deleteItemTaskVectorsInTx } from "@/lib/tasks/mentions";
 import { dropTasksWithoutSummaryInTx } from "@/lib/tasks/store";
 
@@ -338,7 +341,9 @@ export async function dueOnWithdrawal(
  * Stamping a marker on a recording that never had a transcript would be a
  * lie, and worse, it would permanently suppress auto-transcribe for it.
  *
- * Returns null when the policy selects nothing.
+ * `localDue` matches those of them with something to remove here, undefined
+ * when only Plaud originals are selected. Returns null when the policy selects
+ * nothing.
  */
 function reapCandidateWhere(
     policy: RetentionPolicy,
@@ -493,17 +498,22 @@ function reapCandidateWhere(
 
     // The Organization's recordings are other people's; they are selected
     // by being shared, above.
-    return and(
-        policy.isOrg ? undefined : eq(recordings.userId, policy.userId),
-        isNull(recordings.deletedAt),
-        lt(chatterItems.occurredAt, retentionCutoff(Math.min(...periods), now)),
-        or(
-            ...ungoverned,
-            governedKinds.length > 0
-                ? and(governed, or(...governedKinds))
-                : undefined,
+    const localDue =
+        governedKinds.length > 0
+            ? and(governed, or(...governedKinds))
+            : undefined;
+    return {
+        where: and(
+            policy.isOrg ? undefined : eq(recordings.userId, policy.userId),
+            isNull(recordings.deletedAt),
+            lt(
+                chatterItems.occurredAt,
+                retentionCutoff(Math.min(...periods), now),
+            ),
+            or(...ungoverned, localDue),
         ),
-    );
+        localDue,
+    };
 }
 
 /**
@@ -516,27 +526,34 @@ export async function listReapCandidates(
     limit: number,
     orgUserId?: string | null,
 ): Promise<ReapCandidate[]> {
-    const where = reapCandidateWhere(policy, now.getTime(), orgUserId);
-    if (where === null) return [];
+    const due = reapCandidateWhere(policy, now.getTime(), orgUserId);
+    if (due === null) return [];
 
-    return db
-        .select({
-            id: recordings.id,
-            userId: recordings.userId,
-            storagePath: recordings.storagePath,
-            startTime: chatterItems.occurredAt,
-            deviceSn: recordings.deviceSn,
-            downloadedAt: recordings.downloadedAt,
-            isTrash: recordings.isTrash,
-            audioReapedAt: recordings.audioReapedAt,
-            transcriptReapedAt: chatterItems.contentReapedAt,
-            summaryReapedAt: chatterItems.summaryReapedAt,
-        })
-        .from(recordings)
-        .innerJoin(chatterItems, recordingItemJoin)
-        .where(where)
-        .orderBy(chatterItems.occurredAt)
-        .limit(limit);
+    return (
+        db
+            .select({
+                id: recordings.id,
+                userId: recordings.userId,
+                storagePath: recordings.storagePath,
+                startTime: chatterItems.occurredAt,
+                deviceSn: recordings.deviceSn,
+                downloadedAt: recordings.downloadedAt,
+                isTrash: recordings.isTrash,
+                audioReapedAt: recordings.audioReapedAt,
+                transcriptReapedAt: chatterItems.contentReapedAt,
+                summaryReapedAt: chatterItems.summaryReapedAt,
+            })
+            .from(recordings)
+            .innerJoin(chatterItems, recordingItemJoin)
+            .where(due.where)
+            // Plaud originals last: one Plaud keeps refusing to delete comes back
+            // every time, and must not take the place of what can be removed here.
+            .orderBy(
+                ...(due.localDue ? [desc(due.localDue)] : []),
+                chatterItems.occurredAt,
+            )
+            .limit(limit)
+    );
 }
 
 /**
@@ -552,7 +569,7 @@ export interface RetentionGovernor {
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /**
- * Lock the recording, as sharing and withdrawing do, and say whether the
+ * Lock the recording, as sharing and withdrawing do, and return it if the
  * governor still governs it: a share or a withdrawal that landed after the
  * sweep chose it wins, and the policy that chose it leaves it alone.
  */
@@ -561,13 +578,20 @@ async function lockGovernedInTx(
     recordingId: string,
     governor: RetentionGovernor,
     at: Date,
-): Promise<boolean> {
-    await tx
-        .select({ id: recordings.id })
+): Promise<Parameters<typeof recordingAudioPathsInTx>[1] | null> {
+    const [locked] = await tx
+        .select({
+            id: recordings.id,
+            userId: recordings.userId,
+            storagePath: recordings.storagePath,
+            storageFilename: recordings.storageFilename,
+        })
         .from(recordings)
         .where(eq(recordings.id, recordingId))
         .for("update");
-    return stillGovernedInTx(tx, recordingId, governor, at);
+    return locked && (await stillGovernedInTx(tx, recordingId, governor, at))
+        ? locked
+        : null;
 }
 
 async function stillGovernedInTx(
@@ -641,21 +665,22 @@ export async function reapScreenshotsForRecording(
 
 /**
  * Delete a recording's audio file with `removeFile`, and mark it reaped, if
- * the governor still governs the recording: under its lock, which sharing
- * and withdrawing wait for, so neither lands between the check and the
- * deletion. Returns whether the audio was reaped.
+ * the governor still governs the recording: under its lock, which sharing,
+ * withdrawing and a move of its files wait for, so none lands between the
+ * check and the deletion. Returns whether the audio was reaped.
  */
 export async function reapAudioForRecording(
     recordingId: string,
     ownerUserId: string,
     governor: RetentionGovernor,
     at: Date,
-    removeFile: () => Promise<void>,
+    removeFile: (storagePath: string) => Promise<void>,
 ): Promise<boolean> {
     return db.transaction(async (tx) => {
-        if (!(await lockGovernedInTx(tx, recordingId, governor, at)))
-            return false;
-        await removeFile();
+        const locked = await lockGovernedInTx(tx, recordingId, governor, at);
+        if (!locked) return false;
+        for (const path of await recordingAudioPathsInTx(tx, locked))
+            await removeFile(path);
         await resolveTrimInTx(tx, {
             userId: ownerUserId,
             recordingId,
@@ -716,6 +741,9 @@ export async function deleteTranscriptsForRecording(
             ownerUserId,
         });
         await purgeItemLearnSeenSourcesInTx(tx, ownerUserId, recordingId);
+        await forgetRecordingInProposalsInTx(tx, ownerUserId, recordingId, {
+            deleted: false,
+        });
         await pruneUnsupportedFactsInTx(tx, knowledge.factIds);
         await markItemReapedInTx(tx, recordingId, ownerUserId, {
             contentReapedAt: at,
@@ -846,14 +874,14 @@ export async function countReapCandidates(
     now = Date.now(),
     orgUserId?: string | null,
 ): Promise<number> {
-    const where = reapCandidateWhere(policy, now, orgUserId);
-    if (where === null) return 0;
+    const due = reapCandidateWhere(policy, now, orgUserId);
+    if (due === null) return 0;
 
     const [row] = await db
         .select({ count: sql<number>`count(*)::int` })
         .from(recordings)
         .innerJoin(chatterItems, recordingItemJoin)
-        .where(where);
+        .where(due.where);
 
     return row?.count ?? 0;
 }

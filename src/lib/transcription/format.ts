@@ -11,6 +11,22 @@ import {
     turnsFromLabelledSegments,
 } from "@/lib/transcription/turns";
 
+/**
+ * Asks a Whisper-style server for speaker labels when its model id does not
+ * say so itself: `large-v3-turbo+diarize` is sent as `large-v3-turbo`.
+ */
+const DIARIZE_SUFFIX = "+diarize";
+
+/**
+ * WhisperX pads its labels (`SPEAKER_00`), while speaker links use plain
+ * numbers, and it leaves out the label of a segment it cannot place.
+ */
+function speakerLabel(label: string | null | undefined): string {
+    if (!label) return "";
+    const numbered = /^speaker_(\d+)$/i.exec(label);
+    return numbered ? `speaker_${Number(numbered[1])}` : label;
+}
+
 export type ResponseFormat = "diarized_json" | "json" | "verbose_json";
 
 export function getResponseFormat(model: string): ResponseFormat {
@@ -35,7 +51,10 @@ export function parseTranscriptionResponse(
 ): ParsedTranscription {
     if (responseFormat === "diarized_json") {
         const diarized = transcription as TranscriptionDiarized;
-        const segments = diarized.segments ?? [];
+        const segments = (diarized.segments ?? []).map((seg) => ({
+            ...seg,
+            speaker: speakerLabel(seg.speaker),
+        }));
         const turns = turnsFromLabelledSegments(
             segments.map((seg) => ({
                 speaker: seg.speaker,
@@ -122,7 +141,9 @@ export function buildTranscriptionParams(args: {
     const { file, model, responseFormat, language } = args;
     return {
         file,
-        model,
+        model: model.endsWith(DIARIZE_SUFFIX)
+            ? model.slice(0, -DIARIZE_SUFFIX.length)
+            : model,
         response_format: responseFormat,
         ...(responseFormat === "diarized_json"
             ? { chunking_strategy: "auto" as const }

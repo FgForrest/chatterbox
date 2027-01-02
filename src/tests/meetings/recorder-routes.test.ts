@@ -11,6 +11,10 @@ const mocks = vi.hoisted(() => ({
     clientIp: vi.fn(),
 }));
 vi.mock("@/lib/auth-server", () => ({ requireApiSession: vi.fn() }));
+vi.mock("@/db", () => ({ db: {} }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    claimInstallation: vi.fn(async () => {}),
+}));
 vi.mock("@/db/queries/recorder-rooms", () => ({
     removeRecorderPresence: vi.fn(),
 }));

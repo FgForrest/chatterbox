@@ -19,6 +19,7 @@ import {
     lockScreenshotOwner,
     releaseRecordingScreenshotsInTx,
 } from "@/db/queries/recording-screenshots";
+import { recordingAudioPathsInTx } from "@/db/queries/recording-storage";
 import {
     aiEnhancements,
     asyncJobs,
@@ -39,7 +40,6 @@ import { decryptText, encryptText } from "@/lib/encryption/fields";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
 import { notifyLibraryChanged } from "@/lib/events/personal";
-import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import { lockOrgTree } from "@/lib/folders/folders";
 import { localeFromAcceptLanguage } from "@/lib/i18n/config";
 import {
@@ -51,17 +51,16 @@ import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queu
 import { getOrgUserId } from "@/lib/org/config";
 import { notifyOrgChange } from "@/lib/org/events";
 import { loadPrivateItemProcessing } from "@/lib/pipeline/presentation";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import {
     demoRecordingContent,
     loadRecordingContent,
 } from "@/lib/recordings/content";
-import { deleteRecordingStorageArtifacts } from "@/lib/recordings/erase";
 import {
-    MAX_RECORDING_TITLE_LENGTH,
-    normalizeRecordingTitle,
-} from "@/lib/recordings/filename";
-import { reconcileRecordingStorage } from "@/lib/recordings/reconcile-storage";
-import { enqueueStorageReconciliationJob } from "@/lib/recordings/storage-reconciliation-job";
+    DELETE_FILES_UNDER_LOCK_MS,
+    deleteRecordingStorageArtifacts,
+} from "@/lib/recordings/erase";
+import { renameRecording, requireItemTitle } from "@/lib/recordings/rename";
 import {
     requestedRecordingView,
     requireRecordingView,
@@ -240,25 +239,7 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
         );
     }
 
-    const filename = normalizeRecordingTitle(
-        (body as { filename: string }).filename,
-    );
-    if (!filename) {
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            "Name cannot be empty",
-            400,
-            { field: "filename" },
-        );
-    }
-    if (filename.length > MAX_RECORDING_TITLE_LENGTH) {
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            `Name must be ${MAX_RECORDING_TITLE_LENGTH} characters or fewer`,
-            400,
-            { field: "filename", maxLength: MAX_RECORDING_TITLE_LENGTH },
-        );
-    }
+    const filename = requireItemTitle((body as { filename: string }).filename);
 
     // The owner renames it on the private view; while it is shared, a
     // curator of the Organization (or the organization account) on the
@@ -331,137 +312,16 @@ export const PATCH = apiHandler<IdContext>(async (request, context) => {
         return NextResponse.json({ filename });
     }
 
-    const [recording] = await db
-        .select({
-            id: recordings.id,
-            storagePath: recordings.storagePath,
-            storageFilename: recordings.storageFilename,
-        })
-        .from(recordings)
-        .where(
-            and(
-                eq(recordings.id, id),
-                eq(recordings.userId, userId),
-                isNull(recordings.deletedAt),
-            ),
-        )
-        .limit(1);
-
-    if (!recording) {
-        throw new AppError(
-            ErrorCode.RECORDING_NOT_FOUND,
-            "Recording not found",
-            404,
-        );
-    }
-    // Refused before any file is renamed, and again under the lock where
-    // the title is written.
-    const refusal = await contentWriterRefusal(undefined, {
+    await renameRecording({
         recordingId: id,
         ownerUserId: userId,
         actorUserId,
-        orgUserId,
         actsForOrganization: curates,
+        title: filename,
+        origin: readEventOrigin(request.headers),
     });
-    if (refusal) throw writerRefusalError(refusal);
-
-    let reconciled: Awaited<ReturnType<typeof reconcileRecordingStorage>>;
-    try {
-        reconciled = await reconcileRecordingStorage({
-            id: recording.id,
-            userId,
-            title: filename,
-            storagePath: recording.storagePath,
-            storageFilename: recording.storageFilename,
-        });
-    } catch (error) {
-        console.error(
-            `Failed to rename storage files for recording ${id}:`,
-            error,
-        );
-        throw new AppError(
-            ErrorCode.STORAGE_ERROR,
-            "Failed to rename recording files. Please retry.",
-            500,
-        );
-    }
-
-    let refused: ReturnType<typeof writerRefusalError> | null = null;
-    const updated = await db.transaction(async (tx) => {
-        // The lock sharing takes, so a share that committed meanwhile is
-        // seen below.
-        await tx
-            .select({ id: recordings.id })
-            .from(recordings)
-            .where(and(eq(recordings.id, id), eq(recordings.userId, userId)))
-            .for("update");
-        const shared = await contentWriterRefusal(tx, {
-            recordingId: id,
-            ownerUserId: userId,
-            actorUserId,
-            orgUserId,
-            actsForOrganization: curates,
-        });
-        if (shared) {
-            refused = writerRefusalError(shared);
-            return undefined;
-        }
-        const now = new Date();
-        const [row] = await tx
-            .update(recordings)
-            .set({ updatedAt: now })
-            .where(
-                and(
-                    eq(recordings.id, id),
-                    eq(recordings.userId, userId),
-                    eq(recordings.storagePath, reconciled.storagePath),
-                    eq(recordings.storageFilename, reconciled.storageFilename),
-                    isNull(recordings.deletedAt),
-                ),
-            )
-            .returning({ id: recordings.id });
-        if (!row) return undefined;
-        const title = encryptText(filename);
-        // A person chose this title; nothing generated replaces it.
-        await setItemTitle(tx, {
-            id,
-            userId,
-            title,
-            editedAt: now,
-            at: now,
-            touch: false,
-        });
-        return { id: row.id, filename: title };
-    });
-
-    if (refused) {
-        // Shared while the files were being renamed for the refused title:
-        // they follow the title the recording kept instead.
-        if (reconciled.changed) {
-            await enqueueStorageReconciliationJob({ userId, recordingId: id });
-        }
-        throw refused;
-    }
-    if (!updated) {
-        throw new AppError(
-            ErrorCode.RECORDING_NOT_FOUND,
-            "Recording not found",
-            404,
-        );
-    }
-
-    await refreshExistingRecordingSidecars(userId, id);
-
-    await emitEvent("recording.updated", userId, updated.id);
-    await notifyItemChanged(updated.id, readEventOrigin(request.headers));
-
-    return NextResponse.json({
-        filename: decryptText(updated.filename),
-    });
+    return NextResponse.json({ filename });
 });
-
-// Bounds how long a slow storage backend holds the Organization tree lock.
-const DELETE_FILES_UNDER_LOCK_MS = 10_000;
 
 function storageDeleteFailed(id: string, storageError: unknown): AppError {
     console.error(
@@ -550,6 +410,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             await lockItemTaskGraphInTx(tx, {
                 itemId: id,
                 ownerUserId: userId,
+                deletesTasks: true,
             });
 
             // Lock the parent recording row up front. Without this, a
@@ -564,6 +425,7 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
                 .select({
                     deletedAt: recordings.deletedAt,
                     storagePath: recordings.storagePath,
+                    storageFilename: recordings.storageFilename,
                 })
                 .from(recordings)
                 .where(
@@ -575,18 +437,29 @@ export const DELETE = apiHandler<IdContext>(async (request, context) => {
             // A concurrent DELETE already tombstoned and committed; nothing
             // for us to do. Return false so we don't emit a duplicate event.
             if (!locked || locked.deletedAt) return false;
+            const audioPaths = await recordingAudioPathsInTx(tx, {
+                ...locked,
+                id,
+                userId,
+            });
             // Under the recording lock, so no writer recreates a file before
             // the tombstone commits; a throw here rolls everything back.
             try {
-                await deleteRecordingStorageArtifacts(
-                    storage,
-                    locked.storagePath,
-                    "all",
-                    AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS),
-                );
+                const signal = AbortSignal.timeout(DELETE_FILES_UNDER_LOCK_MS);
+                for (const audioPath of audioPaths)
+                    await deleteRecordingStorageArtifacts(
+                        storage,
+                        audioPath,
+                        "all",
+                        signal,
+                    );
             } catch (storageError) {
                 throw storageDeleteFailed(id, storageError);
             }
+            // Before the changes proposed to tasks: deleting a person takes them in this order.
+            await forgetRecordingInProposalsInTx(tx, userId, id, {
+                deleted: true,
+            });
             // While the rows that say who receives it still exist.
             await notifyItemReceiversInTx(tx, userId, id);
             await releaseRecordingScreenshotsInTx(

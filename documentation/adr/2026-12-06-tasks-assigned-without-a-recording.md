@@ -1,14 +1,14 @@
 ---
 title: A task can be assigned to a colleague without a recording; tasks without an item are filed, recognized, merged and put on agendas like item tasks but stay visible only to their author and assignee
 date: 2026-12-06
-updated: 2026-12-07 10:40
-status: accepted
+updated: 2026-12-31 10:51
+status: superseded
 kind: feature
 issues: []
 prs: [501]
 areas: [src/lib/tasks, src/db/queries/task-visibility.ts, src/db/queries/task-list.ts, src/db/queries/tasks.ts, src/lib/mcp/tools/tasks.ts, src/lib/mcp/resolve.ts, src/components/tasks, src/lib/meetings, src/lib/folders, src/lib/knowledge/people.ts, src/db/schema.ts]
 supersedes: [2026-10-22-assignee-task-list, 2026-10-07-tasks-from-summaries]
-superseded-by: []
+superseded-by: [2026-12-31-agenda-points-outlive-private-tasks]
 relates: [2026-12-05-agenda-drafts-as-topic-blocks, 2026-10-19-processing-profiles-and-workflow]
 ---
 
@@ -24,6 +24,11 @@ be filed in the author's private folders or in Organization folders, and once fi
 in automatic recognition from later recordings and mail and in meeting agendas. They can be merged.
 None of this widens who sees them: every list, candidate set, agenda and model prompt filters them
 for the person it is shown to.
+
+**Superseded in part:** a point citing a deleted private task is no longer shown to everyone, and
+account deletion also clears points from the leaver's private recordings and mail; see
+[Agenda points outlive private tasks](2026-12-31-agenda-points-outlive-private-tasks.md). The rest
+of this record still holds.
 
 ## Why
 

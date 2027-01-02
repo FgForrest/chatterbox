@@ -1,11 +1,6 @@
+import { StorageObjectMissingError } from "@/lib/storage/errors";
 import type { StorageProvider } from "@/lib/storage/types";
 import { getAudioMimeType } from "@/lib/utils";
-
-interface StorageCopy {
-    source: string;
-    destination: string;
-    contentType: string;
-}
 
 /** Storage key for a document placed beside its recording audio. */
 export function sidecarKey(
@@ -27,66 +22,72 @@ function sidecarSourceSegment(source: string): string {
     return source.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "unknown";
 }
 
-/** Copy every present audio/sidecar file to a recording's new storage stem. */
+/** Every file a recording may have when its audio is stored at `audioPath`. */
+export function recordingFileKeys(audioPath: string): string[] {
+    return [
+        ...[undefined, "plaud", "riffado"].flatMap((source) =>
+            (["transcript", "summary"] as const).map((kind) =>
+                sidecarKey(audioPath, kind, source),
+            ),
+        ),
+        audioPath,
+    ];
+}
+
+/** Copy every present audio/sidecar file to another storage stem. Returns the keys copied. */
 export async function copyExistingRecordingFiles(
     storage: StorageProvider,
     oldAudioPath: string,
     newAudioPath: string,
 ): Promise<string[]> {
-    const sidecarCopies: StorageCopy[] = [
-        undefined,
-        "plaud",
-        "riffado",
-    ].flatMap((source) =>
-        (["transcript", "summary"] as const).map((kind) => ({
-            source: sidecarKey(oldAudioPath, kind, source),
-            destination: sidecarKey(newAudioPath, kind, source),
-            contentType: "text/markdown; charset=utf-8",
-        })),
-    );
-    const copies: StorageCopy[] = [
-        ...sidecarCopies,
-        {
-            source: oldAudioPath,
-            destination: newAudioPath,
-            contentType: getAudioMimeType(newAudioPath),
-        },
-    ];
-    const copiedSources: string[] = [];
+    const destinations = recordingFileKeys(newAudioPath);
+    const copied: string[] = [];
 
-    for (const copy of copies) {
-        if (!(await storage.exists(copy.source))) continue;
+    for (const [index, source] of recordingFileKeys(oldAudioPath).entries()) {
+        if (!(await storage.exists(source))) continue;
+        const destination = destinations[index];
         if (storage.copyFile) {
-            await storage.copyFile(copy.source, copy.destination);
+            await storage.copyFile(source, destination);
         } else {
-            const stream = await storage.downloadStream(copy.source);
+            const stream = await storage.downloadStream(source);
             await storage.uploadStream(
-                copy.destination,
+                destination,
                 stream,
-                copy.contentType,
+                source === oldAudioPath
+                    ? getAudioMimeType(newAudioPath)
+                    : "text/markdown; charset=utf-8",
             );
         }
-        copiedSources.push(copy.source);
+        copied.push(source);
     }
 
-    return copiedSources;
+    return copied;
 }
 
-/** Remove old keys after their replacements and database path are durable. */
+/**
+ * Remove files a recording no longer uses; one already gone counts as removed. Never throws, and
+ * returns whether all are gone.
+ */
 export async function deleteOldRecordingFiles(
     storage: StorageProvider,
     sourceKeys: readonly string[],
     recordingId: string,
-): Promise<void> {
+): Promise<boolean> {
+    let removed = true;
     const deletions = await Promise.allSettled(
         sourceKeys.map((key) => storage.deleteFile(key)),
     );
     for (const deletion of deletions) {
-        if (deletion.status === "rejected") {
+        if (
+            deletion.status === "rejected" &&
+            !(deletion.reason instanceof StorageObjectMissingError)
+        ) {
+            removed = false;
             console.error(
                 `Failed to remove an old storage file for recording ${recordingId}:`,
                 deletion.reason,
             );
         }
     }
+    return removed;
 }

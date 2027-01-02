@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { folderParticipantCondition } from "@/db/queries/folder-participants";
 import { notifyFolderReceiversInTx } from "@/db/queries/item-shares";
@@ -169,6 +169,15 @@ interface AccessibleFolder {
     folder: FolderRow;
     scope: FolderScope;
     ownerId: string;
+}
+
+/** The refusal of a caller's `guard` on a change that reaches the Organization's tree. */
+function guardedIsPrivate(): AppError {
+    return new AppError(
+        ErrorCode.INVALID_INPUT,
+        "Only for folders of the caller's private tree",
+        400,
+    );
 }
 
 /** Schedule the owner's folder-export projection after a placement change. */
@@ -965,6 +974,25 @@ export async function listFolderOrganization(
     };
 }
 
+/** The Organization's folders as the caller's tree shows them, without what is in them; none while the scope is off. */
+export async function listOrganizationFolders(
+    userId: string,
+): Promise<RecordingFolder[]> {
+    const orgUserId = await getOrgUserId();
+    if (!orgUserId || !isOrgScopeEnabled()) return [];
+    const [rows, isCurator] = await Promise.all([
+        db
+            .select(folderColumns)
+            .from(recordingFolders)
+            .where(eq(recordingFolders.userId, orgUserId)),
+        userCuratesOrganizationNow(userId),
+    ]);
+    return restrictedFolderNodes(
+        rows.map((row) => serializeFolder(row, "org")),
+        { userId, isCurator },
+    );
+}
+
 /**
  * The caller's Private tree only. For per-user consumers -- filesystem
  * exports, the backup archive -- that must never see Organization folders.
@@ -1090,6 +1118,8 @@ export async function createFolder(input: {
     canCurate?: boolean;
     /** The tab that asked for it. */
     origin?: string;
+    /** Take the folder of this name the parent has already, whatever its case. Private folders only. */
+    reuse?: boolean;
 }): Promise<RecordingFolder> {
     const name = normalizeName(input.name);
     const orgUserId = await getOrgUserId();
@@ -1103,6 +1133,7 @@ export async function createFolder(input: {
         throw new AppError(ErrorCode.NOT_FOUND, "Parent folder not found", 404);
     }
     assertWritable(parent);
+    if (input.reuse && parent.scope === "org") throw guardedIsPrivate();
     if (parent.scope === "org" && parent.folder.parentId === null) {
         assertOrganizationTreeManager([parent], input.canCurate === true);
     }
@@ -1116,6 +1147,7 @@ export async function createFolder(input: {
     const audience = input.restricted
         ? await validateRestrictedAudience(input.audienceUserIds ?? [])
         : [];
+    let reused = false;
     const created = await db.transaction(async (tx) => {
         if (parent.scope === "org") await lockOrgTree(tx);
         if (parent.scope === "personal")
@@ -1131,14 +1163,25 @@ export async function createFolder(input: {
         if (!current) throw folderNotFound();
         assertRestrictedFolderContainer(current);
         const siblings = await tx
-            .select({ sortOrder: recordingFolders.sortOrder })
+            .select(folderColumns)
             .from(recordingFolders)
             .where(
                 and(
                     eq(recordingFolders.userId, parent.ownerId),
                     eq(recordingFolders.parentId, parent.folder.id),
                 ),
+            )
+            .orderBy(asc(recordingFolders.createdAt), asc(recordingFolders.id));
+        if (input.reuse) {
+            const same = siblings.find(
+                (sibling) =>
+                    lookupHash(decryptText(sibling.name)) === lookupHash(name),
             );
+            if (same) {
+                reused = true;
+                return same;
+            }
+        }
         const sortOrder =
             siblings.reduce(
                 (highest, sibling) => Math.max(highest, sibling.sortOrder),
@@ -1174,6 +1217,7 @@ export async function createFolder(input: {
             );
         return created;
     });
+    if (reused) return serializeFolder(created, parent.scope);
     if (parent.scope === "org")
         await orgTreeChanged(input.restricted ? created.id : undefined, {
             structural: true,
@@ -1200,6 +1244,8 @@ export async function renameFolder(input: {
     version?: number;
     /** The tab that asked for it. */
     origin?: string;
+    /** Runs under the folder's lock before it changes: what it throws changes nothing. Private folders only. */
+    guard?: (tx: Tx) => Promise<void>;
 }): Promise<RecordingFolder> {
     const name = normalizeName(input.name);
     const orgUserId = await getOrgUserId();
@@ -1211,6 +1257,7 @@ export async function renameFolder(input: {
     );
     if (!target || target.folder.kind !== "custom") throw folderNotFound();
     assertWritable(target);
+    if (input.guard && target.scope === "org") throw guardedIsPrivate();
     assertOrganizationTreeManager([target], input.canCurate === true);
     if (
         input.version !== undefined &&
@@ -1219,23 +1266,40 @@ export async function renameFolder(input: {
         throw staleFolder();
     }
 
-    const [updated] = await db
-        .update(recordingFolders)
-        .set({
-            name: encryptText(name),
-            nameHash: lookupHash(name),
-            version: target.folder.version + 1,
-            updatedAt: new Date(),
-        })
-        .where(
-            and(
-                eq(recordingFolders.id, target.folder.id),
-                eq(recordingFolders.userId, target.ownerId),
-                eq(recordingFolders.version, target.folder.version),
-            ),
-        )
-        .returning(folderColumns);
-    if (!updated) throw staleFolder();
+    const rename = async (tx: Tx) => {
+        let { version } = target.folder;
+        if (input.guard) {
+            const [locked] = await tx
+                .select({ version: recordingFolders.version })
+                .from(recordingFolders)
+                .where(eq(recordingFolders.id, target.folder.id))
+                .for("update");
+            if (!locked) throw folderNotFound();
+            await input.guard(tx);
+            // The guard says whether it is still the folder that was meant.
+            version = locked.version;
+        }
+        const [row] = await tx
+            .update(recordingFolders)
+            .set({
+                name: encryptText(name),
+                nameHash: lookupHash(name),
+                version: version + 1,
+                updatedAt: new Date(),
+            })
+            .where(
+                and(
+                    eq(recordingFolders.id, target.folder.id),
+                    eq(recordingFolders.userId, target.ownerId),
+                    eq(recordingFolders.version, version),
+                ),
+            )
+            .returning(folderColumns);
+        if (!row) throw staleFolder();
+        return row;
+    };
+    // A guarded move of the same folder locks its row after the guard's.
+    const updated = await retryOnDeadlock(() => db.transaction(rename));
 
     if (target.scope === "org") {
         await orgTreeChanged(
@@ -1260,6 +1324,8 @@ export async function moveFolder(input: {
     version?: number;
     /** The tab that asked for it. */
     origin?: string;
+    /** Runs under the tree's lock before anything changes, again when the move is retried: what it throws changes nothing. Private folders only. */
+    guard?: (tx: Tx) => Promise<void>;
 }): Promise<RecordingFolder> {
     const orgUserId = await getOrgUserId();
     const canReadRestricted =
@@ -1391,6 +1457,11 @@ export async function moveFolder(input: {
                             );
                     }
 
+                    if (input.guard) {
+                        if (target.scope === "org") throw guardedIsPrivate();
+                        await input.guard(tx);
+                    }
+
                     const collator = new Intl.Collator(input.locale ?? "en");
                     const siblingIds = folders
                         .filter(
@@ -1492,7 +1563,13 @@ export async function deleteFolder(
     {
         canCurate = false,
         origin,
-    }: { canCurate?: boolean; origin?: string } = {},
+        guard,
+    }: {
+        canCurate?: boolean;
+        origin?: string;
+        /** Runs under the locks of the folder and its subfolders before anything changes: what it throws changes nothing. Private folders only. */
+        guard?: (tx: Tx) => Promise<void>;
+    } = {},
 ): Promise<void> {
     const orgUserId = await getOrgUserId();
     const canReadRestricted =
@@ -1507,6 +1584,7 @@ export async function deleteFolder(
     if (!preflight || preflight.folder.kind !== "custom")
         throw folderNotFound();
     assertWritable(preflight);
+    if (guard && preflight.scope === "org") throw guardedIsPrivate();
     assertOrganizationTreeManager([preflight], canCurate);
     const subtree = [
         ...subtreeIds(await listTreeFolders(db, preflight.ownerId), folderId),
@@ -1697,6 +1775,7 @@ export async function deleteFolder(
                 )
                 .orderBy(recordingFolders.id)
                 .for("update");
+            await guard?.(tx);
             await notifyRestrictedAudienceInTx(tx, deletedFolderIds);
             const receivers = await endFolderSharesInTx(
                 tx,
@@ -2004,6 +2083,8 @@ async function fileItemInOrganizationFolderInTx(
         canReadRestricted?: boolean;
         directFiling?: boolean;
         taskTargets?: TaskTargetChanges;
+        /** As for {@link addRecordingToFolder}. */
+        guard?: (tx: Tx) => Promise<void>;
     },
 ): Promise<
     | { placement: "refused"; problems: ShareGateProblem[] }
@@ -2011,6 +2092,8 @@ async function fileItemInOrganizationFolderInTx(
 > {
     await lockOrgTree(tx);
     await lockOrgPeople(tx);
+    // Publishing changes tasks, and a guard may take locks that come after theirs.
+    if (input.guard) await lockItemTaskGraphForFolderMutation(tx, input.itemId);
     await lockItemForFolderMutation(tx, input.itemId, input.ownerUserId);
     await lockPlacementProfilesInTx(
         tx,
@@ -2031,6 +2114,7 @@ async function fileItemInOrganizationFolderInTx(
         input.itemId,
         true,
     );
+    await input.guard?.(tx);
     if (folder.restrictedAt || folder.restrictingAt) {
         await tx
             .insert(restrictedFolderMembers)
@@ -2252,6 +2336,8 @@ export async function addRecordingToFolder(input: {
     folderId: string;
     /** The tab that asked for it. */
     origin?: string;
+    /** Runs last under the locks of the folder and the recording, before anything changes: what it throws changes nothing. */
+    guard?: (tx: Tx) => Promise<void>;
 }) {
     const target = await resolveFilingFolder(input.userId, input.folderId);
     if (!target) {
@@ -2289,6 +2375,7 @@ export async function addRecordingToFolder(input: {
                     canReadRestricted,
                     directFiling: true,
                     taskTargets,
+                    guard: input.guard,
                 });
                 if (result.placement === "refused") {
                     throw new AppError(
@@ -2315,6 +2402,7 @@ export async function addRecordingToFolder(input: {
             );
             // Deleted, or given away, since the check above.
             await requireOwnedRecording(tx, input.userId, input.recordingId);
+            await input.guard?.(tx);
             await tx
                 .insert(recordingFolderAssignments)
                 .values({
@@ -2898,6 +2986,8 @@ export async function moveRecordingBetweenFolders(input: {
     withdraw?: boolean;
     /** The tab that asked for it. */
     origin?: string;
+    /** As for {@link addRecordingToFolder}. */
+    guard?: (tx: Tx) => Promise<void>;
 }) {
     const canCurate = await userCuratesOrganizationNow(input.userId);
     const targets = await Promise.all([
@@ -2997,6 +3087,7 @@ export async function moveRecordingBetweenFolders(input: {
                     input.userId,
                     input.recordingId,
                 );
+            await input.guard?.(tx);
             const wasShared = organizationId
                 ? await isRecordingShared(input.recordingId, organizationId, tx)
                 : false;

@@ -43,7 +43,7 @@ export type MeetingDetail = Omit<
     recordingBy?: Detail["recordingBy"];
     points: OptionalFields<
         Detail["points"][number],
-        "updatedByUserId" | "groupKey"
+        "updatedByUserId" | "groupKey" | "inHiddenBlock"
     >[];
     tasks: OptionalFields<
         Detail["tasks"][number],

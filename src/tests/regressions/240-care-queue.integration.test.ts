@@ -83,7 +83,7 @@ import {
     shareRowsInTx,
 } from "@/lib/knowledge/share-provenance";
 import { undoShareAdditions } from "@/lib/knowledge/share-review";
-import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import { proposePhrase, seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
 import type { StorageProvider } from "@/lib/storage/types";
 import {
     createMigratedTestDatabase,
@@ -1682,6 +1682,8 @@ withDatabase("Care queue with Organization provenance", () => {
         }
         const { subject } = await conflict();
         expect(await careCount("curator")).toBe(2);
+        await proposePhrase("member", "mentors");
+        expect(await careCount("curator")).toBe(3);
         await db()
             .update(almanacShareEvents)
             .set({ reviewedAt: new Date(), reviewedByUserId: "curator" })
@@ -2099,6 +2101,15 @@ withDatabase("Care queue with Organization provenance", () => {
         expect(care.care?.shareRefs?.map((ref) => ref.id).sort()).toEqual(
             records.map((record) => record.id).sort(),
         );
+    });
+
+    it("opens for the Organization account, without what only a curator decides", async () => {
+        await proposePhrase("member", "mentors");
+        expect(await careCount("curator")).toBe(1);
+        expect(await careCount("org")).toBe(0);
+        // Without an identity provider that account is the curator.
+        mockEnv.AUTHZ_MODE = "local";
+        expect(await careCount("org")).toBe(1);
     });
 
     it("hides Care when no Organization account exists, even for a verified curator", async () => {

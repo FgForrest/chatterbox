@@ -121,6 +121,7 @@ services:
 
       # Encryption
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}
 
       # Storage (optional defaults)
       DEFAULT_STORAGE_TYPE: ${DEFAULT_STORAGE_TYPE:-local}
@@ -218,6 +219,11 @@ services:
       BRIDGE_LEARN_MCP_URL: ${LEARN_MCP_URL:-}
       CLAUDE_EXTRA_ARGS: ${CLAUDE_EXTRA_ARGS:-}
       CODEX_EXTRA_ARGS: ${CODEX_EXTRA_ARGS:-}
+      # Models of your own OpenAI-compatible server, run through Codex.
+      BRIDGE_PRIVATE_MODELS: ${BRIDGE_PRIVATE_MODELS:-}
+      BRIDGE_PRIVATE_BASE_URL: ${BRIDGE_PRIVATE_BASE_URL:-}
+      BRIDGE_PRIVATE_API_KEY: ${BRIDGE_PRIVATE_API_KEY:-}
+      BRIDGE_PRIVATE_CONTEXT_TOKENS: ${BRIDGE_PRIVATE_CONTEXT_TOKENS:-131072}
     volumes:
       # Both CLIs refresh their own OAuth tokens in place, so this has to
       # be writable and survive recreates. It holds ~/.claude and

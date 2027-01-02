@@ -110,6 +110,12 @@ vi.mock("@/lib/webhooks/emit", () => ({
     emitEvent: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/db/queries/storage-deletions", () => ({
+    forgetStorageDeletions: vi.fn(),
+    queueStorageDeletionInTx: vi.fn(),
+    UNCERTAIN_WRITE_MARGIN_MS: 1,
+}));
+
 vi.mock("@/lib/storage/factory", () => ({
     createMediaStorage: vi.fn(),
     createPlainStorage: vi.fn(),
@@ -137,6 +143,7 @@ import { emitEvent } from "@/lib/webhooks/emit";
 const storage = {
     exists: vi.fn().mockResolvedValue(false),
     copyFile: vi.fn().mockResolvedValue("copied"),
+    moveFile: vi.fn().mockResolvedValue(undefined),
     deleteFile: vi.fn().mockResolvedValue(undefined),
 };
 
@@ -367,17 +374,17 @@ describe("PATCH /api/recordings/[id]", () => {
         );
 
         expect(response.status).toBe(200);
-        expect(storage.copyFile).toHaveBeenCalledTimes(7);
-        expect(storage.copyFile).toHaveBeenCalledWith(
-            "user-1/legacy.mp3",
+        expect(storage.moveFile).toHaveBeenCalledTimes(7);
+        expect(storage.moveFile).toHaveBeenCalledWith(
+            expect.stringContaining("/.renaming/rec-1-"),
             "user-1/New_title.mp3",
         );
-        expect(storage.copyFile).toHaveBeenCalledWith(
-            "user-1/legacy.transcript.md",
+        expect(storage.moveFile).toHaveBeenCalledWith(
+            expect.stringContaining("/.renaming/rec-1-"),
             "user-1/New_title.transcript.md",
         );
-        expect(storage.copyFile).toHaveBeenCalledWith(
-            "user-1/legacy.summary.md",
+        expect(storage.moveFile).toHaveBeenCalledWith(
+            expect.stringContaining("/.renaming/rec-1-"),
             "user-1/New_title.summary.md",
         );
         expect(storage.deleteFile).toHaveBeenCalledTimes(7);

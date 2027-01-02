@@ -209,6 +209,7 @@ describe("recording artifact erasure", () => {
         expect(lockItemTaskGraphInTx).toHaveBeenCalledWith(tx, {
             itemId: "recording",
             ownerUserId: "u",
+            deletesTasks: true,
         });
         expect(deleteItemTaskDataInTx).toHaveBeenCalledWith(
             tx,

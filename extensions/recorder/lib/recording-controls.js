@@ -159,16 +159,7 @@ export async function mountRecordingControls(
         return shortcutControls?.shortcut ?? commands.find(command => command.name === "take-screenshot")?.shortcut ?? "";
     }
 
-    function renderShortcuts(settings) {
-        const supported = settings.serverDefaults?.screenshots === 1;
-        const showShortcuts = variant === "panel" || currentState.state === STATE.idle;
-        el("recording-shortcuts").hidden = !showShortcuts;
-        if (showShortcuts) {
-            const toggle = commands.find(command => command.name === "toggle-recording")?.shortcut || t("notSet");
-            el("recording-shortcut-text").textContent = supported
-                ? t("recordingShortcuts", [toggle, assignedScreenshotShortcut() || t("notSet")])
-                : t("recordingShortcut", toggle);
-        }
+    function labelCamera() {
         const shortcut = assignedScreenshotShortcut();
         labelIcon(camera, t("screenshotTake"), shortcut ? t("screenshotTakeWithShortcut", shortcut) : t("screenshotTake"));
         recordingStrip?.label();
@@ -177,7 +168,6 @@ export async function mountRecordingControls(
     function openShortcuts() {
         void chrome.tabs.create({ url: shortcutControls?.shortcutsUrl ?? "chrome://extensions/shortcuts" });
     }
-    el("change-recording-shortcuts").addEventListener("click", openShortcuts);
     el("screenshot-error-shortcuts").addEventListener("click", openShortcuts);
     el("screenshot-show-tab").addEventListener("click", async () => {
         try {
@@ -640,7 +630,6 @@ export async function mountRecordingControls(
             node.hidden = key !== name;
         }
         renderScreenshotStop(currentState, name);
-        if (name === "connect" || name === "unpaired") el("recording-shortcuts").hidden = true;
         if (name !== "idle") folderCombobox.close();
         if (name !== "recording" && (name !== "error" || !currentState.completionFolderRefused)) recordingFolder.close();
         if (name !== "recording" && stopError) stopError.hidden = true;
@@ -1028,7 +1017,7 @@ export async function mountRecordingControls(
             return;
         }
 
-        renderShortcuts(settings);
+        labelCamera();
         const waitingForUpload = isWaitingForUpload(state);
         if (waitingForUpload && !finalizationTimer) {
             finalizationTimer = setInterval(() => {
@@ -1314,10 +1303,9 @@ export async function mountRecordingControls(
     };
     chrome.storage.onChanged.addListener(settingsChanged);
     const refreshShortcuts = async () => {
-        const [available, settings] = await Promise.all([chrome.commands?.getAll().catch(() => []) ?? [], getSettings()]);
-        commands = available;
+        commands = await (chrome.commands?.getAll().catch(() => []) ?? []);
         shortcutControls = undefined;
-        if (settings.hasApiKey && settings.serverUrl) renderShortcuts(settings);
+        labelCamera();
     };
     window.addEventListener("focus", refreshShortcuts);
     const closeScreenshots = () => {

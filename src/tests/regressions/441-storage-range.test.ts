@@ -92,7 +92,7 @@ describe("local storage ranged reads", () => {
         "uploadFile",
         "uploadStream",
         "copyFile",
-    ] as const)("aborts an in-progress read when %s overwrites the inode", async (writer) => {
+    ] as const)("aborts an in-progress read when %s overwrites the object", async (writer) => {
         const original = Buffer.alloc(1024 * 1024, "a");
         const replacement = Buffer.alloc(original.length, "b");
         await storage.uploadFile(key, original, "audio/ogg");
@@ -131,7 +131,8 @@ describe("local storage ranged reads", () => {
                 name: "StorageObjectChangedError",
             });
             const after = await stat(path, { bigint: true });
-            expect(after.ino).toBe(before.ino);
+            // An upload renames a finished file over the target; a copy writes in place.
+            expect(after.ino === before.ino).toBe(writer === "copyFile");
             expect(Number(after.mode) & 0o777).toBe(0o600);
             expect((await storage.downloadFile(key)).equals(replacement)).toBe(
                 true,

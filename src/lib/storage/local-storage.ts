@@ -1,10 +1,15 @@
+import { randomUUID } from "node:crypto";
 import { type BigIntStats, createReadStream, createWriteStream } from "node:fs";
 import {
     access,
+    chmod,
     copyFile,
     mkdir,
     open,
+    readdir,
     readFile,
+    rename,
+    rm,
     stat,
     unlink,
     writeFile,
@@ -24,15 +29,54 @@ import type {
 } from "./types";
 
 const READ_CHUNK_SIZE = 64 * 1024;
+const UNFINISHED_WRITE =
+    /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/;
+
+async function flush(path: string): Promise<void> {
+    const handle = await open(path, "r");
+    try {
+        await handle.sync();
+    } finally {
+        await handle.close();
+    }
+}
+
+async function keepMode(from: string, to: string): Promise<void> {
+    const previous = await stat(from).catch(() => null);
+    // Best effort: some network mounts refuse chmod.
+    if (previous) await chmod(to, previous.mode & 0o7777).catch(() => {});
+}
 
 function versionOf(stats: BigIntStats): string {
     return `${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
 }
 
+/** A file system error names the file, and a recording's file carries its title: keep the code only. */
+function withoutPath(error: unknown): unknown {
+    const { code, syscall } = (error ?? {}) as NodeJS.ErrnoException;
+    if (!code || !syscall) return error;
+    return Object.assign(new Error(`${code} (${syscall})`), { code });
+}
+
+/** A name too long for the file system cannot exist: a sidecar's is longer than its audio's. */
+function isMissing(error: unknown): boolean {
+    const { code } = (error ?? {}) as NodeJS.ErrnoException;
+    return code === "ENOENT" || code === "ENAMETOOLONG";
+}
+
 function readError(error: unknown): unknown {
-    return (error as NodeJS.ErrnoException | null)?.code === "ENOENT"
-        ? new StorageObjectMissingError(error)
-        : error;
+    return isMissing(error)
+        ? new StorageObjectMissingError()
+        : withoutPath(error);
+}
+
+function failed(action: string, error: unknown): Error {
+    const cause = withoutPath(error);
+    const failure = new Error(
+        `Failed to ${action}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    const { code } = (cause ?? {}) as NodeJS.ErrnoException;
+    return code ? Object.assign(failure, { code }) : failure;
 }
 
 /**
@@ -86,6 +130,26 @@ export class LocalStorage implements StorageProvider {
         return resolvedPath;
     }
 
+    /**
+     * Writes beside the target and renames over it: overlapping writes of one
+     * key never mix, and a failed write leaves the previous object in place.
+     * An existing object keeps its file mode.
+     */
+    private async replaceFile(
+        filePath: string,
+        write: (temporary: string) => Promise<void>,
+    ): Promise<void> {
+        const temporary = join(dirname(filePath), `.${randomUUID()}.tmp`);
+        try {
+            await write(temporary);
+            await keepMode(filePath, temporary);
+            await rename(temporary, filePath);
+        } catch (error) {
+            await rm(temporary, { force: true }).catch(() => {});
+            throw error;
+        }
+    }
+
     async uploadFile(
         key: string,
         buffer: Buffer,
@@ -105,16 +169,19 @@ export class LocalStorage implements StorageProvider {
 
             void contentType;
             options?.signal.throwIfAborted();
-            await writeFile(
-                filePath,
-                buffer,
-                options ? { signal: options.signal, flag: "wx" } : undefined,
-            );
+            if (options) {
+                await writeFile(filePath, buffer, {
+                    signal: options.signal,
+                    flag: "wx",
+                });
+            } else {
+                await this.replaceFile(filePath, (temporary) =>
+                    writeFile(temporary, buffer),
+                );
+            }
             return key;
         } catch (error) {
-            throw new Error(
-                `Failed to upload file to local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("upload file to local storage", error);
         }
     }
 
@@ -124,11 +191,9 @@ export class LocalStorage implements StorageProvider {
             return await readFile(filePath);
         } catch (error) {
             if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-                throw new StorageObjectMissingError(error);
+                throw new StorageObjectMissingError();
             }
-            throw new Error(
-                `Failed to download file from local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("download file from local storage", error);
         }
     }
 
@@ -137,7 +202,11 @@ export class LocalStorage implements StorageProvider {
         // instead of a stream that errors after they've already started
         // piping it (e.g. mid-way through an archive entry).
         const filePath = this.getFilePath(key);
-        await access(filePath);
+        try {
+            await access(filePath);
+        } catch (error) {
+            throw withoutPath(error);
+        }
         return createReadStream(filePath);
     }
 
@@ -257,12 +326,12 @@ export class LocalStorage implements StorageProvider {
             } catch {
                 await mkdir(fileDir, { recursive: true });
             }
-            await pipeline(stream, createWriteStream(filePath));
+            await this.replaceFile(filePath, (temporary) =>
+                pipeline(stream, createWriteStream(temporary)),
+            );
             return key;
         } catch (error) {
-            throw new Error(
-                `Failed to stream upload to local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("stream upload to local storage", error);
         }
     }
 
@@ -270,7 +339,11 @@ export class LocalStorage implements StorageProvider {
         try {
             await access(this.getFilePath(key));
             return true;
-        } catch {
+        } catch (error) {
+            const { code } = error as NodeJS.ErrnoException;
+            // Any other failure says nothing about the file.
+            if (code && code !== "ENOTDIR" && !isMissing(error))
+                throw withoutPath(error);
             return false;
         }
     }
@@ -284,10 +357,57 @@ export class LocalStorage implements StorageProvider {
             await copyFile(sourcePath, destinationPath);
             return destinationKey;
         } catch (error) {
-            throw new Error(
-                `Failed to copy file in local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("copy file in local storage", error);
         }
+    }
+
+    async moveFile(sourceKey: string, destinationKey: string): Promise<void> {
+        const sourcePath = this.getFilePath(sourceKey);
+        const destinationPath = this.getFilePath(destinationKey);
+        try {
+            await mkdir(dirname(destinationPath), { recursive: true });
+            await keepMode(destinationPath, sourcePath);
+            // On disk before it replaces the only other copy.
+            await flush(sourcePath);
+            await rename(sourcePath, destinationPath);
+            // Best effort: some file systems refuse to flush a directory.
+            await flush(dirname(destinationPath)).catch(() => {});
+        } catch (error) {
+            throw failed("move file in local storage", error);
+        }
+    }
+
+    async flushFile(key: string): Promise<void> {
+        try {
+            await flush(this.getFilePath(key));
+        } catch (error) {
+            throw withoutPath(error);
+        }
+    }
+
+    async sweepUnfinishedWrites(olderThan: Date): Promise<number> {
+        let removed = 0;
+        const directories = [this.baseDir];
+        for (
+            let directory = directories.pop();
+            directory !== undefined;
+            directory = directories.pop()
+        ) {
+            const entries = await readdir(directory, {
+                withFileTypes: true,
+            }).catch(() => []);
+            for (const entry of entries) {
+                const path = join(directory, entry.name);
+                if (entry.isDirectory()) directories.push(path);
+                if (!entry.isFile() || !UNFINISHED_WRITE.test(entry.name))
+                    continue;
+                const file = await stat(path).catch(() => null);
+                if (!file || file.mtime >= olderThan) continue;
+                await rm(path, { force: true });
+                removed++;
+            }
+        }
+        return removed;
     }
 
     async getSignedUrl(key: string, expiresIn: number): Promise<string> {
@@ -303,9 +423,7 @@ export class LocalStorage implements StorageProvider {
         } catch (error) {
             const failure = readError(error);
             if (failure instanceof StorageObjectMissingError) throw failure;
-            throw new Error(
-                `Failed to delete file from local storage: ${error instanceof Error ? error.message : String(error)}`,
-            );
+            throw failed("delete file from local storage", error);
         }
     }
 

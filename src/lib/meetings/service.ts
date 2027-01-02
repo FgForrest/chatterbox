@@ -27,7 +27,10 @@ import {
     hasVisibleAgendaSources,
     loadAgendaSourceVisibility,
 } from "@/db/queries/agenda-source-visibility";
-import { blockTaskEligibility } from "@/db/queries/agenda-suggestions";
+import {
+    agendaBlockPointIds,
+    blockTaskEligibility,
+} from "@/db/queries/agenda-suggestions";
 import { agendaPointTaskSourcesVisible } from "@/db/queries/agenda-task-sources";
 import {
     notifyFolderReceiversInTx,
@@ -95,6 +98,13 @@ import {
     meetingViewer,
     requireMeetingAccess,
 } from "@/lib/meetings/access";
+import {
+    arrangeAgendaPoints,
+    canJoinBlock,
+    isLifted,
+    storedSiblingIndex,
+    subtreeIds,
+} from "@/lib/meetings/agenda-arrange";
 import { meetingAttachmentAudienceInTx } from "@/lib/meetings/attachment-audience";
 import {
     type BlockDraftLine,
@@ -123,12 +133,14 @@ import {
     patchMeetingInput,
     patchPointInput,
     reorderAgendaTasksInput,
+    type TreePoint,
     taskGroupOrderInput,
     validatePointTree,
 } from "@/lib/meetings/model";
 import {
     appendPointPosition,
     moveAgendaPoint,
+    pointSiblings,
 } from "@/lib/meetings/point-order";
 import {
     AGENDA_TASK_POSITION_COMPACTION_BOUND,
@@ -154,7 +166,19 @@ import { getVisibleTasks } from "@/lib/tasks/tasks";
 type Agenda = typeof meetingAgendas.$inferSelect;
 type Access = Awaited<ReturnType<typeof requireMeetingAccess>>;
 type Suggestion = typeof agendaSuggestions.$inferSelect;
-type BlockSelection = { id: string; lineKeys: readonly string[] };
+type BlockChoice = {
+    /** Without line keys, every line whose task is still eligible. */
+    lineKeys?: readonly string[];
+    /** Which of the draft's existing points to move; all when omitted. */
+    pointIds?: readonly string[];
+};
+type BlockSelection = BlockChoice & { id: string };
+type BlockAcceptance = {
+    /** Also move the existing points the draft put under its blocks. */
+    arrange?: boolean;
+    /** Points the caller may not see: never moved, and no block adds to them. */
+    hiddenPointIds?: ReadonlySet<string>;
+};
 
 function invalid(message: string): never {
     throw new AppError(ErrorCode.INVALID_INPUT, message, 400);
@@ -275,15 +299,31 @@ export async function replaceBlockSuggestionsInTx(
     blocks: readonly BlockDraftSuggestion[],
     createdByUserId: string,
 ) {
-    const rows = blocks.map(({ title, payload: raw }) => {
+    const rows = blocks.map(({ title, titleSources, payload: raw }) => {
         const payload = blockDraftPayloadSchema.parse(raw);
+        const sources = blockDraftSources(payload.lines);
         return {
             agendaId: agenda.id,
             userId: agenda.userId,
             kind: "block" as const,
-            text: encryptText(blockDraftTextSchema.parse(title)),
+            text: encryptText(
+                title === null ? "" : blockDraftTextSchema.parse(title),
+            ),
             payload: encryptJsonField(payload),
-            sources: blockDraftSources(payload.lines),
+            sources: {
+                itemIds: [
+                    ...new Set([
+                        ...sources.itemIds,
+                        ...(titleSources?.itemIds ?? []),
+                    ]),
+                ],
+                taskIds: [
+                    ...new Set([
+                        ...sources.taskIds,
+                        ...(titleSources?.taskIds ?? []),
+                    ]),
+                ],
+            },
             createdByUserId,
         };
     });
@@ -1141,7 +1181,7 @@ export async function getMeeting(
     }
     const viewer = await viewerPromise;
     const [
-        points,
+        allPoints,
         links,
         suggestions,
         folders,
@@ -1153,11 +1193,12 @@ export async function getMeeting(
         originalItems,
     ] = await Promise.all([
         db
-            .select()
+            .select({
+                ...getTableColumns(agendaPoints),
+                visible: sql<boolean>`${agendaPointTaskSourcesVisible(viewer)}`,
+            })
             .from(agendaPoints)
-            .where(
-                and(pointWhere(agenda), agendaPointTaskSourcesVisible(viewer)),
-            )
+            .where(pointWhere(agenda))
             .orderBy(asc(agendaPoints.position), asc(agendaPoints.id)),
         db
             .select({
@@ -1242,6 +1283,9 @@ export async function getMeeting(
                   )
             : [],
     ]);
+    const points = allPoints.flatMap(({ visible, ...point }) =>
+        visible ? [point] : [],
+    );
     const blockPayloads = new Map(
         suggestions
             .filter((suggestion) => suggestion.kind === "block")
@@ -1320,6 +1364,9 @@ export async function getMeeting(
     const visibleItems = new Map(sourceRows.map((row) => [row.id, row]));
     const visibleTasks = new Map(taskRows.map((task) => [task.id, task]));
     const eligibleTaskIds = new Set(eligibleTasks.map(({ id }) => id));
+    const taskRootIds = new Set(
+        links.flatMap((link) => (link.blockPointId ? [link.blockPointId] : [])),
+    );
     const visibleSuggestions = suggestions
         .filter(
             (suggestion) =>
@@ -1331,16 +1378,41 @@ export async function getMeeting(
                     visibleTasks,
                 ),
         )
-        .map(({ payload: _payload, ...suggestion }) => {
+        .flatMap(({ payload: _payload, ...suggestion }) => {
             const draft = blockPayloads.get(suggestion.id);
+            const root = draft?.rootPointId
+                ? points.find(
+                      (point) =>
+                          point.id === draft.rootPointId &&
+                          point.parentId === null,
+                  )
+                : undefined;
+            if (draft?.rootPointId && !root) return [];
+            const pointIds = (draft?.pointIds ?? []).filter((id) => {
+                const point = points.find((entry) => entry.id === id);
+                return (
+                    point &&
+                    (access.permissions.manage ||
+                        point.authorUserId === userId) &&
+                    canJoinBlock(allPoints, point, taskRootIds)
+                );
+            });
+            if (
+                draft?.pointIds?.length &&
+                !draft.lines.length &&
+                !pointIds.length
+            )
+                return [];
             const window = projectBlockWindow(draft?.window, visibleItems);
             return {
                 ...suggestion,
-                text: decryptText(suggestion.text),
+                text: decryptText(root?.text ?? suggestion.text),
                 ...(draft
                     ? {
                           block: {
                               order: draft.order,
+                              ...(root ? { rootPointId: root.id } : {}),
+                              ...(pointIds.length ? { pointIds } : {}),
                               lines: draft.lines.filter(
                                   (line) =>
                                       line.kind !== "task" ||
@@ -1366,9 +1438,13 @@ export async function getMeeting(
     const taskSource = agenda.snapshotSourceItemId
         ? visibleItems.get(agenda.snapshotSourceItemId)
         : undefined;
+    const shownPointIds = new Set(points.map((point) => point.id));
     const tree = points
         .map((point) => ({
             ...readPoint(point),
+            ...(isLifted(shownPointIds, point)
+                ? { parentId: null, inHiddenBlock: true as const }
+                : {}),
             ...(point.sources?.taskIds.some((id) => {
                 const task = visibleTasks.get(id);
                 return task?.source === "personal" || task?.source === "direct";
@@ -2131,16 +2207,34 @@ export async function addPoint(
     raw: z.input<typeof createPointInput>,
 ) {
     const input = createPointInput.parse(raw);
+    const viewer =
+        input.siblingIndex !== undefined
+            ? { ...(await taskViewerById(userId)), includeReceived: true }
+            : null;
     return editMeeting(
         userId,
         id,
         "edit",
         async (tx, { agenda }) => {
             const points = await tx
-                .select()
+                .select({
+                    ...getTableColumns(agendaPoints),
+                    visible: viewer
+                        ? sql<boolean>`${agendaPointTaskSourcesVisible(viewer)}`
+                        : sql<boolean>`true`,
+                })
                 .from(agendaPoints)
                 .where(pointWhere(agenda));
             const live = agenda.state === "live";
+            const siblingIndex =
+                viewer && input.siblingIndex !== undefined
+                    ? storedSiblingIndex(
+                          points,
+                          null,
+                          input.parentId ?? null,
+                          input.siblingIndex,
+                      )
+                    : undefined;
             const appendPosition = appendPointPosition(points);
             if (
                 input.parentId != null ||
@@ -2170,7 +2264,7 @@ export async function addPoint(
                     ? appendPosition
                     : (input.position ?? appendPosition),
             };
-            if (input.siblingIndex !== undefined) {
+            if (siblingIndex !== undefined) {
                 const ordered = moveAgendaPoint(
                     [
                         ...points.map(({ id, parentId, position }) => ({
@@ -2182,7 +2276,7 @@ export async function addPoint(
                     ],
                     next.id,
                     next.parentId,
-                    input.siblingIndex,
+                    siblingIndex,
                 );
                 if (!ordered)
                     throw new AppError(
@@ -2302,6 +2396,20 @@ export async function changePoint(
                     "You may edit only your own points",
                     403,
                 );
+            const shownIds = new Set(
+                points.filter((entry) => entry.visible).map(({ id }) => id),
+            );
+            if (
+                isLifted(shownIds, point) &&
+                (input.parentId !== undefined ||
+                    input.position !== undefined ||
+                    input.siblingIndex !== undefined)
+            )
+                throw new AppError(
+                    ErrorCode.FORBIDDEN,
+                    "This point is part of a block you cannot see",
+                    403,
+                );
             if (remove) {
                 const descendants = new Set([point.id]);
                 for (let depth = 0; depth < 3; depth++)
@@ -2358,7 +2466,14 @@ export async function changePoint(
                           input.parentId !== undefined
                               ? input.parentId
                               : point.parentId,
-                          input.siblingIndex,
+                          storedSiblingIndex(
+                              points,
+                              pointId,
+                              input.parentId !== undefined
+                                  ? input.parentId
+                                  : point.parentId,
+                              input.siblingIndex,
+                          ),
                       )
                     : points.map((entry) =>
                           entry.id === pointId && input.parentId !== undefined
@@ -2853,14 +2968,49 @@ async function acceptBlocksInTx(
     access: Access,
     viewer: TaskViewer,
     suggestions: readonly Suggestion[],
-    selections?: ReadonlyMap<string, readonly string[]>,
-) {
+    {
+        selections,
+        arrange = false,
+        hiddenPointIds,
+        all = false,
+    }: BlockAcceptance & {
+        selections?: ReadonlyMap<string, BlockChoice>;
+        /** The whole draft: blocks take its order, those without their point wait. */
+        all?: boolean;
+    } = {},
+): Promise<boolean> {
     const { agenda, item } = access;
+    const points = await tx
+        .select({
+            ...getTableColumns(agendaPoints),
+            visible: sql<boolean>`${agendaPointTaskSourcesVisible(viewer)}`,
+        })
+        .from(agendaPoints)
+        .where(pointWhere(agenda));
+    const roots = new Map(
+        points
+            .filter(
+                (point) =>
+                    point.visible &&
+                    point.parentId === null &&
+                    !hiddenPointIds?.has(point.id),
+            )
+            .map((point) => [point.id, point]),
+    );
+    const mayMove = (point: { authorUserId: string | null }) =>
+        access.permissions.manage || point.authorUserId === viewer.userId;
     const blocks = suggestions
-        .map((suggestion) => {
+        .flatMap((suggestion) => {
             const payload = readBlockPayload(suggestion);
             if (!payload) staleSuggestion();
-            const lineKeys = selections?.get(suggestion.id);
+            const anchor = payload.rootPointId
+                ? roots.get(payload.rootPointId)
+                : undefined;
+            if (payload.rootPointId && !anchor) {
+                if (all && !selections) return [];
+                staleSuggestion();
+            }
+            const { lineKeys, pointIds } = selections?.get(suggestion.id) ?? {};
             const selectedKeys =
                 lineKeys === undefined ? null : new Set(lineKeys);
             const lines = selectedKeys
@@ -2868,18 +3018,35 @@ async function acceptBlocksInTx(
                 : payload.lines;
             if (selectedKeys && selectedKeys.size !== lines.length)
                 invalid("Unknown draft line key");
-            return {
-                suggestion,
-                order: payload.order,
-                lines,
-                sources: blockDraftSources(payload.lines),
-            };
+            if (pointIds?.some((id) => !payload.pointIds?.includes(id)))
+                invalid("Unknown draft point");
+            return [
+                {
+                    suggestion,
+                    order: payload.order,
+                    anchor,
+                    pointIds: arrange
+                        ? (payload.pointIds ?? []).filter(
+                              (id) => !pointIds || pointIds.includes(id),
+                          )
+                        : [],
+                    // Choosing none of its points leaves the title alone.
+                    groupsOnly:
+                        !payload.lines.length &&
+                        !!payload.pointIds?.length &&
+                        !(arrange && pointIds?.length === 0),
+                    lines,
+                    explicit: lineKeys !== undefined,
+                    sources: suggestion.sources,
+                },
+            ];
         })
         .sort(
             (a, b) =>
                 a.order - b.order ||
                 a.suggestion.id.localeCompare(b.suggestion.id),
         );
+    if (!blocks.length) return false;
 
     const requestedTaskIds = [
         ...new Set(blocks.flatMap((block) => taskLineIds(block.lines))),
@@ -2892,69 +3059,137 @@ async function acceptBlocksInTx(
               inArray(recordingTasks.id, requestedTaskIds),
           ).for("share", { of: recordingTasks })
         : [];
-    if (selections && eligible.length !== requestedTaskIds.length)
-        staleSuggestion();
     const eligibleTaskIds = new Set(eligible.map(({ id }) => id));
+    if (
+        blocks.some(
+            (block) =>
+                block.explicit &&
+                taskLineIds(block.lines).some((id) => !eligibleTaskIds.has(id)),
+        )
+    )
+        staleSuggestion();
     const taskIds = requestedTaskIds.filter((id) => eligibleTaskIds.has(id));
     await requireSuggestionSourcesInTx(tx, access, viewer, {
         itemIds: [...new Set(blocks.flatMap((block) => block.sources.itemIds))],
         taskIds: [...new Set(blocks.flatMap((block) => block.sources.taskIds))],
     });
 
-    const points = await tx
-        .select()
-        .from(agendaPoints)
-        .where(pointWhere(agenda));
-    let rootPosition =
-        points.reduce(
-            (max, point) =>
-                point.parentId === null ? Math.max(max, point.position) : max,
-            -1,
-        ) + 1;
+    const taskRootIds = await agendaBlockPointIds(tx, agenda);
+    const taken = new Set(
+        blocks.flatMap(({ anchor }) => (anchor ? [anchor.id] : [])),
+    );
     const attribution = {
         ...pointAttribution(agenda, viewer.userId),
         origin: "ai" as const,
     };
-    const acceptedBlocks = blocks.map(({ suggestion, lines, sources }) => {
-        const root = {
+    const acceptedBlocks = blocks.flatMap((block) => {
+        const { suggestion, anchor, lines, sources } = block;
+        const pointIds = block.pointIds.filter((id) => {
+            const point = roots.get(id);
+            if (
+                !point ||
+                taken.has(id) ||
+                !mayMove(point) ||
+                !canJoinBlock(points, point, taskRootIds) ||
+                (hiddenPointIds &&
+                    [...subtreeIds(points, id)].some((entry) =>
+                        hiddenPointIds.has(entry),
+                    ))
+            )
+                return false;
+            taken.add(id);
+            return true;
+        });
+        if (block.groupsOnly && !pointIds.length) {
+            if (all) return [];
+            if (!arrange)
+                invalid(
+                    "This block only arranges existing points: accept it with arrange",
+                );
+            staleSuggestion();
+        }
+        const root = anchor ?? {
             ...attribution,
             id: nanoid(),
             parentId: null,
-            position: rootPosition++,
+            position: 0,
             text: suggestion.text,
             sources,
         };
+        const firstPosition = anchor
+            ? appendPointPosition(pointSiblings(points, anchor.id))
+            : 0;
         const pointLines = lines.filter((line) => line.kind === "point");
         const children = [
             ...pointLines.filter((line) => line.group === "delivered"),
             ...pointLines.filter((line) => line.group === "discuss"),
-        ].map((line, position) => ({
+        ].map((line, index) => ({
             ...attribution,
             id: nanoid(),
             parentId: root.id,
-            position,
+            position: firstPosition + index,
             text: encryptText(line.text),
             sources: line.sources,
             groupKey: line.group,
         }));
-        return {
-            root,
-            children,
-            taskIds: taskLineIds(lines).filter((id) => eligibleTaskIds.has(id)),
-        };
+        return [
+            {
+                suggestionId: suggestion.id,
+                rootId: root.id,
+                placeRoot: anchor ? all && arrange && mayMove(anchor) : true,
+                pointIds,
+                created: anchor ? children : [root, ...children],
+                taskIds: taskLineIds(lines).filter((id) =>
+                    eligibleTaskIds.has(id),
+                ),
+            },
+        ];
     });
-    const newPoints = acceptedBlocks.flatMap(({ root, children }) => [
-        root,
-        ...children,
-    ]);
-    validatePointTree([...points, ...newPoints]);
-    await tx.insert(agendaPoints).values(newPoints);
+    if (!acceptedBlocks.length) return false;
+    const created = acceptedBlocks.flatMap((block) => block.created);
+    const arranged = new Map(
+        arrangeAgendaPoints<TreePoint>(
+            [...points, ...created],
+            acceptedBlocks,
+        ).map((point) => [point.id, point]),
+    );
+    validatePointTree(
+        [...points, ...created].map((point) => arranged.get(point.id) ?? point),
+    );
+    if (created.length)
+        await tx.insert(agendaPoints).values(
+            created.map((point) => ({
+                ...point,
+                position: arranged.get(point.id)?.position ?? point.position,
+            })),
+        );
+    for (const point of points) {
+        const moved = arranged.get(point.id);
+        if (!moved) continue;
+        await tx
+            .update(agendaPoints)
+            .set({
+                position: moved.position,
+                version: sql`${agendaPoints.version} + 1`,
+                ...(moved.parentId !== point.parentId
+                    ? {
+                          parentId: moved.parentId,
+                          groupKey: null,
+                          updatedByUserId: viewer.userId,
+                          updatedAt: new Date(),
+                      }
+                    : {}),
+            })
+            .where(and(pointWhere(agenda), eq(agendaPoints.id, point.id)));
+    }
 
     if (taskIds.length) {
         const links = await tx
             .select({
                 taskId: agendaTasks.taskId,
                 position: agendaTasks.position,
+                blockPointId: agendaTasks.blockPointId,
+                blockPosition: agendaTasks.blockPosition,
             })
             .from(agendaTasks)
             .where(taskLinkWhere(agenda))
@@ -2971,19 +3206,27 @@ async function acceptBlocksInTx(
             newTaskIds.map((id, index) => [id, firstPosition + index]),
         );
         const updatedAt = new Date();
-        for (const { root, taskIds } of acceptedBlocks) {
+        for (const { rootId, taskIds } of acceptedBlocks) {
             if (!taskIds.length) continue;
+            const firstBlockPosition =
+                links.reduce(
+                    (max, link) =>
+                        link.blockPointId === rootId
+                            ? Math.max(max, link.blockPosition ?? 0)
+                            : max,
+                    -1,
+                ) + 1;
             await tx
                 .insert(agendaTasks)
                 .values(
-                    taskIds.map((taskId, blockPosition) => ({
+                    taskIds.map((taskId, index) => ({
                         userId: agenda.userId,
                         agendaId: agenda.id,
                         taskId,
                         origin: "draft" as const,
                         position: newPositions.get(taskId) ?? 0,
-                        blockPointId: root.id,
-                        blockPosition,
+                        blockPointId: rootId,
+                        blockPosition: firstBlockPosition + index,
                         updatedByUserId: viewer.userId,
                         updatedAt,
                     })),
@@ -2992,7 +3235,7 @@ async function acceptBlocksInTx(
                     target: [agendaTasks.agendaId, agendaTasks.taskId],
                     set: {
                         removedAt: null,
-                        blockPointId: root.id,
+                        blockPointId: rootId,
                         blockPosition: sql`excluded.block_position`,
                         version: sql`${agendaTasks.version} + 1`,
                         updatedAt,
@@ -3011,11 +3254,12 @@ async function acceptBlocksInTx(
                 suggestionWhere(agenda),
                 inArray(
                     agendaSuggestions.id,
-                    suggestions.map((suggestion) => suggestion.id),
+                    acceptedBlocks.map((block) => block.suggestionId),
                 ),
             ),
         );
     await trackAgendaParticipantInTx(tx, agenda, viewer.userId);
+    return true;
 }
 
 /** Accept an open block and optionally select which of its lines to keep. */
@@ -3023,7 +3267,8 @@ export async function acceptBlockSuggestion(
     userId: string,
     agendaId: string,
     suggestionId: string,
-    lineKeys?: readonly string[],
+    choice: BlockChoice = {},
+    acceptance: BlockAcceptance = {},
 ) {
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     await editMeeting(
@@ -3041,32 +3286,30 @@ export async function acceptBlockSuggestion(
             if (suggestion.kind !== "block")
                 invalid("Only block suggestions accept line keys");
             if (suggestion.state !== "open") return false;
-            const selections =
-                lineKeys === undefined
-                    ? undefined
-                    : new Map([[suggestion.id, lineKeys]]);
-            await acceptBlocksInTx(
-                tx,
-                access,
-                viewer,
-                [suggestion],
-                selections,
-            );
+            await acceptBlocksInTx(tx, access, viewer, [suggestion], {
+                ...acceptance,
+                selections: new Map([[suggestion.id, choice]]),
+            });
         },
         false,
         true,
     );
 }
 
-/** Accept the selected blocks, or all open blocks, in draft order in one revision. */
+/**
+ * Accept the selected blocks, or all open blocks, in draft order in one revision.
+ * With `arrange`, the existing points take their place in the draft too; the
+ * ones it does not mention stay above the blocks in their order.
+ */
 export async function acceptAllBlockSuggestions(
     userId: string,
     agendaId: string,
     blocks?: readonly BlockSelection[],
+    acceptance: BlockAcceptance = {},
 ) {
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     const selections =
-        blocks && new Map(blocks.map(({ id, lineKeys }) => [id, lineKeys]));
+        blocks && new Map(blocks.map((block) => [block.id, block]));
     if (selections && selections.size !== blocks?.length)
         invalid("Duplicate draft block");
     await editMeeting(
@@ -3094,7 +3337,14 @@ export async function acceptAllBlockSuggestions(
             if (selections && suggestions.length !== selections.size)
                 staleSuggestion();
             if (!suggestions.length) return false;
-            await acceptBlocksInTx(tx, access, viewer, suggestions, selections);
+            if (
+                !(await acceptBlocksInTx(tx, access, viewer, suggestions, {
+                    ...acceptance,
+                    selections,
+                    all: true,
+                }))
+            )
+                return false;
         },
         false,
         true,
@@ -3107,6 +3357,7 @@ export async function decideSuggestion(
     id: string,
     suggestionId: string,
     state: "added" | "dismissed",
+    acceptance: BlockAcceptance = {},
 ) {
     const viewer = { ...(await taskViewerById(userId)), includeReceived: true };
     await editMeeting(
@@ -3131,7 +3382,13 @@ export async function decideSuggestion(
                 return suggestion.kind === "block" ? false : undefined;
             if (state === "added") {
                 if (suggestion.kind === "block") {
-                    await acceptBlocksInTx(tx, access, viewer, [suggestion]);
+                    await acceptBlocksInTx(
+                        tx,
+                        access,
+                        viewer,
+                        [suggestion],
+                        acceptance,
+                    );
                     return;
                 }
                 await requireSuggestionSourcesInTx(

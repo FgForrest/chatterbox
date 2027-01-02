@@ -1,5 +1,5 @@
 import { gunzipSync } from "node:zlib";
-import { AppError, ErrorCode } from "@/lib/errors";
+import { AppError, describeErrorForLog, ErrorCode } from "@/lib/errors";
 import type {
     PlaudApiError,
     PlaudDeviceListResponse,
@@ -15,7 +15,7 @@ import type {
     PlaudV4RenameResponse,
 } from "@/types/plaud";
 import { plaudFetch } from "./fetch";
-import { safeParseJson } from "./parse";
+import { safeParseJson, timeoutDetails } from "./parse";
 import { DEFAULT_SERVER_KEY, PLAUD_SERVERS, PLAUD_USER_AGENT } from "./servers";
 import {
     applyPlaudV4Detail,
@@ -47,6 +47,8 @@ const V4_MAX_PAGES = 400;
 const MAX_RETRIES = 3;
 const MAX_AUTH_RETRIES = 3;
 const INITIAL_RETRY_DELAY = 1000;
+const MAX_RETRY_WAIT_SECONDS = 60;
+const DOWNLOAD_IDLE_MS = 60_000;
 
 function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -107,6 +109,8 @@ export interface PlaudClientOptions {
         accessToken: string;
         bearerCiphertext: string;
     }>;
+    /** Called when a request starts and as audio arrives. */
+    onActivity?: () => void;
 }
 
 interface PlaudAuthorization {
@@ -129,6 +133,7 @@ export class PlaudClient {
         bearerCiphertext: string | undefined;
     };
     private readonly refreshUserToken?: PlaudClientOptions["refreshUserToken"];
+    private readonly onActivity?: PlaudClientOptions["onActivity"];
     private readonly apiBase: string;
     private resolvedWorkspaceId?: string;
     private authorization?: PlaudAuthorization;
@@ -155,6 +160,7 @@ export class PlaudClient {
             bearerCiphertext: options.bearerCiphertext,
         };
         this.refreshUserToken = options.refreshUserToken;
+        this.onActivity = options.onActivity;
         this.apiBase = apiBase;
         this.resolvedWorkspaceId = workspaceId ?? undefined;
     }
@@ -199,10 +205,11 @@ export class PlaudClient {
                           ErrorCode.PLAUD_UPSTREAM_ERROR,
                           "Failed to communicate with Plaud. Please try again later.",
                           502,
+                          timeoutDetails(error),
                       );
             }
             console.warn(
-                "[plaud] workspace token mint failed, falling back to user token",
+                `[plaud] workspace token mint failed, falling back to user token: ${describeErrorForLog(error)}`,
             );
         }
 
@@ -292,6 +299,7 @@ export class PlaudClient {
         const authorization =
             authRetry?.authorization ?? (await this.getAuthorization());
         const url = `${this.apiBase}${endpoint}`;
+        this.onActivity?.();
 
         try {
             const response = await plaudFetch(url, {
@@ -305,22 +313,28 @@ export class PlaudClient {
             });
 
             if (response.status === 429) {
-                if (!authRetry && retryCount < MAX_RETRIES) {
-                    const retryAfter = response.headers.get("Retry-After");
-                    const delay = retryAfter
-                        ? Number.parseInt(retryAfter, 10) * 1000
-                        : INITIAL_RETRY_DELAY * 2 ** retryCount;
-                    await sleep(delay);
+                const seconds = Number.parseInt(
+                    response.headers.get("Retry-After") ?? "",
+                    10,
+                );
+                const retryAfter = Number.isNaN(seconds) ? undefined : seconds;
+                if (
+                    !authRetry &&
+                    retryCount < MAX_RETRIES &&
+                    (retryAfter ?? 0) <= MAX_RETRY_WAIT_SECONDS
+                ) {
+                    await sleep(
+                        retryAfter === undefined
+                            ? INITIAL_RETRY_DELAY * 2 ** retryCount
+                            : retryAfter * 1000,
+                    );
                     return this.request<T>(endpoint, options, retryCount + 1);
                 }
-                const retryAfter = response.headers.get("Retry-After");
                 throw new AppError(
                     ErrorCode.PLAUD_RATE_LIMITED,
                     "Too many requests to Plaud. Please try again later.",
                     429,
-                    retryAfter
-                        ? { retryAfter: Number.parseInt(retryAfter, 10) }
-                        : undefined,
+                    retryAfter === undefined ? undefined : { retryAfter },
                 );
             }
 
@@ -387,6 +401,7 @@ export class PlaudClient {
                 ErrorCode.PLAUD_UPSTREAM_ERROR,
                 "Failed to communicate with Plaud. Please try again later.",
                 502,
+                timeoutDetails(error),
             );
         }
     }
@@ -656,7 +671,30 @@ export class PlaudClient {
                     ? tempUrlResponse.temp_url_opus
                     : tempUrlResponse.temp_url;
 
-            const response = await plaudFetch(downloadUrl);
+            return await this.downloadAudio(downloadUrl);
+        } catch (error) {
+            if (error instanceof AppError) throw error;
+            throw new AppError(
+                ErrorCode.PLAUD_UPSTREAM_ERROR,
+                "Failed to download recording from Plaud. Please try again later.",
+                502,
+                timeoutDetails(error),
+            );
+        }
+    }
+
+    /** Has no total limit, a slow line may need long: only a silent one is given up. */
+    private async downloadAudio(url: string): Promise<Buffer> {
+        const idle = new AbortController();
+        let lastDataAt = Date.now();
+        const timer = setInterval(() => {
+            if (Date.now() - lastDataAt < DOWNLOAD_IDLE_MS) return;
+            idle.abort(
+                new DOMException("Plaud stopped sending", "TimeoutError"),
+            );
+        }, DOWNLOAD_IDLE_MS / 10);
+        try {
+            const response = await plaudFetch(url, { signal: idle.signal });
             if (!response.ok) {
                 throw new AppError(
                     ErrorCode.PLAUD_UPSTREAM_ERROR,
@@ -665,16 +703,19 @@ export class PlaudClient {
                     { plaudStatus: response.status },
                 );
             }
-
-            const arrayBuffer = await response.arrayBuffer();
-            return Buffer.from(arrayBuffer);
-        } catch (error) {
-            if (error instanceof AppError) throw error;
-            throw new AppError(
-                ErrorCode.PLAUD_UPSTREAM_ERROR,
-                "Failed to download recording from Plaud. Please try again later.",
-                502,
-            );
+            if (!response.body) return Buffer.alloc(0);
+            const chunks: Uint8Array[] = [];
+            const reader = response.body.getReader();
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                lastDataAt = Date.now();
+                this.onActivity?.();
+                chunks.push(value);
+            }
+            return Buffer.concat(chunks);
+        } finally {
+            clearInterval(timer);
         }
     }
 

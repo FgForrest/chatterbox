@@ -354,6 +354,11 @@ export class MediaStorage implements StorageProvider {
         sourceKey: string,
         destinationKey: string,
     ) => Promise<string>;
+    readonly moveFile?: (
+        sourceKey: string,
+        destinationKey: string,
+    ) => Promise<void>;
+    readonly flushFile?: (key: string) => Promise<void>;
 
     constructor(
         private readonly backend: StorageProvider,
@@ -362,6 +367,10 @@ export class MediaStorage implements StorageProvider {
         this.writesEncrypted = options.encryptWrites;
         const copy = backend.copyFile?.bind(backend);
         if (copy) this.copyFile = copy;
+        const move = backend.moveFile?.bind(backend);
+        if (move) this.moveFile = move;
+        const flush = backend.flushFile?.bind(backend);
+        if (flush) this.flushFile = flush;
     }
 
     private masterKey(): Buffer {
@@ -480,6 +489,49 @@ export class MediaStorage implements StorageProvider {
             throw new StorageObjectChangedError();
         }
         return read;
+    }
+
+    /**
+     * How an object is stored, with the version that was looked at. Rejects for an encrypted
+     * object this instance's key does not open.
+     */
+    async inspect(
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<{ encrypted: boolean; version?: string }> {
+        let read: StorageRead;
+        try {
+            read = await this.backend.openRead(key, PROBE_RANGE, signal);
+        } catch (error) {
+            signal?.throwIfAborted();
+            if (
+                error instanceof StorageRangeNotSatisfiableError &&
+                error.totalSize === 0
+            )
+                return {
+                    encrypted: false,
+                    version: await this.currentVersion(key, signal),
+                };
+            throw error;
+        }
+        const source = fromWebBody(read.body);
+        try {
+            return {
+                encrypted: this.classify(await readHead(source)) !== null,
+                version: usableVersion(read.version),
+            };
+        } finally {
+            await source.close();
+        }
+    }
+
+    /** The current version of an object, when the backend can tell versions apart. */
+    async currentVersion(
+        key: string,
+        signal?: AbortSignal,
+    ): Promise<string | undefined> {
+        const info = await this.backend.getObjectInfo?.(key, signal);
+        return usableVersion(info?.version);
     }
 
     private async openSplit(

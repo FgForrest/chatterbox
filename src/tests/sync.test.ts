@@ -771,7 +771,7 @@ describe("Sync", () => {
                 expect(result.errors.join(" ")).not.toContain(signature);
                 expect(consoleError).toHaveBeenCalledExactlyOnceWith(
                     "[sync] Failed to sync Plaud recording plaud-1:",
-                    downloadError,
+                    code ?? downloadError,
                 );
             } finally {
                 consoleError.mockRestore();

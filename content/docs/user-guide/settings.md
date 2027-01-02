@@ -26,6 +26,7 @@ If the Organization is enabled, new members follow its defaults and start withou
 ![Editing a provider](images/settings-provider-edit.png)
 
 - **Price.** Chatterbox knows the published prices of common models. For any other model, or if you pay a different price, enter it here. The [AI spend](recordings.md#what-the-ai-cost) of new requests uses it; costs already recorded keep their price.
+- **The model reads images** lets summaries send the provider the [meeting screenshots](transcripts.md#meeting-screenshots), so the model can use them and put the important ones in the summary. It is off by default. Turn it on only for a model that accepts images. For Claude Code and Codex, your administrator must first rebuild an older bridge. See [What gets sent to the provider](../guides/ai-providers#what-gets-sent-to-the-provider).
 - **Duplicate** makes a second personal or Organization provider from the same key, for example a stronger model for Learn. The key is reused without being shown.
 - **Disable** keeps the key saved but removes the provider from new selections. A profile or account role that explicitly points to it stops with an error until you enable it or choose another provider.
 - **Claude Code** and **Codex** run on a Claude or ChatGPT subscription instead of an API key, through a bridge your administrator sets up. See [For administrators](administrators.md#claude-code-and-codex-subscriptions).

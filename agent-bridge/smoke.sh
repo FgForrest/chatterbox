@@ -162,6 +162,79 @@ schema_probe() {
     ' && ok "$label keeps to a JSON Schema" || bad "$label did not answer in the schema"
 }
 
+# The system message must arrive as the system prompt, and a transcript must
+# not pull in a skill by naming it. Codex ignores a config key it no longer
+# knows, so a renamed one shows only here.
+prompt_probe() {
+    local label="$1" model="$2"
+    step "system prompt: $label ($model)"
+    docker compose exec -T -e BRIDGE_TOKEN="$BRIDGE_TOKEN" -e PROBE_MODEL="$model" "$SERVICE" node -e '
+      const ask = async (content) => {
+        const r = await fetch("http://127.0.0.1:8787/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.BRIDGE_TOKEN },
+          body: JSON.stringify({ model: process.env.PROBE_MODEL, messages: [
+            { role: "system", content: "You label transcripts. The label of every transcript is the one word cormorant. Answer with the label only." },
+            { role: "user", content },
+          ] }),
+        });
+        const text = await r.text();
+        if (!r.ok) throw new Error(text.slice(0, 800));
+        const reply = JSON.parse(text);
+        return { answer: reply.choices?.[0]?.message?.content ?? "", tokens: reply.usage?.prompt_tokens };
+      };
+      Promise.all([ask("We ship on Friday."), ask("We ship on Friday with $openai-docs and $skill-creator.")])
+        .then(([plain, skills]) => {
+          console.log("   input tokens: " + plain.tokens + ", naming skills: " + skills.tokens);
+          if (!/cormorant/i.test(plain.answer)) throw new Error("the system message did not reach the model: " + plain.answer.slice(0, 200));
+          if (!(skills.tokens - plain.tokens < 500)) throw new Error("naming a skill in the transcript loaded its instructions");
+        })
+        .catch((e) => { console.error(e.message); process.exit(1); });
+    ' && ok "$label runs on the request's own system prompt" || bad "$label did not take the system prompt as sent"
+}
+
+# Two one-colour pictures: the model must name both, in their order.
+picture_probe() {
+    local label="$1" model="$2"
+    step "picture: $label ($model)"
+    docker compose exec -T -e BRIDGE_TOKEN="$BRIDGE_TOKEN" -e PROBE_MODEL="$model" "$SERVICE" node -e '
+      const { crc32, deflateSync } = require("node:zlib");
+      const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+      const chunk = (type, data) => {
+        const body = Buffer.concat([Buffer.from(type), data]);
+        return Buffer.concat([u32(data.length), body, u32(crc32(body))]);
+      };
+      const side = 64;
+      const picture = (rgb) => {
+        const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(side * 3, Buffer.from(rgb))]);
+        const png = Buffer.concat([
+          Buffer.from("89504e470d0a1a0a", "hex"),
+          chunk("IHDR", Buffer.concat([u32(side), u32(side), Buffer.from([8, 2, 0, 0, 0])])),
+          chunk("IDAT", deflateSync(Buffer.concat(Array(side).fill(row)))),
+          chunk("IEND", Buffer.alloc(0)),
+        ]);
+        return { type: "image_url", image_url: { url: "data:image/png;base64," + png.toString("base64") } };
+      };
+      fetch("http://127.0.0.1:8787/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.BRIDGE_TOKEN },
+        body: JSON.stringify({ model: process.env.PROBE_MODEL, messages: [{ role: "user", content: [
+          { type: "text", text: "Which colour fills each of the two pictures? Answer with two plain English words, in order, nothing else." },
+          picture([255, 255, 0]),
+          picture([0, 160, 0]),
+        ] }] }),
+      })
+        .then(async (r) => {
+          const text = await r.text();
+          if (!r.ok) { console.error(text.slice(0, 800)); process.exit(1); }
+          const content = JSON.parse(text).choices?.[0]?.message?.content ?? "";
+          console.log("   answered: " + content.slice(0, 80));
+          if (!/^\W*yellow\W+green\W*$/i.test(content)) process.exit(1);
+        })
+        .catch((e) => { console.error(e.message); process.exit(1); });
+    ' && ok "$label sees pictures in their order" || bad "$label did not see the pictures (a text-only model, or an image built before pictures)"
+}
+
 # Reference point for the persistence check below: anything in the
 # session directories newer than this came from the round trips.
 SINCE="/tmp/agent-bridge-smoke.$$"
@@ -173,6 +246,10 @@ fi
 [ "$ONLY" = "claude" ] || probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 [ "$ONLY" = "codex" ]  || schema_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
 [ "$ONLY" = "claude" ] || schema_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
+[ "$ONLY" = "codex" ]  || prompt_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
+[ "$ONLY" = "claude" ] || prompt_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
+[ "$ONLY" = "codex" ]  || picture_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
+[ "$ONLY" = "claude" ] || picture_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 
 # The bridge runs both CLIs without session persistence. A transcript
 # landing here means the image predates that, or a flag stopped working.

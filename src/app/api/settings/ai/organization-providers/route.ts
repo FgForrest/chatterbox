@@ -27,6 +27,7 @@ const createSchema = z
         baseUrl: z.string().nullable().optional(),
         defaultModel: z.string().max(100).nullable().optional(),
         maxOutputTokens: providerMaxOutputTokensSchema,
+        readsImages: z.boolean().optional(),
         inputUsdPerMillion: z.unknown().optional(),
         outputUsdPerMillion: z.unknown().optional(),
         audioUsdPerHour: z.unknown().optional(),
@@ -105,6 +106,7 @@ export const POST = apiHandler(async (request: Request) => {
         baseUrl: body.baseUrl || null,
         defaultModel: body.defaultModel || null,
         maxOutputTokens: body.maxOutputTokens ?? null,
+        readsImages: body.readsImages,
         rates: parseProviderRates(body),
         defaults: {
             transcription: body.isDefaultTranscription,

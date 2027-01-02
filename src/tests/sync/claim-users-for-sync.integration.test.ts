@@ -22,7 +22,7 @@ import {
     type TestPostgresDatabase,
 } from "@/tests/integration/postgres";
 
-const { dbProxy, dbRef } = vi.hoisted(() => {
+const { dbProxy, dbRef, usersWithStuckSync } = vi.hoisted(() => {
     const ref: { current: Record<PropertyKey, unknown> | null } = {
         current: null,
     };
@@ -41,7 +41,11 @@ const { dbProxy, dbRef } = vi.hoisted(() => {
             },
         },
     );
-    return { dbProxy: proxy, dbRef: ref };
+    return {
+        dbProxy: proxy,
+        dbRef: ref,
+        usersWithStuckSync: vi.fn((): string[] => []),
+    };
 });
 
 vi.mock("@/db", () => ({ db: dbProxy }));
@@ -53,6 +57,7 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/sync/sync-recordings", () => ({
     syncRecordingsForUser: vi.fn(),
+    usersWithStuckSync,
 }));
 
 import { claimUsersForSync } from "@/lib/sync/worker";
@@ -130,6 +135,14 @@ describeWithDatabase("claimUsersForSync (PostgreSQL)", () => {
         await connection("stale", { lastSync: ago(HOUR) });
 
         expect(await claimUsersForSync()).toEqual(["stale"]);
+    });
+
+    it("gives no place in the round to a user whose sync is stuck", async () => {
+        await connection("stuck", { lastSync: null });
+        await connection("waiting", { lastSync: ago(HOUR) });
+        usersWithStuckSync.mockReturnValueOnce(["stuck"]);
+
+        expect(await claimUsersForSync()).toEqual(["waiting"]);
     });
 
     it("retries a connection Plaud rejected at most hourly", async () => {

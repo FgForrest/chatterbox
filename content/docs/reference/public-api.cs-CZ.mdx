@@ -335,6 +335,10 @@ které odesílá zvuk po částech už během nahrávání:
    stavu nahrávky.
 5. `DELETE /api/v1/recording-sessions/{id}` relaci zruší a smaže uložené části.
 
+Po novém spárování prohlížeče server zruší jeho starší klíče pro nahrávání a jejich
+nahrávky převede na nový klíč, takže je rozšíření může doposlat. Stane se to, když nový
+klíč poprvé načte `GET /api/v1/recorder/config` nebo potvrdí spárování.
+
 Spárované rozšíření načítá výchozí nastavení serveru z
 `GET /api/v1/recorder/config` se stejným oprávněním: platformy s výchozím režimem
 **Auto**, dobu ticha pro zastavení, text upozornění a to, zda jsou tyto platformy

@@ -1,9 +1,12 @@
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { plaudConnections, users } from "@/db/schema";
 import { env } from "@/lib/env";
 import { AppError, ErrorCode } from "@/lib/errors";
-import { syncRecordingsForUser } from "@/lib/sync/sync-recordings";
+import {
+    syncRecordingsForUser,
+    usersWithStuckSync,
+} from "@/lib/sync/sync-recordings";
 
 // ponytail: skip users synced in the last 4 min -- they likely just client-synced
 const STALE_THRESHOLD_MS = 4 * 60 * 1000;
@@ -21,6 +24,9 @@ const INVALIDATED_RETRY_MS = 60 * 60 * 1000;
  * connection Plaud rejected (`invalidatedAt`) keeps its old `lastSync`, so
  * it is retried at most once per `INVALIDATED_RETRY_MS` (each rejection
  * restamps `invalidatedAt`) instead of taking a slot every tick.
+ *
+ * A user whose earlier sync is stuck is left out, so that it takes no place in
+ * the round.
  *
  * Exported for testing.
  */
@@ -41,6 +47,14 @@ export async function claimUsersForSync(): Promise<string[]> {
         ),
     ];
 
+    const stuck = usersWithStuckSync();
+    if (stuck.length > 0) {
+        console.warn(
+            `[background-sync] skipping users whose earlier sync is stuck: ${stuck.join(",")}`,
+        );
+        conditions.push(notInArray(plaudConnections.userId, stuck));
+    }
+
     const rows = await db
         .select({ userId: plaudConnections.userId })
         .from(plaudConnections)
@@ -53,8 +67,13 @@ export async function claimUsersForSync(): Promise<string[]> {
 }
 
 async function tick(): Promise<void> {
-    if (running) return;
-    running = true;
+    if (running) {
+        console.warn(
+            `[background-sync] round skipped, the previous one is still running since=${running.since.toISOString()} user=${running.userId ?? "none"}`,
+        );
+        return;
+    }
+    running = { since: new Date() };
     try {
         const userIds = await claimUsersForSync();
         if (userIds.length === 0) return;
@@ -62,6 +81,7 @@ async function tick(): Promise<void> {
         let synced = 0;
         let errors = 0;
         for (const userId of userIds) {
+            running.userId = userId;
             try {
                 const result = await syncRecordingsForUser(userId);
                 if (result.skipped) continue;
@@ -96,12 +116,12 @@ async function tick(): Promise<void> {
             error instanceof AppError ? error.code : ErrorCode.INTERNAL_ERROR;
         console.error("[background-sync] tick failed", { code });
     } finally {
-        running = false;
+        running = null;
     }
 }
 
 let started = false;
-let running = false;
+let running: { since: Date; userId?: string } | null = null;
 
 /**
  * Start the server-side background sync worker. It syncs recordings

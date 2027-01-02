@@ -876,26 +876,26 @@ async function finishChosenMergeInTx(
 }
 
 /**
- * Fold the Organization's things `loserIds` into `keepId` as a curator, the
- * name and the facts that clash chosen for all of them at once
- * (`mergeState`). Their types may differ when their Organization facts fit
+ * Fold one owner's things `loserIds` into `keepId` (the Organization's as a
+ * curator, or the actor's own), the name and the facts that clash chosen for all of them at once
+ * (`mergeState`). Their types may differ when the owner's facts fit
  * the survivor's. Inside the caller's transaction, under the
  * Organization-people lock. Returns the scopes whose knowledge names them.
  */
-export async function mergeOrgEntitiesInTx(
+export async function mergeOwnedEntitiesInTx(
     tx: Tx,
     actorUserId: string,
-    orgUserId: string,
+    ownerId: string,
     keepId: string,
     loserIds: readonly string[],
     choices: MergeChoices,
 ): Promise<Set<string>> {
     const ids = [keepId, ...loserIds];
-    // Refuses a record that is not a live one of the Organization's.
+    // Refuses a record that is not a live one of the owner's.
     const prepared = await prepareMergeChoices(
         tx,
         actorUserId,
-        orgUserId,
+        ownerId,
         "entity",
         ids,
         choices,

@@ -1,41 +1,55 @@
 import { and, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { getExtracted } from "next-intl/server";
+import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { ChangedFacts } from "@/components/almanac/changed-facts";
 import { OrganizationTwins } from "@/components/almanac/organization-twins";
-import { SuggestedRelations } from "@/components/people/suggested-relations";
+import { RecordingProposalList } from "@/components/almanac/recording-proposal-list";
 import { db } from "@/db";
 import { chatterItems } from "@/db/schema";
 import { requireAuth } from "@/lib/auth-server";
-import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { itemDetailHref } from "@/lib/item-detail";
-import { changedFactsFor } from "@/lib/knowledge/evidence-review";
+import { listChangeProposals } from "@/lib/knowledge/change-proposals";
+import { ownChangedFacts } from "@/lib/knowledge/evidence-review";
 import { organizationTwins } from "@/lib/knowledge/organization-twins";
-import { groupPhrases } from "@/lib/knowledge/phrase-groups";
-import {
-    listVocabularyProposals,
-    vocabularyVisibleTo,
-} from "@/lib/knowledge/vocabulary";
-import { getVocabularyLabels } from "@/lib/knowledge/vocabulary-labels-server";
 import { reviewQueue } from "@/lib/learn/pending";
-import { getOrgUserId } from "@/lib/org/config";
+import { getOrgUserId, isOrgAccount } from "@/lib/org/config";
+import { listRecordingProposals } from "@/lib/recordings/change-proposals";
 import { sharedItemCondition } from "@/lib/sharing/shared";
 import { taskViewer } from "@/lib/tasks/access";
 import { recordingsAwaitingTaskReview } from "@/lib/tasks/tasks";
 
 export const dynamic = "force-dynamic";
 
-export default async function ReviewQueuePage() {
+export default async function ReviewQueuePage({
+    searchParams,
+}: {
+    searchParams: Promise<{ proposal?: string | string[] }>;
+}) {
     const session = await requireAuth();
-    const labels = await getVocabularyLabels();
+    const { proposal } = await searchParams;
+    const focus = typeof proposal === "string" ? proposal : null;
     const i18n = await getExtracted();
-    const organization = await userCuratesOrganizationNow(session.user.id);
     const orgUserId = await getOrgUserId();
-    const [rows, changed, twins] = await Promise.all([
+    const [rows, changed, twins, proposals, order] = await Promise.all([
         reviewQueue(session.user.id),
-        changedFactsFor(session.user.id),
+        ownChangedFacts(session.user.id),
         organizationTwins(session.user.id),
+        isOrgAccount(session.user.id).then((organizationAccount) =>
+            organizationAccount
+                ? []
+                : listChangeProposals(session.user.id, "personal"),
+        ),
+        listRecordingProposals(session.user.id),
     ]);
+    const openProposals = proposals.filter(
+        (proposal) => proposal.openChanges > 0,
+    );
+    const decidedProposals = proposals.filter(
+        (proposal) => proposal.openChanges === 0,
+    );
+    const openOrder = order.filter((proposal) => proposal.openChanges > 0);
+    const decidedOrder = order.filter((proposal) => proposal.openChanges === 0);
     const taskRows = await recordingsAwaitingTaskReview(
         await taskViewer({ id: session.user.id, email: session.user.email }),
     );
@@ -58,41 +72,28 @@ export default async function ReviewQueuePage() {
               ).map((row) => row.id)
             : [],
     );
-    const phrases = organization
-        ? await listVocabularyProposals(session.user.id)
-        : [];
-    // What a suggestion may become: the Organization's and the core's.
-    const vocabulary = organization
-        ? await vocabularyVisibleTo(session.user.id, { sharedOnly: true })
-        : { entityTypes: [], relationTypes: [] };
-    const entityTypes = [
-        { key: "person", label: labels.entityType("person") },
-        ...vocabulary.entityTypes
-            .filter((type) => type.key !== "person" && !type.adoptedAsKey)
-            .map((type) => ({
-                key: type.key,
-                label: labels.entityType(type.key, type.label),
-            })),
-    ];
-    const relationTypes = vocabulary.relationTypes
-        .filter((type) => !type.adoptedAsKey)
-        .map((type) => ({
-            key: type.key,
-            label: labels.relation(type.key, type.label),
-        }));
 
     const nothingWaits =
         rows.length === 0 &&
         taskRows.length === 0 &&
-        changed.own.facts.length === 0 &&
-        twins.twins.length === 0;
+        changed.facts.length === 0 &&
+        twins.twins.length === 0 &&
+        openProposals.length === 0 &&
+        openOrder.length === 0;
 
     return (
         <div className="mx-auto max-w-3xl space-y-8">
             <section className="space-y-3">
-                <h1 className="text-xl font-semibold">
-                    {i18n("Waiting for review")}
-                </h1>
+                <div>
+                    <h1 className="text-xl font-semibold">
+                        {i18n("Waiting for review")}
+                    </h1>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "What waits for you: your own recordings, mail and Almanac.",
+                        )}
+                    </p>
+                </div>
                 {nothingWaits && (
                     <p className="text-sm text-muted-foreground">
                         {i18n("Nothing waits for your review.")}
@@ -123,6 +124,80 @@ export default async function ReviewQueuePage() {
                     </ul>
                 )}
             </section>
+            {order.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n(
+                            "Your recordings and folders, proposed by your agent",
+                        )}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "Where to file your recordings, what to call them, how to arrange your private folders, and what to share with the Organization. Only you see this, and nothing changes until you apply it.",
+                        )}
+                    </p>
+                    <RecordingProposalList
+                        proposals={openOrder}
+                        focus={focus}
+                    />
+                    {decidedOrder.length > 0 && (
+                        <details
+                            open={decidedOrder.some(
+                                (proposal) => proposal.id === focus,
+                            )}
+                        >
+                            <summary className="cursor-pointer text-sm text-muted-foreground">
+                                {i18n("Decided earlier ({count, number})", {
+                                    count: decidedOrder.length,
+                                })}
+                            </summary>
+                            <div className="mt-3">
+                                <RecordingProposalList
+                                    proposals={decidedOrder}
+                                    focus={focus}
+                                />
+                            </div>
+                        </details>
+                    )}
+                </section>
+            )}
+            {proposals.length > 0 && (
+                <section className="space-y-3">
+                    <h2 className="text-lg font-semibold">
+                        {i18n("Your Almanac, proposed by your agent")}
+                    </h2>
+                    <p className="text-sm text-muted-foreground">
+                        {i18n(
+                            "Changes to your own Almanac. Nothing changes until you apply them.",
+                        )}
+                    </p>
+                    <ChangeProposalList
+                        personal
+                        proposals={openProposals}
+                        focus={focus}
+                    />
+                    {decidedProposals.length > 0 && (
+                        <details
+                            open={decidedProposals.some(
+                                (proposal) => proposal.id === focus,
+                            )}
+                        >
+                            <summary className="cursor-pointer text-sm text-muted-foreground">
+                                {i18n("Decided earlier ({count, number})", {
+                                    count: decidedProposals.length,
+                                })}
+                            </summary>
+                            <div className="mt-3">
+                                <ChangeProposalList
+                                    personal
+                                    proposals={decidedProposals}
+                                    focus={focus}
+                                />
+                            </div>
+                        </details>
+                    )}
+                </section>
+            )}
             {taskRows.length > 0 && (
                 <section className="space-y-3">
                     <h2 className="text-lg font-semibold">
@@ -166,7 +241,7 @@ export default async function ReviewQueuePage() {
                     </ul>
                 </section>
             )}
-            {changed.own.facts.length > 0 && (
+            {changed.facts.length > 0 && (
                 <section className="space-y-3">
                     <h2 className="text-lg font-semibold">
                         {i18n("Facts to check")}
@@ -176,7 +251,7 @@ export default async function ReviewQueuePage() {
                             "Their transcript or speaker changed after someone confirmed them. They are not shown or used until you decide.",
                         )}
                     </p>
-                    <ChangedFacts {...changed.own} />
+                    <ChangedFacts {...changed} />
                 </section>
             )}
             {twins.twins.length > 0 && (
@@ -190,32 +265,6 @@ export default async function ReviewQueuePage() {
                         )}
                     </p>
                     <OrganizationTwins {...twins} />
-                </section>
-            )}
-            {changed.organization.facts.length > 0 && (
-                <section className="space-y-3">
-                    <h2 className="text-lg font-semibold">
-                        {i18n("Organization facts to check")}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                        {i18n(
-                            "From recordings other people shared. The owner of the recording or any curator can decide.",
-                        )}
-                    </p>
-                    <ChangedFacts {...changed.organization} />
-                </section>
-            )}
-            {organization && (
-                <section className="space-y-3">
-                    <h2 className="text-lg font-semibold">
-                        {i18n("Relations members suggested")}
-                    </h2>
-                    <SuggestedRelations
-                        phrases={phrases}
-                        groups={groupPhrases(phrases)}
-                        entityTypes={entityTypes}
-                        relationTypes={relationTypes}
-                    />
                 </section>
             )}
         </div>

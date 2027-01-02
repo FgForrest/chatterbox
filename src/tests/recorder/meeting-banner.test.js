@@ -181,10 +181,10 @@ describe("in-meeting banner", () => {
             "Click the blinking Chatterbox icon in Chrome’s toolbar, then choose “Consent confirmed · Record this tab” in the popup.",
         );
         expect(root.querySelector(".toolbar-icon").textContent).toBe("REC?");
-        expect(root.querySelector(".prompt-detail").textContent).toContain(
-            "confirm consent and start recording",
+        expect(root.querySelector(".prompt-detail")).toBeNull();
+        expect(root.querySelector("section").textContent).not.toContain(
+            "Ctrl+Shift+U",
         );
-        expect(root.querySelector("kbd").textContent).toBe("Ctrl+Shift+U");
         expect(
             [...root.querySelectorAll("button")].map((button) => button.id),
         ).toEqual(["close"]);
@@ -198,8 +198,8 @@ describe("in-meeting banner", () => {
             ":focus-visible",
         );
     });
-    it("explains the puzzle menu when unpinned and omits an unassigned shortcut", () => {
-        prompt(false, "");
+    it("explains the puzzle menu when unpinned", () => {
+        prompt(false);
         expect(el("how").textContent).toContain("Extensions menu");
         const steps = root.querySelectorAll("ol li");
         expect(steps).toHaveLength(3);
@@ -218,7 +218,9 @@ describe("in-meeting banner", () => {
             "Use the pin next to Chatterbox",
         );
         expect(root.querySelector(".toolbar-badge")).toBeNull();
-        expect(root.querySelector("kbd")).toBeNull();
+        expect(root.querySelector("section").textContent).not.toContain(
+            "Ctrl+Shift+U",
+        );
     });
     it.each([
         true,
@@ -235,7 +237,9 @@ describe("in-meeting banner", () => {
             "confirm the automatic recording policy",
         );
         expect(el("notice").textContent).toBe("Custom reminder");
-        expect(root.querySelector("kbd")).toBeNull();
+        expect(root.querySelector("section").textContent).not.toContain(
+            "Shift+",
+        );
         expect(root.querySelector("section").textContent).not.toMatch(
             /starts at once/i,
         );
@@ -744,7 +748,9 @@ describe("meeting banner DOM and lifecycle review fixes", () => {
             "confirm the automatic recording policy",
         );
         expect(el("how").textContent).not.toContain("record this tab");
-        expect(root.querySelector("kbd")).toBeNull();
+        expect(root.querySelector("section").textContent).not.toContain(
+            "Shift+",
+        );
     });
     it("builds the prompt, recording controls and folder picker with Trusted Types HTML sinks blocked", () => {
         vi.spyOn(Element.prototype, "innerHTML", "set").mockImplementation(
@@ -781,21 +787,16 @@ describe("Chrome-check banner fixes", () => {
                 ? "Klikněte na blikající ikonu Klepny na liště Chromu a v okně rozšíření zvolte „Souhlas potvrzen · Nahrávat tuto kartu“."
                 : "Click the blinking Chatterbox icon in Chrome’s toolbar, then choose “Consent confirmed · Record this tab” in the popup.",
         );
-        expect(root.querySelector(".prompt-detail").textContent).toBe(
-            locale === "cs"
-                ? "Souhlas můžete potvrdit a nahrávání spustit také klávesovou zkratkou Ctrl+Shift+U."
-                : "To confirm consent and start recording, you can also press Ctrl+Shift+U.",
-        );
+        expect(root.querySelector(".prompt-detail")).toBeNull();
         expect(el("notice-label").textContent).toBe(
             locale === "cs"
                 ? "Upozornění účastníkům:"
                 : "Notice to participants:",
         );
-        prompt(true, "");
-        expect(root.querySelector(".prompt-detail")).toBeNull();
-        expect(root.querySelector("kbd")).toBeNull();
         prompt(false, "Alt+Shift+R");
-        expect(root.querySelector("kbd").textContent).toBe("Alt+Shift+R");
+        expect(root.querySelector("section").textContent).not.toContain(
+            "Alt+Shift+R",
+        );
         expect(el("how").textContent).toBe(
             locale === "cs"
                 ? "Otevřete rozšíření Klepna z nabídky rozšíření v Chromu."

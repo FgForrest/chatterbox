@@ -68,3 +68,56 @@ describe("PlaudAccountSection session end", () => {
         expect(screen.queryByText(/^Connected until /)).toBeNull();
     });
 });
+
+describe("PlaudAccountSection last sync", () => {
+    const at = new Date(Date.now() - DAY_MS).toISOString();
+
+    it("shows when the last sync finished", async () => {
+        mockConnection({ lastSync: at, lastSyncError: null });
+        render(<PlaudAccountSection />);
+
+        expect(
+            await screen.findByText(/^Last completed sync: /),
+        ).not.toBeNull();
+        expect(screen.queryByText(/failed|could not be synced/)).toBeNull();
+    });
+
+    it("says why the last sync failed", async () => {
+        mockConnection({
+            lastSync: null,
+            lastSyncError: { kind: "plaud", at },
+        });
+        render(<PlaudAccountSection />);
+
+        expect(await screen.findByText("No sync completed yet")).not.toBeNull();
+        expect(
+            screen.getByText(/^The last sync failed .*Plaud did not answer/),
+        ).not.toBeNull();
+    });
+
+    it("says how many recordings the last sync left out", async () => {
+        mockConnection({ lastSync: at, lastSyncFailedRecordings: 2 });
+        render(<PlaudAccountSection />);
+
+        expect(
+            await screen.findByText(/^2 recordings could not be synced/),
+        ).not.toBeNull();
+    });
+
+    it("leaves only the reconnect notice when the sign-in ended", async () => {
+        mockConnection({
+            needsReconnect: true,
+            lastSync: at,
+            lastSyncFailedRecordings: 2,
+            lastSyncError: { kind: "internal", at },
+        });
+        render(<PlaudAccountSection />);
+
+        expect(
+            await screen.findByText(/Plaud stopped accepting this sign-in/),
+        ).not.toBeNull();
+        expect(
+            screen.queryByText(/The last sync failed|could not be synced/),
+        ).toBeNull();
+    });
+});

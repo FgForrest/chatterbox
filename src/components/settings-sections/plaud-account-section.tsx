@@ -27,6 +27,7 @@ import {
     PLAUD_SERVERS,
     type PlaudServerKey,
 } from "@/lib/plaud/servers";
+import type { SyncFailureKind } from "@/lib/plaud/sync-status";
 
 interface ConnectionInfo {
     connected: boolean;
@@ -35,6 +36,9 @@ interface ConnectionInfo {
     connectMethod?: PlaudConnectMethod | null;
     needsReconnect?: boolean;
     sessionExpiresAt?: string | null;
+    lastSync?: string | null;
+    lastSyncFailedRecordings?: number;
+    lastSyncError?: { kind: SyncFailureKind; at: string } | null;
     createdAt?: string;
     updatedAt?: string;
     apiBase?: string;
@@ -193,6 +197,24 @@ export function PlaudAccountSection({
         sessionEnd && !Number.isNaN(sessionEnd.getTime())
             ? formatDateTime(sessionEnd, "absolute", locale)
             : null;
+    const syncFailureReason = (kind: SyncFailureKind) => {
+        switch (kind) {
+            case "rate-limited":
+                return i18n("Plaud is limiting the number of requests.");
+            case "plaud":
+                return i18n("Plaud did not answer as expected.");
+            case "stalled":
+                return i18n("The sync stopped responding.");
+            default:
+                return i18n("Something went wrong in {name}.", { name });
+        }
+    };
+    const syncFailure =
+        connectionState === "reconnect" ? null : info?.lastSyncError;
+    const failedRecordings =
+        connectionState === "reconnect" || info?.lastSyncError
+            ? 0
+            : (info?.lastSyncFailedRecordings ?? 0);
     const currentEmail = info?.plaudEmail ?? null;
     const currentEmailDisplay = currentEmail ?? "the current account";
 
@@ -255,8 +277,41 @@ export function PlaudAccountSection({
                                         })}
                                     </p>
                                 )}
+                                <p className="text-sm text-muted-foreground">
+                                    {info.lastSync
+                                        ? i18n("Last completed sync: {date}", {
+                                              date: formatDateTime(
+                                                  info.lastSync,
+                                                  "relative",
+                                                  locale,
+                                              ),
+                                          })
+                                        : i18n("No sync completed yet")}
+                                </p>
                             </div>
                         </div>
+
+                        {syncFailure && (
+                            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-500">
+                                {i18n("The last sync failed ({date}).", {
+                                    date: formatDateTime(
+                                        syncFailure.at,
+                                        "relative",
+                                        locale,
+                                    ),
+                                })}{" "}
+                                {syncFailureReason(syncFailure.kind)}
+                            </p>
+                        )}
+
+                        {failedRecordings > 0 && (
+                            <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-500">
+                                {i18n(
+                                    "{count, plural, one {# recording could not be synced last time.} other {# recordings could not be synced last time.}} The next sync tries again.",
+                                    { count: failedRecordings },
+                                )}
+                            </p>
+                        )}
 
                         {connectionState === "ending-soon" && endsOn && (
                             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-500">

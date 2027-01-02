@@ -15,6 +15,8 @@ type Removal = {
     reason: string;
     outcome?: "settled" | "uncertain";
     dispatchDeadline?: Date;
+    /** The object may still be needed until then; now when left out. */
+    notBefore?: Date;
 };
 
 function queuedDeletionState(settled: boolean | SQL, uncertain = false) {
@@ -31,7 +33,7 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
     const { ownerId, storageKey, reason, outcome, dispatchDeadline } = input;
     const uncertain = dispatchDeadline !== undefined && outcome !== "settled";
     // The app's clock, as in the sweep: PostgreSQL's now() can be ahead of it.
-    const nextAttemptAt = new Date();
+    const nextAttemptAt = input.notBefore ?? new Date();
     const [row] = await tx
         .insert(storageDeletions)
         .values({
@@ -59,6 +61,23 @@ export async function queueStorageDeletionInTx(tx: Tx, input: Removal) {
         })
         .returning({ id: storageDeletions.id });
     if (!row) throw new Error("Storage deletion owner does not match");
+}
+
+/** Drop the queued deletion of objects that are gone and whose keys are never used again. */
+export async function forgetStorageDeletions(
+    executor: Pick<typeof db, "delete">,
+    ownerId: string,
+    storageKeys: string[],
+): Promise<void> {
+    if (storageKeys.length === 0) return;
+    await executor
+        .delete(storageDeletions)
+        .where(
+            and(
+                eq(storageDeletions.ownerId, ownerId),
+                inArray(storageDeletions.storageKey, storageKeys),
+            ),
+        );
 }
 
 /** Queue an account's screenshot objects before its locked user row is deleted. */

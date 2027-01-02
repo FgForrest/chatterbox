@@ -1,9 +1,9 @@
 ---
 title: Šifrování uložených dat
-description: Šifrování obálkou AES-256-GCM pro citlivá pole databáze.
+description: Šifrování AES-256-GCM pro citlivá pole databáze a zvuk nahrávek.
 ---
 
-Klepna šifruje uživatelská obsahová pole v databázi algoritmem AES-256-GCM,
+Klepna šifruje uživatelská obsahová pole v databázi a zvuk nahrávek v úložišti algoritmem AES-256-GCM,
 kdy klíč je odvozen z proměnné prostředí `ENCRYPTION_KEY`, kterou již běhové prostředí
 vyžaduje.
 
@@ -34,6 +34,25 @@ Předchozí šifrování (beze změny):
 - `plaud_connections.bearer_token`
 - `api_credentials.api_key`
 
+### Zvuk nahrávek v úložišti
+
+Při výchozí hodnotě `AUDIO_ENCRYPTION=all` a při hodnotě `new` Klepna šifruje vše, co
+zapisuje do místního nebo S3 úložiště: zvuk nahrávek, části posílané rozšířením pro
+nahrávání, nahraná zdrojová videa a výsledky střihu. Každý soubor má vlastní náhodný klíč,
+zabalený pod `ENCRYPTION_KEY` a uložený v hlavičce souboru. Soubor se šifruje po úsecích
+64 KiB, takže se v přehrávači dá dál přeskakovat. Přehrávání změněného, zkráceného nebo
+přeházeného souboru se zastaví na poškozeném místě.
+
+- **Dříve uložený zvuk se při hodnotě `all` převede.** Při startu a pak každých pár hodin Klepna vyhledá
+  nahrávky, o kterých neví, že jsou šifrované, a na pozadí je po jedné převede. Zapíše
+  šifrovanou kopii, přečte ji zpět, porovná a teprve potom jí nahradí původní soubor.
+  Nahrávky jdou dál přehrát; u místního úložiště se může přehrávání nebo stahování, které
+  zrovna v tu chvíli běží, přerušit a je potřeba ho spustit znovu. Při hodnotě `new` zůstane dříve uložený zvuk, jak je.
+- **Soubory ve složce úložiště si nechají názvy, ale přímo se nepřehrají.** Přehrajte je
+  nebo stáhněte v Klepně, případně použijte export do složky nebo zálohu.
+- **`off` vypne šifrování nových souborů.** Už zašifrované soubory tak zůstanou a Klepna je
+  dál přečte.
+
 Mimo rozsah této vrstvy:
 
 - **Čitelné názvy.** `recordings.storage_path` a `recordings.storage_filename` mohou
@@ -42,10 +61,15 @@ Mimo rozsah této vrstvy:
   šifrování do `folder_export_directories.directory_name` a `.logical_path`,
   `folder_export_placements.directory_name` a `.logical_path` a do polí `logical_path`
   v tabulkách `folder_export_materializations`, `filesystem_export_nodes` a `drive_export_nodes`.
-- **Zvukové soubory, přepisy a shrnutí v úložišti a složkové exporty.** Klepna je
-  zapisuje bez aplikačního šifrování. Kdo může číst z úložiště nebo z cíle exportu,
+- **Soubory přepisů a shrnutí, složkové exporty, zálohy a zvuk, který nechaly nešifrovaný
+  hodnoty `new` nebo `off`.** Nejsou šifrované. Kdo může číst z úložiště nebo z cíle exportu,
   může číst zde uložené názvy i soubory včetně exportované pošty. Původní e-mailové
   zprávy jsou v primárním úložišti zašifrované a jejich klíče vycházejí z identifikátorů.
+- **Dočasné soubory.** Střih, spojování částí z rozšíření, převod videa a příprava zvuku
+  pro přepis nebo křivku zapisují nešifrovaná data do dočasného adresáře serveru a po
+  dokončení je smažou. Násilně ukončený proces je tam může nechat.
+- **Zaměněné soubory.** Kdo může do úložiště zapisovat, může zaměnit jednu zašifrovanou
+  nahrávku za jinou z téže instance a Klepna to nepozná.
 - **Vyhledávání.** Fulltextové vyhledávání v přepisech zatím není implementováno,
   takže šifrováním `text` nedochází ke zhoršení funkce. Pokud bude vyhledávání
   doplněno později, bude potřeba HMAC index ztokenizovaných dat — nikoliv tato úprava.
@@ -55,6 +79,7 @@ Mimo rozsah této vrstvy:
 ## Proti čemu toto chrání
 
 - Odcizené zálohy nebo snímky databáze
+- Odcizený disk úložiště, S3 kontejner nebo jejich kopie, pokud jde o zvuk zapsaný šifrovaně
 - Přístup k replikám pro čtení bez přístupu k aplikačnímu serveru
 - SQL-injection, která pouze čte, ale nespouští kód aplikace
 - Operátoři s přístupem pouze k databázi potřebují ke čtení šifrovaných polí klíč
@@ -89,8 +114,9 @@ na stejném stroji jako Váš Klepna instance. Server stále drží
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Ztráta klíče znamená, že šifrovaný obsah nebude možné obnovit. Klíč
-zálohujte odděleně od databáze.
+Ztráta klíče znamená, že šifrovaný obsah včetně zvuku nahrávek nebude možné obnovit.
+Klíč zálohujte odděleně od databáze i úložiště. Každý šifrovaný zvukový soubor nese ID
+svého klíče, takže při špatném klíči chyba v logu řekne, který klíč soubor potřebuje.
 
 Soubory záloh vytvořené nástrojem `/api/backup` jsou **v otevřeném textu** záměrně —
 jde o uživatelský export. Ukládejte je stejně pečlivě, jako byste ukládali
@@ -139,3 +165,47 @@ bun scripts/encrypt-backfill.ts
 
 Skript je idempotentní (přeskakuje řádky již ve formátu `v1:`), pracuje po dávkách
 a lze jej bezpečně přerušit a později opět spustit.
+
+<span id="audio" />
+
+### Zvuk
+
+Při `AUDIO_ENCRYPTION=all` převádí starší zvuk aplikace sama. Obraz obsahuje i příkaz
+pro případy, kdy to chcete udělat ručně. Řídí se samotnými soubory, ne tím, co si
+pamatuje databáze, takže najde i zvuk, který nešifrovaně zapsalo starší vydání.
+
+```bash
+# Spočítá nahrávky podle podoby; vypíše chybějící soubory a ty zašifrované jiným klíčem
+docker compose exec app bun audio-encryption.js status
+
+# Zašifruje, co je uložené nešifrovaně, například při AUDIO_ENCRYPTION=new
+docker compose exec app bun audio-encryption.js encrypt
+
+# Zapíše všechny nahrávky zpět nešifrovaně; běžící aplikace musí mít AUDIO_ENCRYPTION=off
+docker compose exec app bun audio-encryption.js decrypt
+```
+
+`--user <id>` každý z nich omezí na jednoho člověka. Všechny tři jde přerušit pomocí
+Ctrl+C a spustit znovu. Nahrávka se nahradí až poté, co se její nová kopie přečte zpět
+a porovná. `encrypt` a `decrypt` čekají na běžící zálohu a na přejmenování souborů
+a na konci nahrávky podle podoby znovu spočítají. Každý příkaz skončí chybovým kódem,
+když některý soubor chybí nebo nejde přečíst nebo když se nahrávku nepodařilo převést.
+`status` čte jen začátek souboru, takže poškození dál v souboru nepozná. Po násilném ukončení procesu může
+v úložišti zůstat kopie ve složce `.audio-encryption`; smazat ji můžete, když žádný
+převod neběží.
+
+Příkaz se týká hotových nahrávek. Zvuk nahrávky, která se ještě odesílá, a video
+čekající na převod zůstanou ve své podobě.
+
+K dešifrování souboru z kopie úložiště stačí soubor a klíč, bez databáze a bez běžící
+aplikace:
+
+```bash
+export ENCRYPTION_KEY=...
+docker run --rm --user "$(id -u):$(id -g)" --entrypoint bun -e ENCRYPTION_KEY -v "$PWD:/data" \
+  ghcr.io/fgforrest/chatterbox:latest \
+  decrypt-audio-file.js /data/schuzka.mp3 /data/schuzka-nesifrovana.mp3
+```
+
+Nikdy nepřepíše existující soubor a po poškozeném vstupu nebo vstupu s jiným klíčem
+žádný nenechá.

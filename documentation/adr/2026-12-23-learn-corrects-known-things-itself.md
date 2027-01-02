@@ -9,7 +9,7 @@ prs: [603]
 areas: [src/lib/learn/automatic-corrections.ts, src/lib/learn/fingerprint.ts, src/lib/learn/fingerprint-hmac.ts, src/lib/learn/learn-job-handler.ts, src/lib/learn/correction-pass-job.ts, src/lib/knowledge/corrections.ts]
 supersedes: [2026-09-30-learn, 2026-10-02-almanac-guided-transcript-correction, 2026-11-02-quick-finish-of-reviews]
 superseded-by: []
-relates: []
+relates: [2026-12-31-learn-final-pass-reads-again]
 ---
 
 # Learn corrects misheard names of known things without asking

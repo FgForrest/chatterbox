@@ -1,7 +1,7 @@
 ---
 title: Claude Code and Codex subscriptions serve summaries through a locked-down, locally built sidecar
 date: 2026-09-28
-updated: 2026-10-22 17:05
+updated: 2026-12-30 22:45
 status: accepted
 kind: infrastructure
 issues: []
@@ -9,7 +9,7 @@ prs: [11, 12, 13, 63]
 areas: [agent-bridge, src/lib/ai/provider-presets.ts, docker-compose.yml, scripts/build-agent-bridge.sh]
 supersedes: []
 superseded-by: []
-relates: [2026-09-30-learn, 2026-10-19-ai-cost-per-provider-card]
+relates: [2026-09-30-learn, 2026-10-19-ai-cost-per-provider-card, 2026-12-30-screenshots-reach-a-model-by-one-provider-switch]
 ---
 
 # Claude Code and Codex subscriptions serve summaries through a locked-down, locally built sidecar
@@ -165,6 +165,12 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   cannot be removed in the tested versions and relies on the read-only sandbox.
 - **CI does not build the bridge Dockerfile.** A `COPY` line that omitted `lib.mjs` shipped with
   every test green, because the tests import the source tree.
+- **A model on the operator's own server runs through Codex and a loopback adapter**
+  (`agent-bridge/responses-adapter.mjs`), only for ids named in `BRIDGE_PRIVATE_MODELS`. It exists
+  because vLLM 0.22 reads neither Codex's tool `namespace` nor tools together with a JSON Schema;
+  no Codex setting of 0.174 or 0.180 sends the plain form. Drop it once the server handles both:
+  newer vLLM versions claim namespaces, which was not tested. Ids that look hosted are refused, so
+  a lost setting cannot send a transcript to a vendor.
 - **Terms:** both subscriptions are licensed for the individual subscriber, and neither vendor
   documents the headless token as a backend path. Keeping one API-key provider as a fallback is the
   documented insurance.
@@ -175,6 +181,8 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   knowledge tools over MCP and answers in a JSON Schema.
 - [2026-10-19-ai-cost-per-provider-card](2026-10-19-ai-cost-per-provider-card.md): a card's own
   price is the fallback when the bridge reports tokens without a cost.
+- [2026-12-30-screenshots-reach-a-model-by-one-provider-switch](2026-12-30-screenshots-reach-a-model-by-one-provider-switch.md):
+  the bridge passes pictures on and says so in `/health`.
 
 ## Timeline
 
@@ -190,3 +198,6 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   fitting status (PR #158).
 - **2026-10-22**: follow-up: newest Codex model priced (PR #231).
 - **2026-10-22**: reconstructed from session history, memories and PR descriptions.
+- **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged (PR #627).
+- **2027-01-01**: follow-ups: the request's system messages replace the CLIs' own coding prompts
+  (PR #639); models of the operator's own server run through Codex (PR #640).

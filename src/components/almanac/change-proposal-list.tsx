@@ -5,13 +5,29 @@ import { useRouter } from "next/navigation";
 import { useExtracted, useFormatter } from "next-intl";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+    PERSON_CHANGE_OPS,
+    PersonChangeImpact,
+    PersonChangeSummary,
+} from "@/components/almanac/person-change";
+import {
+    StatementImpact,
+    StatementSummary,
+} from "@/components/almanac/statement-change";
+import {
+    VOCABULARY_CHANGE_OPS,
+    VocabularyChangeImpact,
+    VocabularyChangeSummary,
+} from "@/components/almanac/vocabulary-change";
 import { useConfirm } from "@/components/confirm-dialog";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import {
     FactEvidenceLinks,
     FactSideName,
 } from "@/components/people/known-facts";
 import { Button } from "@/components/ui/button";
 import { getApiErrorMessage } from "@/lib/api-errors";
+import { isHarmlessChange } from "@/lib/knowledge/change-consent";
 import type {
     ChangeOutcome,
     ChangeSubjectView,
@@ -23,25 +39,49 @@ import type { RelationPageFact } from "@/lib/knowledge/fact-page";
 import { useVocabularyLabels } from "@/lib/knowledge/vocabulary-labels";
 
 const GROUP_ORDER: readonly ChangeView["op"][] = [
+    "settle_conflict",
+    "add_fact",
+    "replace_fact",
+    "delete_facts",
     "merge_records",
     "not_duplicates",
     "update_record",
+    "set_email",
+    "add_name",
+    "remove_name",
+    "revert_correction",
+    "person_to_thing",
+    "delete_person",
     "reject_record",
+    "allow_rejected",
+    "undo_share_additions",
+    "create_thing",
     "merge_types",
     "rename_type",
     "keep_type",
+    "create_type",
     "merge_relations",
+    "reshape_relation",
     "reject_relation",
     "rename_relation",
     "keep_relation",
+    "create_relation",
+    "decide_suggestion",
+    "unknown",
 ];
 
-/** Proposals a curator's agent sent, for a curator to apply or decline change by change. */
+/**
+ * Proposals a person's agent sent, for them to apply or decline change by
+ * change: to the Organization's Almanac in Care, or (`personal`) to their own
+ * in Review.
+ */
 export function ChangeProposalList({
     proposals,
+    personal = false,
     focus,
 }: {
     proposals: ProposalView[];
+    personal?: boolean;
     focus?: string | null;
 }) {
     return (
@@ -50,6 +90,7 @@ export function ChangeProposalList({
                 <ProposalCard
                     key={proposal.id}
                     proposal={proposal}
+                    personal={personal}
                     focused={proposal.id === focus}
                 />
             ))}
@@ -59,9 +100,11 @@ export function ChangeProposalList({
 
 function ProposalCard({
     proposal: initial,
+    personal,
     focused,
 }: {
     proposal: ProposalView;
+    personal: boolean;
     focused: boolean;
 }) {
     const i18n = useExtracted();
@@ -72,7 +115,12 @@ function ProposalCard({
     useEffect(() => setProposal(initial), [initial]);
     const open = proposal.changes.filter((change) => change.state === "open");
     const [selected, setSelected] = useState<Set<number>>(
-        () => new Set(open.map((change) => change.index)),
+        () =>
+            new Set(
+                open
+                    .filter((change) => isHarmlessChange(change.op))
+                    .map((change) => change.index),
+            ),
     );
     const [busy, setBusy] = useState(false);
     const card = useRef<HTMLElement>(null);
@@ -81,6 +129,7 @@ function ProposalCard({
     }, [focused]);
 
     const chosen = open.filter((change) => selected.has(change.index));
+    const applicable = chosen.filter((change) => change.op !== "unknown");
     function toggle(index: number) {
         setSelected((current) => {
             const next = new Set(current);
@@ -90,15 +139,74 @@ function ProposalCard({
     }
 
     async function decide(decision: "apply" | "decline") {
-        if (chosen.length === 0 || busy) return;
+        const changes = decision === "apply" ? applicable : chosen;
+        if (changes.length === 0 || busy) return;
         const deletions = [
             chosen.some((change) => change.op === "reject_relation") &&
-                i18n(
-                    "Rejecting a relation deletes its facts, members' facts included.",
-                ),
+                (personal
+                    ? i18n("Deleting a relation deletes its facts.")
+                    : i18n(
+                          "Rejecting a relation deletes its facts, members' facts included.",
+                      )),
             chosen.some((change) => change.op === "reject_record") &&
+                (personal
+                    ? i18n(
+                          "Deleting a thing deletes all facts, nicknames and corrections about it too.",
+                      )
+                    : i18n(
+                          "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
+                      )),
+            chosen.some((change) => change.op === "delete_person") &&
+                (personal
+                    ? i18n(
+                          "Deleting a person deletes all facts, notes, nicknames and corrections about them.",
+                      )
+                    : i18n(
+                          "Deleting a person deletes all facts, notes, nicknames and corrections about them, members' included.",
+                      )),
+            chosen.some((change) => change.op === "person_to_thing") &&
                 i18n(
-                    "Rejecting a thing deletes it with all facts, notes, nicknames and corrections about it, members' included.",
+                    "What becomes a thing is no longer a speaker and has no tasks or e-mail.",
+                ),
+            chosen.some((change) => change.email?.account && !personal) &&
+                i18n(
+                    "Whoever signs in with a new e-mail gets the tasks assigned to that person.",
+                ),
+            chosen.some((change) => change.op === "reshape_relation") &&
+                (personal
+                    ? i18n(
+                          "Facts a relation's new shape has no place for are deleted.",
+                      )
+                    : i18n(
+                          "Facts a relation's new shape has no place for are deleted, members' included.",
+                      )),
+            chosen.some((change) => change.op === "undo_share_additions") &&
+                i18n("What a share added is removed; the item stays shared."),
+            chosen.some((change) => change.op === "revert_correction") &&
+                i18n("Corrections taken back are deleted."),
+            chosen.some(
+                (change) =>
+                    change.op === "delete_facts" ||
+                    change.op === "replace_fact",
+            ) &&
+                i18n(
+                    "Facts deleted or corrected go with the quotes that supported them.",
+                ),
+            chosen.some(
+                (change) =>
+                    change.op === "settle_conflict" &&
+                    change.conflict?.heard !== undefined,
+            ) &&
+                i18n(
+                    "Corrections pointing at someone or something else are deleted.",
+                ),
+            chosen.some(
+                (change) =>
+                    change.suggestion !== undefined &&
+                    change.suggestion.decision !== "decline",
+            ) &&
+                i18n(
+                    "Members' own relations of a suggested name turn into the Organization's.",
                 ),
         ].filter((sentence) => sentence !== false);
         if (
@@ -107,7 +215,7 @@ function ProposalCard({
             !(await confirm({
                 title: i18n(
                     "Apply {count, plural, one {# change} other {# changes}}?",
-                    { count: chosen.length },
+                    { count: changes.length },
                 ),
                 description: [
                     ...deletions,
@@ -128,7 +236,7 @@ function ProposalCard({
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({
                         decision,
-                        changes: chosen.map((change) => change.index),
+                        changes: changes.map((change) => change.index),
                     }),
                 },
             );
@@ -187,6 +295,7 @@ function ProposalCard({
                         { count: stale },
                     ),
                 );
+            if (personal) announceLearnReviewsChanged();
             router.refresh();
         } catch (error) {
             toast.error(
@@ -246,7 +355,45 @@ function ProposalCard({
             case "update_record":
                 return i18n("Edit people and things");
             case "reject_record":
-                return i18n("Reject things for good");
+                return personal
+                    ? i18n("Delete things")
+                    : i18n("Reject things for good");
+            case "delete_person":
+                return i18n("Delete people");
+            case "person_to_thing":
+                return i18n("Not people but things");
+            case "set_email":
+                return i18n("Change e-mails");
+            case "add_name":
+                return i18n("Add nicknames");
+            case "remove_name":
+                return i18n("Remove other names");
+            case "revert_correction":
+                return i18n("Take back corrections in transcripts");
+            case "add_fact":
+                return i18n("Add facts");
+            case "replace_fact":
+                return i18n("Correct facts");
+            case "delete_facts":
+                return i18n("Delete facts");
+            case "settle_conflict":
+                return i18n("Settle conflicts");
+            case "decide_suggestion":
+                return i18n("Relations members suggested");
+            case "create_relation":
+                return i18n("New relations");
+            case "create_type":
+                return i18n("New types of things");
+            case "create_thing":
+                return i18n("New things");
+            case "reshape_relation":
+                return i18n("Change what relations relate");
+            case "allow_rejected":
+                return i18n("Allow rejected things again");
+            case "undo_share_additions":
+                return i18n("Take back what shares added");
+            case "unknown":
+                return i18n("Changes this version does not know");
         }
     }
     return (
@@ -258,6 +405,15 @@ function ProposalCard({
             <header className="space-y-1">
                 <h2 className="text-sm font-semibold">{proposal.title}</h2>
                 <p className="text-xs text-muted-foreground">{byline()}</p>
+                {open.length > 0 && (
+                    <p className="text-xs text-muted-foreground">
+                        {personal
+                            ? i18n("Only you see this proposal.")
+                            : i18n(
+                                  "Only you see this proposal. Other curators see its changes once you apply them.",
+                              )}
+                    </p>
+                )}
             </header>
             {GROUP_ORDER.map((op) => {
                 const changes = proposal.changes.filter(
@@ -274,6 +430,7 @@ function ProposalCard({
                                 <ChangeRow
                                     key={change.index}
                                     proposalId={proposal.id}
+                                    personal={personal}
                                     change={change}
                                     checked={selected.has(change.index)}
                                     onToggle={() => toggle(change.index)}
@@ -287,11 +444,11 @@ function ProposalCard({
                 <footer className="flex flex-wrap gap-2 border-t pt-3">
                     <Button
                         size="sm"
-                        disabled={busy || chosen.length === 0}
+                        disabled={busy || applicable.length === 0}
                         onClick={() => void decide("apply")}
                     >
                         {i18n("Apply selected ({count, number})", {
-                            count: chosen.length,
+                            count: applicable.length,
                         })}
                     </Button>
                     <Button
@@ -304,6 +461,22 @@ function ProposalCard({
                             count: chosen.length,
                         })}
                     </Button>
+                    {chosen.length < open.length && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() =>
+                                setSelected(
+                                    new Set(open.map((change) => change.index)),
+                                )
+                            }
+                        >
+                            {i18n("Select all ({count, number})", {
+                                count: open.length,
+                            })}
+                        </Button>
+                    )}
                 </footer>
             )}
         </article>
@@ -312,11 +485,13 @@ function ProposalCard({
 
 function ChangeRow({
     proposalId,
+    personal,
     change,
     checked,
     onToggle,
 }: {
     proposalId: string;
+    personal: boolean;
     change: ChangeView;
     checked: boolean;
     onToggle: () => void;
@@ -392,7 +567,22 @@ function ChangeRow({
 
     let summary: ReactNode;
     let impact: ReactNode = null;
-    if (change.op === "merge_records" && change.into) {
+    if (
+        change.op === "add_fact" ||
+        change.op === "replace_fact" ||
+        change.op === "delete_facts" ||
+        change.op === "settle_conflict" ||
+        change.op === "decide_suggestion"
+    ) {
+        summary = <StatementSummary change={change} />;
+        impact = <StatementImpact change={change} />;
+    } else if (PERSON_CHANGE_OPS.has(change.op)) {
+        summary = <PersonChangeSummary change={change} />;
+        impact = <PersonChangeImpact change={change} personal={personal} />;
+    } else if (VOCABULARY_CHANGE_OPS.has(change.op)) {
+        summary = <VocabularyChangeSummary change={change} />;
+        impact = <VocabularyChangeImpact change={change} personal={personal} />;
+    } else if (change.op === "merge_records" && change.into) {
         summary = mergeLine(
             recordName,
             recordName({
@@ -413,10 +603,15 @@ function ChangeRow({
                     </p>
                 )}
                 <p>
-                    {i18n(
-                        "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Other names, recordings, mail and members' own facts and notes move too. This cannot be undone.",
-                        { count: orgFacts },
-                    )}
+                    {personal
+                        ? i18n(
+                              "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}}. Other names, recordings, mail and notes move too. This cannot be undone.",
+                              { count: orgFacts },
+                          )
+                        : i18n(
+                              "Moves {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Other names, recordings, mail and members' own facts and notes move too. This cannot be undone.",
+                              { count: orgFacts },
+                          )}
                 </p>
                 {change.recordKind === "person" && (
                     <p className="font-medium text-foreground">
@@ -451,7 +646,7 @@ function ChangeRow({
         impact = (
             <p className="text-xs text-muted-foreground">
                 {i18n(
-                    "Both stay, and Care no longer offers them as duplicates.",
+                    "Both stay, and Organization care no longer offers them as duplicates.",
                 )}
             </p>
         );
@@ -489,23 +684,34 @@ function ChangeRow({
         impact = (
             <div className="space-y-1 text-xs text-muted-foreground">
                 <p className={open ? "font-medium text-destructive" : ""}>
-                    {i18n(
-                        "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization, earlier values included. Members' facts and notes about it, its nicknames and the corrections in transcripts that link to it are deleted too.",
-                        { count: orgFacts },
-                    )}
+                    {personal
+                        ? i18n(
+                              "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} about it, earlier values included, with its nicknames and the corrections in transcripts that link to it.",
+                              { count: orgFacts },
+                          )
+                        : i18n(
+                              "Deletes the thing and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization, earlier values included. Members' facts and notes about it, its nicknames and the corrections in transcripts that link to it are deleted too.",
+                              { count: orgFacts },
+                          )}
                 </p>
                 <p>
-                    {i18n(
-                        "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Care. Things members keep for themselves stay.",
-                    )}
+                    {personal
+                        ? i18n(
+                              "Its name is not remembered, so Learn may suggest it again.",
+                          )
+                        : i18n(
+                              "Its name is remembered: neither Learn nor sharing adds it to the Organization again, until a curator allows it in Organization care. Things members keep for themselves stay.",
+                          )}
                 </p>
-                {change.alsoNamed && change.alsoNamed.length > 0 && (
-                    <p>
-                        {i18n("So are the names merged into it: {names}.", {
-                            names: change.alsoNamed.join(", "),
-                        })}
-                    </p>
-                )}
+                {!personal &&
+                    change.alsoNamed &&
+                    change.alsoNamed.length > 0 && (
+                        <p>
+                            {i18n("So are the names merged into it: {names}.", {
+                                names: change.alsoNamed.join(", "),
+                            })}
+                        </p>
+                    )}
             </div>
         );
     } else if (change.op === "merge_types" && change.into) {
@@ -616,11 +822,20 @@ function ChangeRow({
             <p
                 className={`text-xs ${open ? "font-medium text-destructive" : "text-muted-foreground"}`}
             >
-                {i18n(
-                    "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Members' facts with it are deleted too; a member whose own relation was adopted as this one gets it back, with their facts.",
-                    { count: orgFacts },
-                )}
+                {personal
+                    ? i18n(
+                          "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} with it.",
+                          { count: orgFacts },
+                      )
+                    : i18n(
+                          "Deletes the relation and {count, plural, =0 {no facts} one {# fact} other {# facts}} of the Organization. Members' facts with it are deleted too; a member whose own relation was adopted as this one gets it back, with their facts.",
+                          { count: orgFacts },
+                      )}
             </p>
+        );
+    } else if (change.op === "unknown") {
+        summary = i18n(
+            "A newer version stored this change. Here you can only decline it.",
         );
     } else if (change.op === "rename_relation") {
         const relation = change.subjects[0];
@@ -657,7 +872,10 @@ function ChangeRow({
     const unfolded: { key: string; label: string }[] =
         change.op === "merge_relations" ||
         change.op === "reject_relation" ||
+        change.op === "reshape_relation" ||
         change.op === "reject_record" ||
+        change.op === "delete_person" ||
+        change.op === "person_to_thing" ||
         change.op === "merge_records"
             ? change.subjects.filter(
                   (subject) => subject.layer !== "gone" && subject.orgFacts > 0,
@@ -730,6 +948,14 @@ function ChangeRow({
                 {!open && (
                     <p className="text-xs text-muted-foreground">
                         {decision()}
+                        {change.decidedVia && change.state !== "stale" && (
+                            <>
+                                {" "}
+                                {i18n("Through an agent ({client}).", {
+                                    client: change.decidedVia,
+                                })}
+                            </>
+                        )}
                     </p>
                 )}
                 {open &&
@@ -770,7 +996,7 @@ function SubjectName({ label, gone }: { label: string; gone: boolean }) {
     );
 }
 
-/** The Organization's facts of one relation or about one record, loaded when unfolded. */
+/** The Almanac's facts of one relation or about one record, loaded when unfolded. */
 function SubjectFacts({
     proposalId,
     query,

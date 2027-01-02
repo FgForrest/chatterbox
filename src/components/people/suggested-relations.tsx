@@ -23,9 +23,18 @@ interface TypeChoice {
     label: string;
 }
 
+/** What {@link SuggestedRelations} shows. */
+export interface SuggestedRelationsProps {
+    phrases: SuggestedPhrase[];
+    /** Phrase ids, alike ones together (`groupPhrases`). */
+    groups: string[][];
+    entityTypes: TypeChoice[];
+    relationTypes: TypeChoice[];
+}
+
 /**
- * The relation phrases members suggested, for the organization account to
- * decide (Phase 6): alike ones grouped, each made an Organization
+ * The relation phrases members suggested, for a curator to
+ * decide: alike ones grouped, each made an Organization
  * relation, pointed at one the Organization or the core has, or declined.
  */
 export function SuggestedRelations({
@@ -33,13 +42,7 @@ export function SuggestedRelations({
     groups,
     entityTypes,
     relationTypes,
-}: {
-    phrases: SuggestedPhrase[];
-    /** Phrase ids, alike ones together (`groupPhrases`). */
-    groups: string[][];
-    entityTypes: TypeChoice[];
-    relationTypes: TypeChoice[];
-}) {
+}: SuggestedRelationsProps) {
     const i18n = useExtracted();
     const byId = new Map(phrases.map((phrase) => [phrase.id, phrase]));
     if (phrases.length === 0) {
@@ -49,29 +52,69 @@ export function SuggestedRelations({
             </p>
         );
     }
+    const isOpen = (id: string) => byId.get(id)?.status === "open";
+    const waiting = groups
+        .map((group) => group.filter(isOpen))
+        .filter((group) => group.length > 0);
+    const decided = groups
+        .flat()
+        .flatMap((id) => byId.get(id) ?? [])
+        .filter((phrase) => phrase.status !== "open");
     return (
-        <ul className="divide-y rounded-lg border">
-            {groups.map((group) => (
-                <li key={group.join(",")} className="space-y-3 p-3">
-                    {group.length > 1 && (
-                        <p className="text-xs text-muted-foreground">
-                            {i18n("Alike: decide them together")}
-                        </p>
-                    )}
-                    {group.map((id) => {
-                        const phrase = byId.get(id);
-                        return phrase ? (
-                            <PhraseRow
-                                key={id}
-                                phrase={phrase}
-                                entityTypes={entityTypes}
-                                relationTypes={relationTypes}
-                            />
-                        ) : null;
-                    })}
-                </li>
-            ))}
-        </ul>
+        <div className="space-y-3">
+            {waiting.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                    {i18n("No suggestion is waiting.")}
+                </p>
+            ) : (
+                <ul className="divide-y rounded-lg border">
+                    {waiting.map((group) => (
+                        <li key={group.join(",")} className="space-y-3 p-3">
+                            {group.length > 1 && (
+                                <p className="text-xs text-muted-foreground">
+                                    {i18n("Alike: decide them together")}
+                                </p>
+                            )}
+                            {group.map((id) => {
+                                const phrase = byId.get(id);
+                                return phrase ? (
+                                    <PhraseRow
+                                        key={id}
+                                        phrase={phrase}
+                                        entityTypes={entityTypes}
+                                        relationTypes={relationTypes}
+                                    />
+                                ) : null;
+                            })}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {decided.length > 0 && (
+                <details className="rounded-lg border px-3 py-2 text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">
+                        {i18n("Decided earlier ({count, number})", {
+                            count: decided.length,
+                        })}
+                    </summary>
+                    <ul className="mt-2 space-y-1">
+                        {decided.map((phrase) => (
+                            <li
+                                key={phrase.id}
+                                className="flex items-center justify-between gap-4"
+                            >
+                                <span>{phrase.phrase}</span>
+                                <span className="text-muted-foreground">
+                                    {phrase.status === "adopted"
+                                        ? i18n("Adopted")
+                                        : i18n("Declined")}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </details>
+            )}
+        </div>
     );
 }
 
@@ -88,9 +131,9 @@ function PhraseRow({
     const labels = useVocabularyLabels();
     const router = useRouter();
     const [busy, setBusy] = useState(false);
-    const [mapTo, setMapTo] = useState(relationTypes[0]?.key ?? "");
+    // Neither this nor the types below are preselected: a decision cannot be changed later.
+    const [mapTo, setMapTo] = useState("");
     const [label, setLabel] = useState(phrase.phrase);
-    // Neither is preselected: what a relation relates cannot be changed later.
     const [subject, setSubject] = useState("");
     // An entity type, or `TEXT_OBJECT`.
     const [object, setObject] = useState("");
@@ -125,18 +168,6 @@ function PhraseRow({
     const members = i18n("{count, plural, one {# member} other {# members}}", {
         count: phrase.count,
     });
-    if (phrase.status !== "open") {
-        return (
-            <div className="flex items-center justify-between gap-4 text-sm">
-                <span>{phrase.phrase}</span>
-                <span className="text-muted-foreground">
-                    {phrase.status === "adopted"
-                        ? i18n("Adopted")
-                        : i18n("Declined")}
-                </span>
-            </div>
-        );
-    }
     return (
         <div className="space-y-2 text-sm">
             <div className="flex items-center justify-between gap-4">
@@ -150,6 +181,9 @@ function PhraseRow({
                     value={mapTo}
                     onChange={(event) => setMapTo(event.target.value)}
                 >
+                    <option value="" disabled>
+                        {i18n("Choose…")}
+                    </option>
                     {relationTypes.map((type) => (
                         <option key={type.key} value={type.key}>
                             {labels.relation(type.key, type.label)}

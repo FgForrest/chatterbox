@@ -128,12 +128,30 @@ docker compose pull && docker compose up -d
 Předchozí obraz nespouštějte nad databází po aktualizaci. Může v ní zobrazit
 vyřešené návrhy jako čekající a jejich přijetí může použít zastaralou změnu.
 
+### Tabulky bývalého hostovaného režimu
+
+Vydání novější než 2026.46 mažou 11 tabulek a 9 sloupců tabulky `users`, které
+bývalý hostovaný režim používal pro platby, kampaně a newsletter (migrace 0181).
+Od vydání 2026.45 je nic nečte ani nezapisuje a vlastní instance je nikdy
+nepoužívala, až na dvě výjimky. V `users.marketing_email_consent` může být volba
+někdejšího přepínače **Aktualizace produktu**, která na vlastní instanci neměla žádný
+účinek, a v `install_script_hits` počty stažení, pokud instance poskytovala někdejší
+`install.sh`. Případná data v nich se smažou nenávratně.
+
+- **Před aktualizací vytvořte `pg_dump`.** Vydání 2026.46 a starší na aktualizované
+  databázi nefungují, takže každý návrat k nim vyžaduje tento výpis. Nejprve dokončete
+  kroky, které oddíly níže popisují pro nové vydání (například dešifrování zvuku), pak
+  zastavte aplikaci, obnovte výpis a spusťte starší vydání.
+- **Zastavte všechny procesy aplikace ve starším vydání**, než spustíte nové. Po
+  odstranění sloupců přestanou fungovat.
+
 ### Snímky obrazovky ze schůzek
 
 Vydání novější než 2026.45 přijímají snímky pořízené rozšířením pro nahrávání
 schůzek verze 0.12.0 nebo novější. Nic se nezapíná a žádné nastavení nepřibylo.
-Rozšíření zjišťuje možnosti serveru jednou denně a při startu prohlížeče, takže se
-fotoaparát může objevit až den po aktualizaci.
+Rozšíření verze 0.12.1 a novější aktualizaci pozná, když rozšíření nebo schůzku
+otevřete. Verze 0.12.0 se ptá jednou denně a při startu prohlížeče, takže pokud
+fotoaparát chybí, prohlížeč restartujte. Fotoaparát se objeví od příští nahrávky.
 
 - Při aktualizaci z vydání staršího než 2026.45 zastavte všechny procesy aplikace,
   než spustíte novou verzi. Starší verze snímky nezná a mohla by nahrávku dokončit
@@ -144,6 +162,117 @@ fotoaparát může objevit až den po aktualizaci.
   zmiňuje; výchozí text ano.
 - Jakmile server přijme první snímek, vracejte se jen k vydání 2026.45 nebo
   novějšímu, které snímky umí ukládat, zálohovat a mazat.
+
+### Snímky obrazovky ve shrnutí
+
+Vydání novější než 2026.46 umějí poslat snímky ze schůzky modelu, který píše
+shrnutí. Nic se neposílá, dokud někdo u poskytovatele v **Nastavení →
+Poskytovatelé** nezapne **Model čte obrázky**. Do té doby se model dozví jen to,
+kdy který snímek vznikl. Hotová shrnutí se nezmění ani neoznačí jako zastaralá.
+Migrace (0178) přidává jeden sloupec `api_credentials.reads_images`, který je
+u všech dosavadních poskytovatelů vypnutý.
+
+Pokud používáte Claude Code nebo Codex, sestavte z tohoto vydání znovu můstek, aby
+snímky předával. Žádné nastavení nepřibylo:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+Do té doby vše funguje jako dřív a tito poskytovatelé dostávají jen časy snímků.
+
+### Kratší prompty přes můstek
+
+Vydání novější než 2026.46 přestávají s každým požadavkem posílat vlastní
+programátorské prompty Claude Code a Codexu. Každý požadavek tak ušetří několik
+tisíc vstupních tokenů. Žádné nastavení nepřibylo. Pokud můstek používáte, sestavte
+ho z tohoto vydání znovu. Do té doby funguje jako dřív:
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
+### Návrhy změn Almanachu přes MCP
+
+Vydání novější než 2026.46 mění, pro koho může AI klient připojený přes
+[MCP](mcp#proposing-changes) navrhovat změny Almanachu. Nepřibylo žádné
+nastavení, oprávnění ani migrace.
+
+- Čtyři nástroje pro Almanach (co je potřeba uklidit, návrh změn, seznam
+  návrhů a rozhodnutí o nich) má nově každý, jehož klient nese `knowledge:curate`,
+  a to pro vlastní Almanach. Dříve je viděli jen kurátoři. Pokud je klient mít
+  nemá, odeberte mu `knowledge:curate` z rozsahu oprávnění. Almanach Organizace
+  dál vyžaduje `org.curate`.
+- **`knowledge:curate` nově klientovi dovoluje návrh i provést**, včetně smazání
+  a sloučení v Almanachu Organizace, když uvede, že s tím daný člověk výslovně
+  souhlasil. Dosud to mohl jen člověk v aplikaci. Klepna
+  [souhlas nemůže ověřit](mcp#deciding-through-the-client). Pokud to nechcete,
+  odeberte oprávnění z rozsahu klienta, nebo ať si lidé ve svém klientovi zablokují
+  `decide_almanac_changes`.
+- Klient si seznam nástrojů načítá při připojení, takže ho lidé možná budou
+  muset připojit znovu.
+- Návrh pro Organizaci vidí a rozhoduje jen kurátor, jehož klient ho poslal.
+  Návrh, který při aktualizaci ještě čeká, ostatním kurátorům zmizí, takže o
+  čekajících návrzích rozhodněte před aktualizací.
+
+### Nahrávky přes MCP
+
+Vydání novější než 2026.46 přidává oprávnění MCP `recordings:organize`. S ním
+může AI klient [procházet vlastní nahrávky daného člověka a navrhovat, kam je
+zařadit, jak je pojmenovat, jak uspořádat soukromé složky, kdo v nich mluví a které sdílet do složek Organizace](mcp#looking-after-recordings). Každou změnu ten
+člověk potvrdí v Klepně, nebo v konverzaci s klientem, který ji pak provede
+([rozhodování přes klienta](mcp#deciding-through-the-client)).
+Dokud ho nepřidáte, nemá ho nikdo: vytvořte roli u klienta chráněných zdrojů
+MCP, přiřaďte ji lidem a povolte ji klientovi. Pokud máte pro každé oprávnění
+rozsah klienta, vytvořte ho i pod tímto názvem. Bez této role se nic nemění.
+Návrhy ukládá nová tabulka `recording_change_proposals` (migrace 0176), prázdná,
+dokud je nikdo nezačne používat.
+
+### Šifrovaný zvuk nahrávek
+
+Vydání novější než 2026.46 šifrují zvuk nahrávek v úložišti: nový při zápisu
+a **dříve uložený na pozadí po prvním startu**. Nic se nemusí nastavovat. Před
+aktualizací:
+
+- **Zazálohujte úložiště zvuku.** Převod přepíše všechny uložené nahrávky. Každou
+  šifrovanou kopii ověří, než jí nahradí původní soubor.
+- **Zazálohujte `ENCRYPTION_KEY` odděleně od dat.** Bez něj šifrovaný zvuk nejde
+  obnovit.
+- **Nechte volné místo pro největší nahrávku.** Šifrovaná kopie chvíli leží vedle
+  původního souboru.
+- **Pokud nechcete nic převádět, nastavte před prvním startem `AUDIO_ENCRYPTION=new`.**
+  Šifrovat se pak bude jen nový zvuk. Na `all` můžete přejít později.
+- **Pokud více procesů aplikace sdílí jedno úložiště, aktualizujte ve dvou krocích.**
+  Nejprve na všech spusťte vydání 2026.45 nebo novější. Starší proces by zašifrovaný
+  soubor poslal jako poškozený zvuk.
+- **Po uložení šifrovaného zvuku se nevracejte pod verzi 2026.45.** Při hodnotě `all`
+  je to už pár minut po prvním startu. Starší vydání ho
+  nepřehrají, do záloh uloží nečitelný zvuk a smažou nahrané video, jehož převod
+  selže. Pokud se vrátit musíte, nechte nejdřív doběhnout převody a nahrávání
+  z rozšíření a do další aktualizace nedělejte zálohy. Uložený zvuk se potom zase
+  přehraje. Co vydání 2026.45 nebo 2026.46 zapíše přes převedenou nahrávku, zůstane
+  nešifrované, dokud nespustíte
+  [`audio-encryption.js encrypt`](../reference/encryption-at-rest#audio). Aby se zvuk
+  po návratu pod verzi 2026.45 dal přehrát, nastavte nejdřív `AUDIO_ENCRYPTION=off`,
+  spusťte `docker compose up -d`, nechte doběhnout odesílání nahrávek a převody videí
+  a spouštějte `audio-encryption.js decrypt`, dokud neskončí bez chyby.
+
+Převod po restartu pokračuje. Pozastaví se, když se vytváří záloha nebo se
+přejmenovávají soubory daného člověka; pokud restart přerušil zálohu, může pauza trvat
+až tři a půl hodiny. Řádky `[audio-encryption]` v logu uvádějí důvod pauzy a na konci
+říkají, kolik nahrávek se převedlo, kolik jich mělo
+chybějící nebo nečitelný soubor a u kolika převod selhal. Takové soubory zůstanou, jak
+jsou, a převod je zkusí znovu každých pár hodin a při dalším startu. Migrace (0177) přidává jeden prázdný sloupec `recordings.audio_encryption`.
+V kontejneru s verzováním zůstanou nešifrované verze, dokud je neodstraní
+[pravidlo životního cyklu](storage-s3#encryption-at-the-storage-layer). Nešifrovaný
+zvuk obsahují i dříve pořízené zálohy složky úložiště.
+
+S `AUDIO_ENCRYPTION=off` zůstane nový zvuk nešifrovaný. Už zašifrované soubory tím
+nedešifrujete, to udělá [příkaz](../reference/encryption-at-rest#audio). S `docker-compose.yml` ze staršího vydání nestačí nastavit hodnotu
+v `.env`: přidejte `AUDIO_ENCRYPTION: ${AUDIO_ENCRYPTION:-all}` do `environment:`
+služby `app`. Co platí, řekne řádek `[storage]` v logu při startu. Viz [Šifrování uložených dat](../reference/encryption-at-rest).
 
 <span id="backing-up-before-an-upgrade" />
 

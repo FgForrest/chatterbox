@@ -1,29 +1,25 @@
 import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { recordings, transcriptions } from "@/db/schema";
+import { transcriptions } from "@/db/schema";
 import { requireApiSessionActor } from "@/lib/auth-server";
 import { actsForOrganization } from "@/lib/authz/curator";
 import { AppError, apiHandler, ErrorCode } from "@/lib/errors";
 import { readEventOrigin } from "@/lib/events/origin";
-import { refreshExistingRecordingSidecars } from "@/lib/export/document-sidecars";
 import {
     getTranscriptSpeakers,
     type TranscriptSpeaker,
     transcriptChanged,
 } from "@/lib/knowledge/attribution";
 import { getPerson, MAX_DISPLAY_NAME_LENGTH } from "@/lib/knowledge/people";
-import {
-    changeTranscriptSpeaker,
-    type SpeakerAnswer,
-} from "@/lib/knowledge/speaker-changes";
+import type { SpeakerAnswer } from "@/lib/knowledge/speaker-changes";
 import { speakerKey } from "@/lib/knowledge/speaker-label-rules";
 import { withSpeakerProposalContext } from "@/lib/learn/speaker-proposal-context";
+import { answerRecordingSpeaker } from "@/lib/recordings/speaker-answer";
 import {
     requestedRecordingView,
     requireRecordingView,
 } from "@/lib/sharing/access";
-import { notifyItemChanged } from "@/lib/sharing/notify";
 import { assertMayChange } from "@/lib/sharing/writer";
 
 type IdContext = { params: Promise<{ id: string }> };
@@ -374,7 +370,8 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         }
     }
 
-    await changeTranscriptSpeaker({
+    await answerRecordingSpeaker({
+        recordingId: id,
         userId: ownerUserId,
         transcriptionId: transcript.id,
         revision: change.revision,
@@ -383,25 +380,9 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         actorUserId: session.user.id,
         orgUserId: access.orgUserId,
         actsForOrganization: curates,
+        origin: readEventOrigin(request.headers),
     });
     if (change.kind === "entity") return NextResponse.json({ added: true });
-
-    // A suggestion is never shown outside this panel, so taking one back
-    // changes nothing anyone else reads.
-    if (change.kind !== "reject") {
-        // A rename changes what every downstream reader of this recording
-        // sees, and `GET /api/v1/recordings` pages on `updatedAt`, so a client
-        // syncing incrementally would otherwise never learn about it.
-        await db
-            .update(recordings)
-            .set({ updatedAt: new Date() })
-            .where(
-                and(eq(recordings.id, id), eq(recordings.userId, ownerUserId)),
-            );
-
-        await refreshExistingRecordingSidecars(ownerUserId, id);
-        await notifyItemChanged(id, readEventOrigin(request.headers));
-    }
 
     const speakers = await getTranscriptSpeakers(
         ownerUserId,

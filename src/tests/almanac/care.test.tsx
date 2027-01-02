@@ -18,10 +18,12 @@ import CareLoading from "@/app/(app)/almanac/care/loading";
 import CarePage from "@/app/(app)/almanac/care/page";
 import { AlmanacTabs } from "@/components/almanac/almanac-tabs";
 import { CareQueue } from "@/components/almanac/care-queue";
+import { ChangeProposalList } from "@/components/almanac/change-proposal-list";
 import { EntityActions } from "@/components/almanac/entity-actions";
 import { mergeLikelihoods } from "@/components/almanac/merge-likelihoods";
 import { MergeTargetPicker } from "@/components/almanac/merge-target-picker";
 import { ConfirmDialogProvider } from "@/components/confirm-dialog";
+import { announceLearnReviewsChanged } from "@/components/learn/review-events";
 import { PersonActions } from "@/components/people/person-actions";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
 import { messagesForLocale } from "@/lib/i18n/messages";
@@ -34,6 +36,14 @@ import {
     type DuplicateCandidate,
     listDuplicateCandidates,
 } from "@/lib/knowledge/duplicates";
+import {
+    type ChangedFact,
+    organizationChangedFacts,
+} from "@/lib/knowledge/evidence-review";
+import {
+    listVocabularyProposals,
+    vocabularyVisibleTo,
+} from "@/lib/knowledge/vocabulary";
 
 vi.mock("next-intl", async (importOriginal) => {
     const original = await importOriginal<typeof NextIntl>();
@@ -93,7 +103,24 @@ vi.mock("@/lib/knowledge/change-proposals", () => ({
 vi.mock("@/lib/knowledge/rejected-things", () => ({
     listRejectedThings: vi.fn(async () => []),
 }));
+vi.mock("@/lib/knowledge/vocabulary", () => ({
+    listVocabularyProposals: vi.fn(async () => []),
+    vocabularyVisibleTo: vi.fn(async () => ({
+        entityTypes: [],
+        relationTypes: [],
+    })),
+}));
+vi.mock("@/lib/knowledge/vocabulary-labels-server", () => ({
+    getVocabularyLabels: vi.fn(async () => ({
+        entityType: (key: string, label?: string) => label ?? key,
+        relation: (key: string, label?: string) => label ?? key,
+    })),
+}));
+vi.mock("@/lib/knowledge/evidence-review", () => ({
+    organizationChangedFacts: vi.fn(async () => ({ facts: [], more: 0 })),
+}));
 vi.mock("@/components/learn/review-events", () => ({
+    announceLearnReviewsChanged: vi.fn(),
     usePendingReviews: () => 0,
 }));
 vi.mock("sonner", () => ({
@@ -106,6 +133,28 @@ globalThis.ResizeObserver ??= class {
     disconnect() {}
 } as unknown as typeof ResizeObserver;
 Element.prototype.scrollIntoView ??= () => {};
+
+const changedFact: ChangedFact = {
+    evidenceId: "ev-1",
+    revision: 1,
+    subject: { kind: "person", id: "p1", text: "Jana Malá" },
+    relation: { key: "o_guides", label: "guides" },
+    object: { kind: "literal", text: "the pilot" },
+    scope: "org",
+    recording: {
+        id: "rec-1",
+        title: "Weekly",
+        recordedAt: "2026-12-20T10:00:00.000Z",
+        audioAvailable: true,
+        view: "org",
+    },
+    startMs: 12_000,
+    change: "words",
+    speaker: null,
+    before: "Jana guides the pilot",
+    now: "Jana likes the pilot",
+    keepable: true,
+};
 
 const candidate: DuplicateCandidate = {
     key: "person:left:right",
@@ -211,12 +260,14 @@ afterEach(async () => {
 describe("Almanac curator care", () => {
     it("only shows Care to curators and marks it active, with no count yet", () => {
         render(<AlmanacTabs canCurate={false} />);
-        expect(screen.queryByRole("link", { name: "Care" })).toBeNull();
+        expect(
+            screen.queryByRole("link", { name: "Organization care" }),
+        ).toBeNull();
         cleanup();
         render(<AlmanacTabs canCurate />);
         expect(
             screen
-                .getByRole("link", { name: "Care" })
+                .getByRole("link", { name: "Organization care" })
                 .getAttribute("aria-current"),
         ).toBe("page");
     });
@@ -342,6 +393,61 @@ describe("Almanac curator care", () => {
         fireEvent.click(screen.getByRole("button", { name: "Compare again" }));
         await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
         expect(screen.getByRole("dialog")).toBeTruthy();
+    });
+    it("shows what waits in the Organization: relations members suggested and facts to check", async () => {
+        vi.mocked(listVocabularyProposals).mockResolvedValueOnce([
+            { id: "s1", phrase: "mentors", count: 2, status: "open" },
+            { id: "s2", phrase: "likes", count: 1, status: "rejected" },
+        ]);
+        vi.mocked(vocabularyVisibleTo).mockResolvedValueOnce({
+            entityTypes: [],
+            relationTypes: [
+                { key: "o_guides", label: "guides", adoptedAsKey: null },
+                { key: "u_old", label: "old", adoptedAsKey: "o_guides" },
+            ],
+        } as unknown as Awaited<ReturnType<typeof vocabularyVisibleTo>>);
+        vi.mocked(organizationChangedFacts).mockResolvedValueOnce({
+            facts: [changedFact],
+            more: 3,
+        });
+        const page = await CarePage({ searchParams: Promise.resolve({}) });
+        const { rerender } = render(page);
+        expect(
+            screen.getByRole("heading", { name: "Organization care" }),
+        ).toBeTruthy();
+
+        fireEvent.click(
+            screen.getByRole("button", { name: /Suggested relations \(1\)/ }),
+        );
+        expect(screen.getByText('"mentors"')).toBeTruthy();
+        expect(screen.getByRole("option", { name: "guides" })).toBeTruthy();
+        expect(screen.queryByRole("option", { name: "old" })).toBeNull();
+
+        fireEvent.click(
+            screen.getByRole("button", { name: /Facts to check \(4\)/ }),
+        );
+        expect(screen.getByRole("link", { name: /Weekly/ })).toBeTruthy();
+
+        // The last one decided: the section stays open and says so.
+        rerender(await CarePage({ searchParams: Promise.resolve({}) }));
+        expect(
+            screen.getByRole("button", { name: /Facts to check/ }),
+        ).toBeTruthy();
+        expect(screen.getByText("All done here.")).toBeTruthy();
+        expect(
+            screen.queryByRole("button", { name: /Suggested relations/ }),
+        ).toBeNull();
+    });
+    it("asks for no suggestions for an account that opens Care without curating", async () => {
+        vi.mocked(userCuratesOrganizationNow)
+            .mockResolvedValueOnce(true) // canOpenCare
+            .mockResolvedValueOnce(false);
+        vi.mocked(listVocabularyProposals).mockClear();
+        render(await CarePage({ searchParams: Promise.resolve({}) }));
+        expect(listVocabularyProposals).not.toHaveBeenCalled();
+        expect(
+            screen.queryByRole("button", { name: /Suggested relations/ }),
+        ).toBeNull();
     });
     it("loads only people on the server and provides a route loading state", async () => {
         const page = await CarePage({ searchParams: Promise.resolve({}) });
@@ -822,6 +928,7 @@ describe("Almanac curator care", () => {
             staleReason: null,
             decidedAt: null,
             decidedBy: null,
+            decidedVia: null,
         };
         const reject: ChangeView = {
             index: 1,
@@ -839,6 +946,7 @@ describe("Almanac curator care", () => {
             staleReason: null,
             decidedAt: null,
             decidedBy: null,
+            decidedVia: null,
         };
         const proposal: ProposalView = {
             id: "proposal-1",
@@ -881,7 +989,7 @@ describe("Almanac curator care", () => {
             );
         }
 
-        it("opens on open proposals with every change selected and the impact of each", () => {
+        it("opens on open proposals, selecting nothing that merges or deletes, with the impact of each", () => {
             renderQueue([proposal]);
             expect(
                 screen.getByRole("button", { name: /Agent proposals \(2\)/ }),
@@ -891,7 +999,8 @@ describe("Almanac curator care", () => {
                 (screen.getAllByRole("checkbox") as HTMLInputElement[]).map(
                     (box) => box.checked,
                 ),
-            ).toEqual([true, true]);
+            ).toEqual([false, false]);
+            expect(screen.getByText(/Only you see this proposal/)).toBeTruthy();
             expect(
                 screen.getByText(/Moves 5 facts of the Organization/),
             ).toBeTruthy();
@@ -906,7 +1015,7 @@ describe("Almanac curator care", () => {
         it("applies only the selected changes without a confirmation when nothing is deleted", async () => {
             const fetch = decide("applied");
             renderQueue([proposal]);
-            fireEvent.click(screen.getAllByRole("checkbox")[1]);
+            fireEvent.click(screen.getAllByRole("checkbox")[0]);
             fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (1)" }),
             );
@@ -931,6 +1040,9 @@ describe("Almanac curator care", () => {
             const fetch = decide("applied");
             renderQueue([proposal]);
             fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (2)" }),
             );
             const dialog = await screen.findByRole("alertdialog");
@@ -946,6 +1058,9 @@ describe("Almanac curator care", () => {
             const fetch = decide("declined");
             renderQueue([proposal]);
             fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
                 screen.getByRole("button", { name: "Decline selected (2)" }),
             );
             await waitFor(() =>
@@ -960,6 +1075,40 @@ describe("Almanac curator care", () => {
                 ),
             );
             expect(await screen.findAllByText(/^Declined/)).toHaveLength(2);
+        });
+
+        it("selects small changes at first, and applies none a newer version stored", async () => {
+            const fetch = decide("applied");
+            renderQueue([
+                {
+                    ...proposal,
+                    openChanges: 2,
+                    changes: [
+                        { ...reject, index: 0, op: "keep_relation" },
+                        { ...reject, index: 1, op: "unknown", subjects: [] },
+                    ],
+                },
+            ]);
+            const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+            expect(boxes.map((box) => box.checked)).toEqual([true, false]);
+            fireEvent.click(boxes[1]);
+            expect(
+                screen.getByRole("button", { name: "Decline selected (2)" }),
+            ).toBeTruthy();
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (1)" }),
+            );
+            await waitFor(() =>
+                expect(fetch).toHaveBeenCalledWith(
+                    "/api/knowledge/change-proposals/proposal-1",
+                    expect.objectContaining({
+                        body: JSON.stringify({
+                            decision: "apply",
+                            changes: [0],
+                        }),
+                    }),
+                ),
+            );
         });
 
         it("shows decided proposals only as history and starts on duplicates", () => {
@@ -1136,6 +1285,7 @@ describe("Almanac curator care", () => {
             expect(
                 screen.getByText(/Deletes the thing and 2 facts/),
             ).toBeTruthy();
+            fireEvent.click(screen.getByRole("checkbox"));
             fireEvent.click(
                 screen.getByRole("button", { name: "Apply selected (1)" }),
             );
@@ -1197,6 +1347,55 @@ describe("Almanac curator care", () => {
             expect(screen.getByText(/Joins 2 things/)).toBeTruthy();
             expect(screen.getByText("Not duplicates")).toBeTruthy();
             expect(screen.getByText(/Atlas Pro \(Tool\)/)).toBeTruthy();
+        });
+
+        it("speaks of the person's own Almanac in Review, and has the badge count again", async () => {
+            decide("applied");
+            vi.mocked(announceLearnReviewsChanged).mockClear();
+            render(
+                <ConfirmDialogProvider>
+                    <ChangeProposalList
+                        personal
+                        proposals={[
+                            {
+                                ...proposal,
+                                openChanges: 2,
+                                changes: [
+                                    { ...reject, index: 0 },
+                                    {
+                                        ...reject,
+                                        index: 1,
+                                        op: "reject_record",
+                                        recordKind: "entity",
+                                        alsoNamed: ["Veltrex"],
+                                    },
+                                ],
+                            },
+                        ]}
+                    />
+                </ConfirmDialogProvider>,
+            );
+            expect(screen.getByText("Delete things")).toBeTruthy();
+            expect(screen.getByText(/name is not remembered/)).toBeTruthy();
+            for (const checkbox of screen.getAllByRole("checkbox")) {
+                expect(checkbox.getAttribute("aria-checked")).not.toBe("true");
+            }
+            fireEvent.click(
+                screen.getByRole("button", { name: "Select all (2)" }),
+            );
+            fireEvent.click(
+                screen.getByRole("button", { name: "Apply selected (2)" }),
+            );
+            const dialog = await screen.findByRole("alertdialog");
+            expect(document.body.textContent).not.toMatch(
+                /Organization|[Cc]urator|members|Care|Veltrex/,
+            );
+            fireEvent.click(
+                within(dialog).getByRole("button", { name: "Apply" }),
+            );
+            await waitFor(() =>
+                expect(announceLearnReviewsChanged).toHaveBeenCalledTimes(1),
+            );
         });
 
         it("hides the section when no proposal exists", () => {

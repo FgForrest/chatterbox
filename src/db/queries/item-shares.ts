@@ -55,6 +55,35 @@ export function receivedItemCondition(
     ))`;
 }
 
+/**
+ * SQL predicate: particular people can open the owner's item or are invited
+ * to, because it is shared with them or lies in a folder that is. What every
+ * member sees in the Organization does not count.
+ */
+export function itemSharedWithPeopleCondition(
+    ownerUserId: string,
+    orgUserId: string | null,
+    itemId: AnyColumn,
+) {
+    return sql`(exists (
+        select 1 from ${itemShares}
+        where ${itemShares.itemId} = ${itemId}
+          and ${itemShares.state} in ('pending', 'accepted')
+    ) or exists (
+        select 1 from ${recordingFolderAssignments}
+        inner join ${recordingFolders} on ${recordingFolders.id} = ${recordingFolderAssignments.folderId}
+        where ${recordingFolderAssignments.itemId} = ${itemId}
+          and not ${recordingFolderAssignments.withheld}
+          and (${recordingFolders.restrictedAt} is not null
+            or ${recordingFolders.userId} not in (${ownerUserId}, ${orgUserId ?? ownerUserId})
+            or exists (
+                select 1 from ${folderShares}
+                where ${folderShares.folderId} = ${recordingFolders.id}
+                  and ${folderShares.state} in ('pending', 'accepted')
+            ))
+    ))`;
+}
+
 /** Whether the caller has an accepted invitation for this item. */
 export async function isItemReceived(
     receiverUserId: string,

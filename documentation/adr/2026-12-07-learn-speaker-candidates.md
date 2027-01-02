@@ -1,18 +1,22 @@
 ---
 title: Preselect the recorder in Learn and rank likely speaker names
 date: 2026-12-07
-updated: 2026-12-12 09:18
-status: accepted
+updated: 2026-12-31 12:10
+status: superseded
 kind: feature
 issues: [518, 519]
 prs: [520, 531]
 areas: [src/lib/learn, src/components/learn, src/components/people, src/lib/export]
 supersedes: [2026-09-30-learn, 2026-11-02-quick-finish-of-reviews]
-superseded-by: []
+superseded-by: [2026-12-31-learn-final-pass-reads-again]
 relates: [2026-11-08-optional-speaker-review-and-speech-samples, 2026-12-07-learn-remembers-new-names, 2026-12-08-meet-identities-from-speaker-confirmations]
 ---
 
 # Preselect the recorder in Learn and rank likely speaker names
+
+**Superseded in part** by [Learn's last store pass reads the Almanac again](2026-12-31-learn-final-pass-reads-again.md):
+a recorder proposal whose person is deleted before the final store is dropped, no longer kept unticked,
+and the store no longer filters candidates against live people itself. The rest still holds.
 
 ## Why
 
@@ -99,7 +103,7 @@ changed none of the top-rank metrics. The maintainer kept both switches on in ex
 improved results with more evidence. A short or inconsistent transcript may provide too little
 evidence for either exclusion.
 
-Other stale proposals from final-pass changes predate this decision and remain open (#518).
+Other stale proposals from final-pass changes were resolved later (#518).
 
 ## Related work
 

@@ -9,7 +9,7 @@ prs: []
 areas: [src/lib/learn, src/db/queries/learn-seen-names.ts, src/db/schema.ts, src/lib/export, src/app/api/knowledge/learn-seen-names, src/lib/knowledge/person-name-check.ts, src/lib/knowledge/person-name-write.ts, src/app/api/people/route.ts, src/app/api/people/[id]/route.ts, src/app/api/recordings/[id]/speakers/route.ts, src/app/api/knowledge/import/route.ts]
 supersedes: [2026-10-01-almanac-and-new-records]
 superseded-by: []
-relates: [2026-12-07-learn-speaker-candidates, 2026-12-08-meet-identities-from-speaker-confirmations]
+relates: [2026-12-07-learn-speaker-candidates, 2026-12-08-meet-identities-from-speaker-confirmations, 2026-12-31-learn-final-pass-reads-again]
 ---
 
 # Learn proposes new names on evidence and remembers sightings across items

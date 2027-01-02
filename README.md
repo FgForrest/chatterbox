@@ -27,7 +27,7 @@ Chatterbox is an open-source companion app for AI voice recorders and the conver
 - Works with any OpenAI-compatible provider — OpenAI, Groq, OpenRouter, Together, LM Studio, Ollama, Azure, anything with a `baseURL`.
 - Free browser transcription via Transformers.js (Whisper in WebAssembly).
 - Local filesystem or S3-compatible storage (AWS S3, Cloudflare R2, MinIO, Backblaze B2, DigitalOcean Spaces, Wasabi).
-- Server-side AES-256-GCM encryption at rest for tokens, API keys, transcripts, and summaries.
+- Server-side AES-256-GCM encryption at rest for tokens, API keys, transcripts, summaries, and newly stored recording audio.
 - Auto-sync on a schedule, with browser and email notifications.
 - Full export and backup — JSON, TXT, SRT, VTT, plus one-archive backup/restore.
 - Automation API with signed webhooks for integrations.
@@ -77,7 +77,7 @@ This repository builds on Riffado with features for people who work with their r
 
 - **The Almanac.** The people and things your recordings and mail mention (clients, projects, products, terms, places) with nicknames and facts. Import a list to start. Each folder shows the knowledge it feeds to transcription and Learn.
 - **Learn.** Reads a transcript or a mail against the Almanac and proposes speaker names, corrections of misheard names, new people and things, and facts, in the reviewer's language. Nothing changes until you review it. Corrections sit beside the original text and can always be undone; summaries, search and exports read the corrected text. Optionally automatic, with a second pass that fixes other misheard words.
-- **Curator tools.** A **Care** queue finds possible duplicates, conflicting facts, corrections pointing two ways and thin records in the Organization Almanac, and lists what each share added, so a curator can review it or undo it.
+- **Curator tools.** An **Organization care** queue finds possible duplicates, conflicting facts, corrections pointing two ways and thin records in the Organization Almanac, and lists what each share added, so a curator can review it or undo it.
 
 **For teams**
 

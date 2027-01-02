@@ -32,6 +32,11 @@ export interface ProviderPreset {
      * `transcriptionOnly`; the two are mutually exclusive.
      */
     enhancementOnly?: boolean;
+    /**
+     * Older builds of its server drop images silently, so they are sent only
+     * when the server announces that it takes them (`imagesReachModel`).
+     */
+    announcesImages?: boolean;
 }
 
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
@@ -172,6 +177,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
         defaultModel: "claude-sonnet-5",
         transcriptionStyle: "whisper",
         enhancementOnly: true,
+        announcesImages: true,
     },
     {
         name: "Codex",
@@ -181,6 +187,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
         defaultModel: "gpt-6-luna",
         transcriptionStyle: "whisper",
         enhancementOnly: true,
+        announcesImages: true,
     },
     {
         name: "Custom",
@@ -234,4 +241,9 @@ export function isTranscriptionOnlyProvider(providerName: string): boolean {
  */
 export function isEnhancementOnlyProvider(providerName: string): boolean {
     return findPreset(providerName)?.enhancementOnly === true;
+}
+
+/** True for providers whose server must be asked whether it takes images. */
+export function announcesImages(providerName: string): boolean {
+    return findPreset(providerName)?.announcesImages === true;
 }

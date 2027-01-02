@@ -29,8 +29,8 @@ export async function deleteUser(userId: string): Promise<boolean> {
 
                 // Their mail addresses stay taken, blocked for good.
                 await blockUserAddressesInTx(tx, userId);
-                await removeAccountAgendaTaskSourcesInTx(tx, userId);
                 const orgUserId = await learnSeenOrganizationScopeInTx(tx);
+                await removeAccountAgendaTaskSourcesInTx(tx, userId, orgUserId);
                 const ownedItems =
                     orgUserId && orgUserId !== userId
                         ? await tx

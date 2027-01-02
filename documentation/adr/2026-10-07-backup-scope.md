@@ -1,7 +1,7 @@
 ---
 title: Backups and exports carry one scope, chosen by the account, personal or Organization, never both
 date: 2026-10-07
-updated: 2026-12-07 21:06
+updated: 2026-12-22 21:55
 status: superseded
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [89]
 areas: [src/lib/export/archive-scope.ts, src/lib/export/resolve-archive-scope.ts, src/lib/export/build-archive.ts, src/lib/export/document-sidecars.ts, src/app/api/backup]
 supersedes: []
 superseded-by: [2026-10-28-curator-organization-folder-exports, 2026-11-08-ai-trim-proposal-before-learn, 2026-11-10-restricted-organization-folders, 2026-12-07-curator-organization-backups]
-relates: [2026-10-27-shared-folders-are-two-way, 2026-10-22-person-to-person-sharing, 2026-09-23-shared-organization-scope, 2026-10-07-tasks-from-summaries, 2026-10-27-meeting-agendas]
+relates: [2026-10-27-shared-folders-are-two-way, 2026-10-22-person-to-person-sharing, 2026-09-23-shared-organization-scope, 2026-10-07-tasks-from-summaries, 2026-10-27-meeting-agendas, 2026-12-22-recording-audio-encrypted-in-segments]
 ---
 
 # Backups and exports carry one scope, chosen by the account, personal or Organization, never both

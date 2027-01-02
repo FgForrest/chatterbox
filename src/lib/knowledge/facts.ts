@@ -12,8 +12,9 @@
  * Only a person confirms: nothing here is called with a machine's guess.
  */
 
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { lockFactWriters } from "@/db/queries/fact-locks";
 import {
     knowledgeEntities,
     knowledgeFactEvidence,
@@ -84,7 +85,8 @@ function factNotFound(): AppError {
     return new AppError(ErrorCode.NOT_FOUND, "Fact not found", 404);
 }
 
-function cleanLiteral(literal: string): string {
+/** The text of a fact as it is stored. 400 for none, or too much of it. */
+export function cleanLiteral(literal: string): string {
     const clean = literal.normalize("NFC").trim().replace(/\s+/g, " ");
     if (!clean) throw invalid("The fact needs its text", "object");
     if (clean.length > MAX_FACT_LITERAL_LENGTH) {
@@ -100,7 +102,7 @@ function cleanLiteral(literal: string): string {
  * the shared one. Null when there is none.
  */
 export async function findUsableRelationInTx(
-    tx: Tx,
+    tx: Pick<typeof db, "select">,
     scopeUserId: string,
     key: string,
 ) {
@@ -151,6 +153,43 @@ export function objectKeyOf(object: FactObject): string {
     return "literal" in object
         ? `l:${domainLookupHash(LITERAL_DOMAIN, cleanLiteral(object.literal))}`
         : nodeKey(object);
+}
+
+/**
+ * The keys `confirmFactInTx` would store a fact under in the scope: its
+ * records and relation as they are now, merged and adopted ones followed.
+ * Null when the scope cannot state it.
+ */
+export async function factKeysInTx(
+    tx: Tx,
+    scopeUserId: string,
+    fact: Pick<FactArgs, "subject" | "relationKey" | "object">,
+): Promise<{
+    subjectKey: string;
+    relationKey: string;
+    objectKey: string;
+} | null> {
+    const relation = await findUsableRelationInTx(
+        tx,
+        scopeUserId,
+        fact.relationKey,
+    );
+    if (!relation) return null;
+    try {
+        const subject = await resolveTargetInTx(tx, scopeUserId, fact.subject);
+        const object =
+            "literal" in fact.object
+                ? fact.object
+                : await resolveTargetInTx(tx, scopeUserId, fact.object);
+        return {
+            subjectKey: nodeKey(subject),
+            relationKey: relation.key,
+            objectKey: objectKeyOf(object),
+        };
+    } catch (error) {
+        if (error instanceof AppError) return null;
+        throw error;
+    }
 }
 
 async function typeOf(tx: Tx, node: KnowledgeTarget): Promise<string> {
@@ -235,9 +274,9 @@ export async function confirmFactInTx(
 
     const subjectKey = nodeKey(subject);
     const objectKey = objectKeyOf(object);
-    await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext(${`riffado:fact:${scopeUserId}|${subjectKey}|${relation.key}`}))`,
-    );
+    await lockFactWriters(tx, scopeUserId, [
+        { subjectKey, relationKey: relation.key },
+    ]);
 
     const sameKey = and(
         eq(knowledgeFacts.userId, scopeUserId),
@@ -316,7 +355,16 @@ export async function confirmFactInTx(
     return factId;
 }
 
-export interface RecordingFactArgs extends FactArgs {
+/** Where a confirmation came from, for the evidence it writes. */
+interface EvidenceArgs {
+    /**
+     * Nobody confirmed this passage: a known fact was heard again. It may
+     * add a passage, but one already there keeps its status and speaker.
+     */
+    automatic?: boolean;
+}
+
+export interface RecordingFactArgs extends FactArgs, EvidenceArgs {
     /** The transcript's owner, whose transcript it is. */
     ownerUserId: string;
     transcriptionId: string;
@@ -386,24 +434,25 @@ export async function confirmFactFromRecordingInTx(
         scopeUserId,
         origin: "recording",
     });
-    await tx
-        .insert(knowledgeFactEvidence)
-        .values({
-            userId: scopeUserId,
-            factId,
-            transcriptionId: args.transcriptionId,
-            itemId: recordingId,
-            transcriptRevision: revision,
-            startMs: args.startMs,
-            endMs: args.endMs,
-            speakerLabel,
-            dependsOnSpeaker: speakerLabel !== null,
-            quote: encryptText(quote),
-            confirmedByUserId: args.actorUserId,
-        })
+    const evidence = tx.insert(knowledgeFactEvidence).values({
+        userId: scopeUserId,
+        factId,
+        transcriptionId: args.transcriptionId,
+        itemId: recordingId,
+        transcriptRevision: revision,
+        startMs: args.startMs,
+        endMs: args.endMs,
+        speakerLabel,
+        dependsOnSpeaker: speakerLabel !== null,
+        quote: encryptText(quote),
+        confirmedByUserId: args.actorUserId,
+    });
+    if (args.automatic) {
+        await evidence.onConflictDoNothing();
+    } else {
         // The same words confirmed again: whatever review they were
         // under, a person has just said they support the fact.
-        .onConflictDoUpdate({
+        await evidence.onConflictDoUpdate({
             target: [
                 knowledgeFactEvidence.factId,
                 knowledgeFactEvidence.transcriptionId,
@@ -420,10 +469,11 @@ export async function confirmFactFromRecordingInTx(
                 confirmedAt: new Date(),
             },
         });
+    }
     return factId;
 }
 
-export interface MailFactArgs extends FactArgs {
+export interface MailFactArgs extends FactArgs, EvidenceArgs {
     /** The mail's owner, whose content it is. */
     ownerUserId: string;
     itemId: string;
@@ -503,26 +553,27 @@ export async function confirmFactFromMailInTx(
         scopeUserId,
         origin: "mail",
     });
-    await tx
-        .insert(knowledgeFactEvidence)
-        .values({
-            userId: scopeUserId,
-            factId,
-            transcriptionId: null,
-            itemId: args.itemId,
-            transcriptRevision: args.revision,
-            startMs: null,
-            endMs: null,
-            segmentIndex: args.text.segmentIndex,
-            charStart: args.text.charStart,
-            charEnd: args.text.charEnd,
-            speakerLabel: args.speakerLabel ?? null,
-            dependsOnSpeaker: false,
-            provenance,
-            quote: encryptText(quote),
-            confirmedByUserId: args.actorUserId,
-        })
-        .onConflictDoUpdate({
+    const evidence = tx.insert(knowledgeFactEvidence).values({
+        userId: scopeUserId,
+        factId,
+        transcriptionId: null,
+        itemId: args.itemId,
+        transcriptRevision: args.revision,
+        startMs: null,
+        endMs: null,
+        segmentIndex: args.text.segmentIndex,
+        charStart: args.text.charStart,
+        charEnd: args.text.charEnd,
+        speakerLabel: args.speakerLabel ?? null,
+        dependsOnSpeaker: false,
+        provenance,
+        quote: encryptText(quote),
+        confirmedByUserId: args.actorUserId,
+    });
+    if (args.automatic) {
+        await evidence.onConflictDoNothing();
+    } else {
+        await evidence.onConflictDoUpdate({
             target: [
                 knowledgeFactEvidence.factId,
                 knowledgeFactEvidence.itemId,
@@ -541,6 +592,7 @@ export async function confirmFactFromMailInTx(
                 confirmedAt: new Date(),
             },
         });
+    }
     return factId;
 }
 
@@ -591,7 +643,10 @@ async function assertSpeakerInFact(
  * is not about anyone ("Key Performance Indicator"), so only facts about
  * people are screened.
  */
-function assertTextAllowed(subject: KnowledgeTarget, object: FactObject): void {
+export function assertFactTextAllowed(
+    subject: KnowledgeTarget,
+    object: FactObject,
+): void {
     if (!("personId" in subject) || !("literal" in object)) return;
     const denied = deniedTopicOf(object.literal);
     if (denied) {
@@ -612,7 +667,7 @@ export async function confirmManualFact(
     actorUserId: string,
     args: FactArgs,
 ): Promise<string> {
-    assertTextAllowed(args.subject, args.object);
+    assertFactTextAllowed(args.subject, args.object);
     return db.transaction(async (tx) => {
         await lockOrgPeopleShared(tx);
         const subject = await resolveTargetInTx(tx, actorUserId, args.subject);
@@ -663,26 +718,41 @@ export async function deleteFact(
         // change too, each in its own order.
         await lockOrgPeople(tx);
         const scopeUserId = await manageableFactOwner(tx, actorUserId, factId);
-        const ownFact = and(
-            eq(knowledgeFacts.id, factId),
-            eq(knowledgeFacts.userId, scopeUserId),
-        );
-        const [mine] = await tx
-            .select({ id: knowledgeFacts.id })
-            .from(knowledgeFacts)
-            .where(ownFact);
-        if (!mine) throw factNotFound();
-        // The rewrite's lock next, as it takes it before the facts.
-        await lockRecordingsNaming(tx, { factIds: [factId] });
-        const [own] = await tx
-            .select({ id: knowledgeFacts.id })
-            .from(knowledgeFacts)
-            .where(ownFact)
-            .for("update");
-        if (!own) throw factNotFound();
-        await deleteFactsInTx(tx, [factId]);
+        await deleteOwnedFactsInTx(tx, scopeUserId, [factId]);
         await bumpScopeInTx(tx, [scopeUserId]);
     });
+}
+
+/**
+ * Delete facts of `scopeUserId`'s, evidence and all, inside a caller's
+ * transaction, which holds the Organization-people lock, checked who may
+ * and bumps the scope. 404 unless every one is there.
+ */
+export async function deleteOwnedFactsInTx(
+    tx: Tx,
+    scopeUserId: string,
+    factIds: readonly string[],
+): Promise<void> {
+    const ids = [...new Set(factIds)];
+    const owned = and(
+        inArray(knowledgeFacts.id, ids),
+        eq(knowledgeFacts.userId, scopeUserId),
+    );
+    const mine = await tx
+        .select({ id: knowledgeFacts.id })
+        .from(knowledgeFacts)
+        .where(owned);
+    if (mine.length !== ids.length) throw factNotFound();
+    // The rewrite's lock next, as it takes it before the facts.
+    await lockRecordingsNaming(tx, { factIds: ids });
+    const locked = await tx
+        .select({ id: knowledgeFacts.id })
+        .from(knowledgeFacts)
+        .where(owned)
+        .orderBy(asc(knowledgeFacts.id))
+        .for("update");
+    if (locked.length !== ids.length) throw factNotFound();
+    await deleteFactsInTx(tx, ids);
 }
 
 /**
@@ -700,41 +770,69 @@ export async function replaceFact(
         // Exclusive, as deleteFact: the old fact goes.
         await lockOrgPeople(tx);
         const scopeUserId = await manageableFactOwner(tx, actorUserId, factId);
-        const ownFact = and(
-            eq(knowledgeFacts.id, factId),
-            eq(knowledgeFacts.userId, scopeUserId),
-        );
-        const [mine] = await tx
-            .select({ id: knowledgeFacts.id })
-            .from(knowledgeFacts)
-            .where(ownFact);
-        if (!mine) throw factNotFound();
-        await lockRecordingsNaming(tx, { factIds: [factId] });
-        const [old] = await tx
-            .select({
-                subjectPersonId: knowledgeFacts.subjectPersonId,
-                subjectEntityId: knowledgeFacts.subjectEntityId,
-                relationKey: knowledgeFacts.relationKey,
-            })
-            .from(knowledgeFacts)
-            .where(ownFact)
-            .for("update");
-        if (!old) throw factNotFound();
-        const subject = nodeOf(old.subjectPersonId, old.subjectEntityId);
-        assertTextAllowed(subject, object);
-        const replacement = await confirmFactInTx(tx, {
+        const replacement = await replaceOwnedFactInTx(tx, {
             scopeUserId,
             actorUserId,
-            origin: "manual",
-            subject,
-            relationKey: old.relationKey,
+            factId,
             object,
-            expectedCurrentFactId: factId,
         });
-        if (replacement !== factId) await deleteFactsInTx(tx, [factId]);
         await bumpScopeInTx(tx, [scopeUserId]);
         return replacement;
     });
+}
+
+/**
+ * `replaceFact` of a fact of `scopeUserId`'s inside a caller's transaction,
+ * which holds the Organization-people lock, checked who may and bumps the
+ * scope.
+ */
+export async function replaceOwnedFactInTx(
+    tx: Tx,
+    {
+        scopeUserId,
+        actorUserId,
+        factId,
+        object,
+    }: {
+        scopeUserId: string;
+        actorUserId: string;
+        factId: string;
+        object: FactObject;
+    },
+): Promise<string> {
+    const ownFact = and(
+        eq(knowledgeFacts.id, factId),
+        eq(knowledgeFacts.userId, scopeUserId),
+    );
+    const [mine] = await tx
+        .select({ id: knowledgeFacts.id })
+        .from(knowledgeFacts)
+        .where(ownFact);
+    if (!mine) throw factNotFound();
+    await lockRecordingsNaming(tx, { factIds: [factId] });
+    const [old] = await tx
+        .select({
+            subjectPersonId: knowledgeFacts.subjectPersonId,
+            subjectEntityId: knowledgeFacts.subjectEntityId,
+            relationKey: knowledgeFacts.relationKey,
+        })
+        .from(knowledgeFacts)
+        .where(ownFact)
+        .for("update");
+    if (!old) throw factNotFound();
+    const subject = nodeOf(old.subjectPersonId, old.subjectEntityId);
+    assertFactTextAllowed(subject, object);
+    const replacement = await confirmFactInTx(tx, {
+        scopeUserId,
+        actorUserId,
+        origin: "manual",
+        subject,
+        relationKey: old.relationKey,
+        object,
+        expectedCurrentFactId: factId,
+    });
+    if (replacement !== factId) await deleteFactsInTx(tx, [factId]);
+    return replacement;
 }
 
 function nodeOf(

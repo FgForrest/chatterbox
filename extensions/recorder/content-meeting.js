@@ -55,7 +55,6 @@
         button:disabled { cursor:wait; opacity:.65; }
         button:focus-visible,input:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
         button.close { border:0; padding:0; border-radius:6px; width:26px; height:26px; font-size:20px; color:var(--muted-foreground); }
-        kbd { font:500 12px/1.5 ui-monospace,monospace; border:1px solid var(--border); border-bottom-width:2px; border-radius:5px; background:var(--muted); padding:1px 6px; white-space:nowrap; }
         .pill { display:flex; align-items:center; justify-content:center; flex-wrap:nowrap; gap:8px; border-radius:24px; padding:6px; width:fit-content; max-width:100%; min-width:0; font-size:13px; }
         :host { --local: #805315; }
         @media (prefers-color-scheme: dark) { :host { --local: #e5b567; } }
@@ -343,7 +342,7 @@
         return blinking ? "meetingPromptHowPinned" : "meetingPromptHowPinnedBadge";
     }
 
-    function renderPromptMain({ pinned, agendaPanel, policyRequired, shortcut, blinkUntil }) {
+    function renderPromptMain({ pinned, agendaPanel, policyRequired, blinkUntil }) {
         const app = t("appName");
         const direct = !agendaPanel && !policyRequired;
         const remaining = blinkUntil - Date.now();
@@ -357,13 +356,8 @@
         const how = node("p", { id: "how" }, [
             t(promptHowKey({ pinned, agendaPanel, policyRequired, blinking }), [appName, record]),
         ]);
-        const shortcutHint = direct && shortcut
-            ? [t("meetingPromptShortcut"), " ", node("kbd", {}, [shortcut]), "."]
-            : [];
         if (pinned) {
-            let detail = [];
-            if (direct) detail = shortcutHint;
-            else if (agendaPanel) detail = [t("meetingPromptPanelStep", record), " ", t("agendaPanelCloseHint")];
+            const detail = agendaPanel ? [t("meetingPromptPanelStep", record), " ", t("agendaPanelCloseHint")] : [];
             return node("div", { class: "prompt-main pinned" }, [
                 node("div", { class: "toolbar-icon", "aria-hidden": "true" }, [
                     logo(), node("span", { class: "toolbar-badge" }, ["REC?"]),
@@ -387,10 +381,7 @@
                 node("li", {}, [t("meetingPromptMenuClickStep", app), menuRow]),
                 ...(direct || agendaPanel ? [node("li", {}, [t(direct ? "meetingPromptPopupStep" : "meetingPromptPanelStep", record)])] : []),
             ]),
-            node("p", { class: "prompt-detail" }, [
-                t("meetingPromptPinTip", app),
-                ...(shortcutHint.length ? [node("br"), ...shortcutHint] : []),
-            ]),
+            node("p", { class: "prompt-detail" }, [t("meetingPromptPinTip", app)]),
         ]);
     }
 
@@ -874,7 +865,10 @@
         if (message?.type !== "meeting-banner") return false;
         render(message);
         const visible = host.isConnected && currentView === "prompt";
-        respond({ visible, consentShown: visible && root.querySelector(".prompt-main kbd") !== null });
+        // The participant notice on the card is what the recording shortcut confirms.
+        const consentShown = visible && Boolean(message.shortcut) &&
+            !message.disconnected && !message.agendaPanel && !message.policyRequired;
+        respond({ visible, consentShown });
         return false;
     });
     function refresh() {

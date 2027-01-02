@@ -35,13 +35,15 @@ describe("SuggestedRelations", () => {
             <SuggestedRelations
                 phrases={[
                     { id: "p1", phrase: "tests", count: 2, status: "open" },
+                    { id: "p2", phrase: "checks", count: 1, status: "adopted" },
+                    { id: "p3", phrase: "likes", count: 1, status: "rejected" },
                 ]}
-                groups={[["p1"]]}
+                groups={[["p1", "p2"], ["p3"]]}
                 entityTypes={[
                     { key: "person", label: "Person" },
                     { key: "o_device", label: "Device" },
                 ]}
-                relationTypes={[]}
+                relationTypes={[{ key: "o_reviews", label: "reviews" }]}
             />,
         );
     });
@@ -75,5 +77,24 @@ describe("SuggestedRelations", () => {
                 ...expected,
             },
         });
+    });
+
+    it("maps to no relation until one is chosen", () => {
+        const map = screen.getByRole("button", {
+            name: "Means this relation",
+        }) as HTMLButtonElement;
+        expect(map.disabled).toBe(true);
+        choose("Relation it means", "reviews");
+        expect(map.disabled).toBe(false);
+    });
+
+    it("folds decided suggestions away from those waiting", () => {
+        expect(screen.queryByText("Alike: decide them together")).toBeNull();
+        const folded = screen
+            .getByText("Decided earlier (2)")
+            .closest("details") as HTMLDetailsElement;
+        expect(folded.open).toBe(false);
+        expect(within(folded).getByText("checks")).toBeTruthy();
+        expect(within(folded).getByText("likes")).toBeTruthy();
     });
 });

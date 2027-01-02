@@ -109,6 +109,7 @@ export async function deleteMail(
             await lockItemTaskGraphInTx(tx, {
                 itemId,
                 ownerUserId,
+                deletesTasks: true,
             });
             await lockMailInTx(tx, ownerUserId, itemId);
             // While the rows that say who receives it still exist.

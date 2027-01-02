@@ -295,59 +295,66 @@ function turnedDown(row: {
  * another account's, and one the owner made before sharing (until sharing
  * publishes it).
  */
-export async function revertCorrection(
-    args: Omit<TranscriptVersion, "revision"> &
-        Writer & { correctionId: string },
-): Promise<void> {
-    await db.transaction(async (tx) => {
-        const { recordingId, scopeUserId } = await lockTranscriptForChange(
-            tx,
-            args,
-            args,
-        );
-        const deleted = await tx
-            .delete(transcriptCorrections)
-            .where(
-                and(
-                    eq(transcriptCorrections.id, args.correctionId),
-                    eq(transcriptCorrections.userId, scopeUserId),
-                    eq(
-                        transcriptCorrections.transcriptionId,
-                        args.transcriptionId,
-                    ),
-                ),
-            )
-            .returning({
-                kind: transcriptCorrections.kind,
-                heard: transcriptCorrections.heard,
-                replacement: transcriptCorrections.replacement,
-                targetPersonId: transcriptCorrections.targetPersonId,
-                targetEntityId: transcriptCorrections.targetEntityId,
-            });
-        const [reverted] = deleted;
-        if (!reverted) throw correctionNotFound();
-        const dismissals = turnedDown(reverted);
-        if (dismissals.length > 0) {
-            await tx
-                .insert(learnDismissals)
-                .values(
-                    dismissals.map((fingerprintHmac) => ({
-                        userId: scopeUserId,
-                        itemId: recordingId,
-                        fingerprintHmac,
-                    })),
-                )
-                .onConflictDoNothing();
-        }
-        // Private for either scope: only the owner's pipeline regenerates the summary.
-        await requestAdvanceInTx(tx, {
-            itemId: recordingId,
-            userId: args.userId,
-            view: "private",
-            reason: "summary-input-changed",
+export async function revertCorrection(args: RevertArgs): Promise<void> {
+    await db.transaction((tx) => revertCorrectionInTx(tx, args));
+}
+
+type RevertArgs = Omit<TranscriptVersion, "revision"> &
+    Writer & { correctionId: string };
+
+/**
+ * `revertCorrection` inside a caller's transaction. Returns the recording,
+ * whose readers are told and whose summary is looked at once it committed.
+ */
+export async function revertCorrectionInTx(
+    tx: Tx,
+    args: RevertArgs,
+): Promise<string> {
+    const { recordingId, scopeUserId } = await lockTranscriptForChange(
+        tx,
+        args,
+        args,
+    );
+    const deleted = await tx
+        .delete(transcriptCorrections)
+        .where(
+            and(
+                eq(transcriptCorrections.id, args.correctionId),
+                eq(transcriptCorrections.userId, scopeUserId),
+                eq(transcriptCorrections.transcriptionId, args.transcriptionId),
+            ),
+        )
+        .returning({
+            kind: transcriptCorrections.kind,
+            heard: transcriptCorrections.heard,
+            replacement: transcriptCorrections.replacement,
+            targetPersonId: transcriptCorrections.targetPersonId,
+            targetEntityId: transcriptCorrections.targetEntityId,
         });
-        await bumpScopeInTx(tx, [scopeUserId]);
+    const [reverted] = deleted;
+    if (!reverted) throw correctionNotFound();
+    const dismissals = turnedDown(reverted);
+    if (dismissals.length > 0) {
+        await tx
+            .insert(learnDismissals)
+            .values(
+                dismissals.map((fingerprintHmac) => ({
+                    userId: scopeUserId,
+                    itemId: recordingId,
+                    fingerprintHmac,
+                })),
+            )
+            .onConflictDoNothing();
+    }
+    // Private for either scope: only the owner's pipeline regenerates the summary.
+    await requestAdvanceInTx(tx, {
+        itemId: recordingId,
+        userId: args.userId,
+        view: "private",
+        reason: "summary-input-changed",
     });
+    await bumpScopeInTx(tx, [scopeUserId]);
+    return recordingId;
 }
 
 /**
@@ -459,6 +466,7 @@ export async function listLibraryCorrectionRows(
         .select({
             transcriptionId: transcriptCorrections.transcriptionId,
             shared: sql<boolean>`${shared}`,
+            ownerId: transcriptCorrections.userId,
             id: transcriptCorrections.id,
             transcriptRevision: transcriptCorrections.transcriptRevision,
             turnIndex: transcriptCorrections.turnIndex,
@@ -507,21 +515,29 @@ export function decodeLibraryCorrection(row: Correction): Correction {
     };
 }
 
+/** The corrections of one transcript in a library. */
+export interface LibraryCorrections {
+    /** The transcript's recording is the Organization's to read now. */
+    shared: boolean;
+    corrections: Correction[];
+    /** Whose Almanac each correction is in, by its id. */
+    owners: Map<string, string>;
+}
+
 /** Read confirmed corrections grouped by transcript and sharing scope. */
 export async function listLibraryCorrections(
     library: CorrectionLibrary,
-): Promise<Map<string, { shared: boolean; corrections: Correction[] }>> {
+): Promise<Map<string, LibraryCorrections>> {
     const rows = await listLibraryCorrectionRows(library);
-    const byTranscript = new Map<
-        string,
-        { shared: boolean; corrections: Correction[] }
-    >();
-    for (const { transcriptionId, shared: isShared, ...row } of rows) {
-        const held = byTranscript.get(transcriptionId) ?? {
+    const byTranscript = new Map<string, LibraryCorrections>();
+    for (const { transcriptionId, shared: isShared, ownerId, ...row } of rows) {
+        const held: LibraryCorrections = byTranscript.get(transcriptionId) ?? {
             shared: isShared,
             corrections: [],
+            owners: new Map(),
         };
         held.corrections.push(decodeLibraryCorrection(row));
+        held.owners.set(row.id, ownerId);
         byTranscript.set(transcriptionId, held);
     }
     return byTranscript;

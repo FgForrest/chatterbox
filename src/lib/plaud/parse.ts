@@ -2,6 +2,15 @@ import { AppError, ErrorCode } from "@/lib/errors";
 
 const BODY_SNIPPET_MAX = 200;
 
+/** Marks an upstream failure caused by our own time limit. */
+export function timeoutDetails(
+    error: unknown,
+): { reason: "timeout" } | undefined {
+    return error instanceof Error && error.name === "TimeoutError"
+        ? { reason: "timeout" }
+        : undefined;
+}
+
 /**
  * Parse `res` as JSON or throw a typed `AppError` keyed off `res.status`.
  * Does not check `res.ok` — callers may consume 2xx bodies carrying
@@ -12,11 +21,13 @@ export async function safeParseJson<T = unknown>(res: Response): Promise<T> {
     let parsed: unknown;
     let didParse = false;
     let bodyReadFailed = false;
+    let bodyReadError: unknown;
     if (typeof res.text === "function") {
         try {
             text = await res.text();
-        } catch {
+        } catch (error) {
             bodyReadFailed = true;
+            bodyReadError = error;
         }
         if (!bodyReadFailed && text.length > 0) {
             try {
@@ -37,7 +48,7 @@ export async function safeParseJson<T = unknown>(res: Response): Promise<T> {
             ErrorCode.PLAUD_UPSTREAM_ERROR,
             "Plaud closed the connection before sending a response. Please try again later.",
             502,
-            { plaudStatus: res.status },
+            { plaudStatus: res.status, ...timeoutDetails(bodyReadError) },
         );
     }
 

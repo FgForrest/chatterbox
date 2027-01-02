@@ -426,6 +426,51 @@ describe.each([
         );
     });
 
+    it("starts with images off and saves that the model reads them", async () => {
+        renderSection();
+        const provider = providerFor(scope);
+        const card = await cardFor(scope);
+        fireEvent.click(
+            within(card).getByRole("button", {
+                name: `Edit ${provider.provider} · ${provider.defaultModel}`,
+            }),
+        );
+        const box = await screen.findByRole("checkbox", {
+            name: "The model reads images",
+        });
+        expect((box as HTMLInputElement).checked).toBe(false);
+        fireEvent.click(box);
+        fireEvent.click(
+            screen.getByRole("button", { name: "Update Provider" }),
+        );
+        await waitFor(() =>
+            expect(requests).toContainEqual(
+                expect.objectContaining({
+                    url: `${collections[scope]}/${provider.id}`,
+                    method: "PUT",
+                    body: expect.objectContaining({ readsImages: true }),
+                }),
+            ),
+        );
+    });
+
+    it.each(["Codex", "Claude Code"])("offers images for %s", async (name) => {
+        const bridge = { ...providerFor(scope), provider: name };
+        if (scope === "personal") personal = [bridge];
+        else organization = [bridge];
+        renderSection();
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: `Edit ${name} · ${bridge.defaultModel}`,
+            }),
+        );
+        expect(
+            await screen.findByRole("checkbox", {
+                name: "The model reads images",
+            }),
+        ).toBeTruthy();
+    });
+
     it("confirms disabling and enables immediately", async () => {
         renderSection();
         const provider = providerFor(scope);

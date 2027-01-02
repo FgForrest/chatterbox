@@ -1,6 +1,7 @@
 import { and, desc, eq, isNotNull, isNull, lte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { exportJobs, userSettings } from "@/db/schema";
+import { isUniqueViolation } from "@/lib/errors";
 import { PUBLISHED_BACKUP_CLAIM_PREFIX } from "@/lib/export/job-policy";
 
 export type ExportJobStatus = "pending" | "processing" | "completed" | "failed";
@@ -75,15 +76,6 @@ export async function listUsersDueForScheduledBackup(
 
 /** A build attempt failing this many times in a row stops retrying and sticks as `failed`. */
 export const EXPORT_MAX_ATTEMPTS = 3;
-
-/** Postgres SQLSTATE for unique_violation. */
-const PG_UNIQUE_VIOLATION = "23505";
-
-function isUniqueViolation(error: unknown): boolean {
-    const code = (error as { code?: unknown })?.code;
-    const causeCode = (error as { cause?: { code?: unknown } })?.cause?.code;
-    return code === PG_UNIQUE_VIOLATION || causeCode === PG_UNIQUE_VIOLATION;
-}
 
 /**
  * Returns the user's currently-active job (pending/processing) if one

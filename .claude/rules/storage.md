@@ -12,9 +12,11 @@ Storage is pluggable behind `StorageProvider` (`src/lib/storage/types.ts`) and c
 ## Which factory
 
 - `createMediaStorage()` for recording media: audio, recorder chunks, uploaded video sources and
-  prepared cuts. It wraps the backend in `MediaStorage` (`media-storage.ts`), which reads plaintext
-  and the segmented encrypted format (`src/lib/encryption/segmented.ts`) alike and never hands out
-  a direct object URL.
+  prepared cuts. It wraps the backend in `MediaStorage` (`media-storage.ts`), which writes the
+  segmented encrypted format (`src/lib/encryption/segmented.ts`) unless `AUDIO_ENCRYPTION=off`,
+  reads it and plaintext alike in every mode and never hands out a direct object URL. A new place
+  that writes media gets a case in `src/tests/storage/encrypted-write-paths.integration.test.ts`:
+  other tests mock the factory and pass with encryption on or off.
 - `createPlainStorage()` for objects whose bytes must stay exactly as written: raw mail and
   screenshots (each sealed with `encryptBuffer`), Markdown sidecars, byte-for-byte copies. Its
   callers are an allowlist in `src/tests/storage/plain-storage-allowlist.test.ts`, with how often
@@ -34,6 +36,8 @@ Storage is pluggable behind `StorageProvider` (`src/lib/storage/types.ts`) and c
    RFC 9110 defines it (`strongEntityTag()` in `version.ts`), for files inode, size, mtime and
    ctime. `MediaStorage` trusts any other non-empty token as opaque. Do not send
    `ifMatch` as a request precondition: S3-compatible services differ in how they honour one.
+   A write becomes visible only when complete, also over an existing object: overlapping writes of
+   one key must never mix, because each encrypted write has its own key.
    Implement the optional `getObjectInfo` when the backend can report a size with the same
    version.
 2. Add your adapter class in `src/lib/storage/<name>.ts`.

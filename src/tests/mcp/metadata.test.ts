@@ -65,6 +65,7 @@ describe("protected-resource metadata", () => {
                 "tasks:write",
                 "mail:read",
                 "knowledge:curate",
+                "recordings:organize",
             ],
             bearer_methods_supported: ["header"],
             resource_name: "Chatterbox",

@@ -175,6 +175,8 @@ export const PUT = apiHandler<IdContext>(async (request, context) => {
         }
         if (maxOutputTokens !== undefined)
             updateData.maxOutputTokens = maxOutputTokens;
+        if (typeof body.readsImages === "boolean")
+            updateData.readsImages = body.readsImages;
         if (hasRates) Object.assign(updateData, parseProviderRates(body));
         if (typeof disabled === "boolean") {
             updateData.disabledAt = disabled ? new Date() : null;

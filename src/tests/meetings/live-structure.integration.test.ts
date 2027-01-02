@@ -298,7 +298,10 @@ describe.skipIf(!databaseUrl)("live agenda structure (PostgreSQL)", () => {
                     groupKey: agendaTaskGroupKey(null),
                     taskIds: ["task"],
                 }),
-            () => acceptBlockSuggestion(owner, id, "draft", ["line"]),
+            () =>
+                acceptBlockSuggestion(owner, id, "draft", {
+                    lineKeys: ["line"],
+                }),
             () => acceptAllBlockSuggestions(owner, id),
             () => decideSuggestion(owner, id, "draft", "added"),
             () => decideSuggestion(owner, id, "suggestion", "added"),

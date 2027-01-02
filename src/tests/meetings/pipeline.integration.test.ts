@@ -1523,33 +1523,34 @@ suite("meeting processing pipeline (PostgreSQL)", () => {
             }))
             .sort((a, b) => a.payload.order - b.payload.order);
         expect(byOrder.map((entry) => entry.title)).toEqual([
+            // Builds on the existing point of that name.
+            "",
             "Useful block",
             "Second block",
             "Follow-up 0",
             "Follow-up 1",
             "Follow-up 2",
-            "Follow-up 3",
         ]);
-        expect(byOrder[0].payload.lines).toHaveLength(20);
-        expect(byOrder[0].payload.lines[0]).toMatchObject({
+        expect(byOrder[1].payload.lines).toHaveLength(20);
+        expect(byOrder[1].payload.lines[0]).toMatchObject({
             kind: "point",
             group: "delivered",
             text: "Delivered 0",
         });
         expect(
-            byOrder[0].payload.lines
+            byOrder[1].payload.lines
                 .filter((line) => line.kind === "task")
                 .map((line) => line.taskId),
         ).toEqual(taskIds.slice(0, 8));
         expect(
-            byOrder[1].payload.lines
+            byOrder[2].payload.lines
                 .filter((line) => line.kind === "task")
                 .map((line) => line.taskId),
         ).toEqual([taskIds[8]]);
         expect(
-            new Set(byOrder[0].payload.lines.map((line) => line.key)).size,
+            new Set(byOrder[1].payload.lines.map((line) => line.key)).size,
         ).toBe(20);
-        expect(byOrder[0].payload.window).toMatchObject({
+        expect(byOrder[1].payload.window).toMatchObject({
             until: start.toISOString(),
             predecessorItemId: null,
         });

@@ -74,7 +74,8 @@ function targetNotFound(target: KnowledgeTarget): AppError {
         : new AppError(ErrorCode.NOT_FOUND, "Entity not found", 404);
 }
 
-function cleanText(text: string): string {
+/** A nickname tidied for storing; refused (400) when empty or too long. */
+export function cleanAliasText(text: string): string {
     const clean = text.normalize("NFC").trim().replace(/\s+/g, " ");
     if (!clean) {
         throw new AppError(
@@ -202,7 +203,7 @@ export async function addAliasInTx(
     text: string,
     createdByUserId = actorUserId,
 ): Promise<string | null> {
-    const clean = cleanText(text);
+    const clean = cleanAliasText(text);
     const resolved = await resolveTargetInTx(tx, actorUserId, target);
     const [row] = await tx
         .insert(knowledgeAliases)
@@ -276,6 +277,48 @@ export async function removeAlias(
         if (deleted.length === 0) throw aliasNotFound();
         await bumpScopeInTx(tx, [row.userId]);
     });
+}
+
+/** The owner's own rows giving `target` the name `text`: nicknames and misheard forms alike. */
+function namedBy(ownerUserId: string, target: KnowledgeTarget, text: string) {
+    return and(
+        eq(knowledgeAliases.userId, ownerUserId),
+        targetCondition(target),
+        eq(knowledgeAliases.textHmac, domainLookupHash(TEXT_DOMAIN, text)),
+    );
+}
+
+/** What `ownerUserId` calls `target` by `text`, in id order; a name heard in several languages has several rows. */
+export async function ownedNames(
+    executor: Executor,
+    ownerUserId: string,
+    target: KnowledgeTarget,
+    text: string,
+): Promise<{ id: string; kind: Alias["kind"] }[]> {
+    return executor
+        .select({ id: knowledgeAliases.id, kind: knowledgeAliases.kind })
+        .from(knowledgeAliases)
+        .where(namedBy(ownerUserId, target, text))
+        .orderBy(knowledgeAliases.id);
+}
+
+/**
+ * Forget that `target` is called or misheard as `text` in `ownerUserId`'s
+ * scope. A correction that taught the form stays in its transcript. The
+ * caller holds the Organization-people lock and bumps the scope. 404 when
+ * there is none.
+ */
+export async function removeOwnedNameInTx(
+    tx: Tx,
+    ownerUserId: string,
+    target: KnowledgeTarget,
+    text: string,
+): Promise<void> {
+    const removed = await tx
+        .delete(knowledgeAliases)
+        .where(namedBy(ownerUserId, target, text))
+        .returning({ id: knowledgeAliases.id });
+    if (removed.length === 0) throw aliasNotFound();
 }
 
 /** The other names of a person or entity that `viewerUserId` may see. */
@@ -359,7 +402,7 @@ export async function teachHeardAsInTx(
         correctionId: string;
     },
 ): Promise<void> {
-    const clean = cleanText(heard);
+    const clean = cleanAliasText(heard);
     const languageCode = language?.slice(0, 16) ?? null;
     const providerName = provider?.slice(0, 64) ?? null;
     const existing = await tx

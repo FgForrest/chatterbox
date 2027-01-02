@@ -1233,6 +1233,48 @@
       "when": 1797963139350,
       "tag": "0175_glorious_supernaut",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "7",
+      "when": 1798313820968,
+      "tag": "0176_white_cassandra_nova",
+      "breakpoints": true
+    },
+    {
+      "idx": 177,
+      "version": "7",
+      "when": 1798371227733,
+      "tag": "0177_fixed_sage",
+      "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1798656479962,
+      "tag": "0178_remarkable_magma",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1798740493663,
+      "tag": "0179_charming_moonstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1798748671220,
+      "tag": "0180_stiff_nova",
+      "breakpoints": true
+    },
+    {
+      "idx": 181,
+      "version": "7",
+      "when": 1798793228865,
+      "tag": "0181_fat_matthew_murdock",
+      "breakpoints": true
     }
   ]
 }

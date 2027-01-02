@@ -33,6 +33,8 @@ import { foldEntityInTx } from "@/lib/knowledge/entities";
 import {
     deleteFactsInTx,
     deleteFactsNamingInTx,
+    factGroupOf,
+    settleSingleValuedInTx,
 } from "@/lib/knowledge/fact-chains";
 import { rekeyRelationInTx } from "@/lib/knowledge/fact-merge";
 import { relationFits } from "@/lib/knowledge/fact-rules";
@@ -236,6 +238,7 @@ function layerOf(ownerUserId: string | null, orgOwned: boolean): TypeLayer {
 export async function vocabularyVisibleTo(
     userId: string,
     { sharedOnly = false }: { sharedOnly?: boolean } = {},
+    executor: Executor = db,
 ): Promise<Vocabulary> {
     const visible = (
         column:
@@ -246,7 +249,7 @@ export async function vocabularyVisibleTo(
             ? or(isNull(column), orgOwnedCondition(column))
             : or(isNull(column), visibleOwnerCondition(column, userId));
 
-    const entityRows = await db
+    const entityRows = await executor
         .select({
             key: knowledgeEntityTypes.key,
             label: knowledgeEntityTypes.label,
@@ -262,7 +265,7 @@ export async function vocabularyVisibleTo(
                 eq(knowledgeEntityTypes.status, "active"),
             ),
         );
-    const relationRows = await db
+    const relationRows = await executor
         .select({
             key: knowledgeRelationTypes.key,
             label: knowledgeRelationTypes.label,
@@ -539,12 +542,7 @@ export async function createPrivateType(
 ): Promise<string> {
     // The organization account's types are the Organization's.
     if (await isOrgAccount(userId)) throw organizationOnly();
-    return db.transaction(async (tx) => {
-        const key = await insertTypeInTx(tx, userId, userId, "u", spec);
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, [userId]);
-        return key;
-    });
+    return db.transaction((tx) => createTypeInTx(tx, userId, userId, spec));
 }
 
 /** Create an Organization type as its curator, keeping the actor as its author. */
@@ -553,18 +551,32 @@ export async function createOrgType(
     spec: NewTypeSpec,
 ): Promise<string> {
     const ownerUserId = await organizationOwner(actorUserId);
-    return db.transaction(async (tx) => {
-        const key = await insertTypeInTx(
-            tx,
-            ownerUserId,
-            actorUserId,
-            "o",
-            spec,
-        );
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, [ownerUserId]);
-        return key;
-    });
+    return db.transaction((tx) =>
+        createTypeInTx(tx, ownerUserId, actorUserId, spec),
+    );
+}
+
+/**
+ * Create a type in `ownerUserId`'s vocabulary inside the caller's
+ * transaction, which checked that the actor may change it. Returns its key.
+ */
+export async function createTypeInTx(
+    tx: Tx,
+    ownerUserId: string,
+    actorUserId: string,
+    spec: NewTypeSpec,
+): Promise<string> {
+    const prefix = (await isOrgAccount(ownerUserId)) ? "o" : "u";
+    const key = await insertTypeInTx(
+        tx,
+        ownerUserId,
+        actorUserId,
+        prefix,
+        spec,
+    );
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, [ownerUserId]);
+    return key;
 }
 
 /**
@@ -638,6 +650,72 @@ export async function renameTypeInTx(
         ownerUserId,
         ...(await scopesUsingTypeInTx(tx, kind, key)),
     ]);
+}
+
+/** What a relation relates, and how many values it keeps. */
+export type RelationReshape = Pick<
+    RelationType,
+    "subjectTypes" | "objectTypes" | "cardinality"
+>;
+
+/**
+ * Give one of the owner's relations another shape, in place: it keeps its
+ * key, its facts and what members and suggestions adopted as it. Every
+ * account's facts the new shape does not take go, and where it keeps one
+ * value now, an account's several current values are settled to the one
+ * changed last. The caller, which holds the Organization-people lock,
+ * checked the owner's own facts: `dropFacts` go too.
+ */
+export async function reshapeRelationInTx(
+    tx: Tx,
+    {
+        ownerUserId,
+        key,
+        shape,
+        dropFacts,
+    }: {
+        ownerUserId: string;
+        key: string;
+        shape: RelationReshape;
+        dropFacts: readonly string[];
+    },
+): Promise<void> {
+    const { id } = await lockOwnType(tx, "relation", ownerUserId, key);
+    await assertEntityTypesUsable(tx, ownerUserId, [
+        ...shape.subjectTypes,
+        ...shape.objectTypes,
+    ]);
+    const objectKind = shape.objectTypes.length > 0 ? "entity" : "literal";
+    const misfits = await misfittingFacts(tx, key, { ...shape, objectKind });
+    const going = [...new Set([...misfits.map((row) => row.id), ...dropFacts])];
+    await lockRecordingsNaming(tx, { factIds: going });
+    const scopes = await scopesUsingTypeInTx(tx, "relation", key);
+    scopes.add(ownerUserId);
+    // Before the facts go: what they leave is settled by the new shape.
+    await tx
+        .update(knowledgeRelationTypes)
+        .set({
+            subjectTypes: [...new Set(shape.subjectTypes)],
+            objectTypes: [...new Set(shape.objectTypes)],
+            cardinality: shape.cardinality,
+            adoptedFromShare: false,
+            updatedAt: new Date(),
+        })
+        .where(eq(knowledgeRelationTypes.id, id));
+    await deleteFactsInTx(tx, going);
+    if (shape.cardinality === "one") {
+        const left = await tx
+            .select({
+                userId: knowledgeFacts.userId,
+                subjectKey: knowledgeFacts.subjectKey,
+                relationKey: knowledgeFacts.relationKey,
+            })
+            .from(knowledgeFacts)
+            .where(eq(knowledgeFacts.relationKey, key));
+        await settleSingleValuedInTx(tx, new Set(left.map(factGroupOf)));
+    }
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, scopes);
 }
 
 /** One of an account's own types, as it tends them (`listOwnTypes`). */
@@ -1777,9 +1855,34 @@ async function factsNotFittingInTx(
             ),
         )
         .limit(1);
-    const facts = await tx
+    if (!shape) {
+        const facts = await tx
+            .select({ id: knowledgeFacts.id })
+            .from(knowledgeFacts)
+            .where(
+                and(
+                    eq(knowledgeFacts.userId, userId),
+                    eq(knowledgeFacts.relationKey, relationKey),
+                ),
+            );
+        return facts.map((fact) => fact.id);
+    }
+    return (await misfittingFacts(tx, relationKey, shape, userId)).map(
+        (fact) => fact.id,
+    );
+}
+
+/** The facts of a relation, `ownerUserId`'s or without one everyone's, that `shape` does not take (`relationFits`). */
+export async function misfittingFacts(
+    executor: Executor,
+    relationKey: string,
+    shape: Pick<RelationType, "subjectTypes" | "objectTypes" | "objectKind">,
+    ownerUserId?: string,
+): Promise<{ id: string; userId: string }[]> {
+    const facts = await executor
         .select({
             id: knowledgeFacts.id,
+            userId: knowledgeFacts.userId,
             subjectPersonId: knowledgeFacts.subjectPersonId,
             subjectEntityId: knowledgeFacts.subjectEntityId,
             objectPersonId: knowledgeFacts.objectPersonId,
@@ -1788,11 +1891,13 @@ async function factsNotFittingInTx(
         .from(knowledgeFacts)
         .where(
             and(
-                eq(knowledgeFacts.userId, userId),
                 eq(knowledgeFacts.relationKey, relationKey),
+                ownerUserId
+                    ? eq(knowledgeFacts.userId, ownerUserId)
+                    : undefined,
             ),
-        );
-    if (!shape) return facts.map((fact) => fact.id);
+        )
+        .orderBy(asc(knowledgeFacts.id));
     const entityIds = facts.flatMap((fact) =>
         [fact.subjectEntityId, fact.objectEntityId].filter(
             (id): id is string => id !== null,
@@ -1801,13 +1906,17 @@ async function factsNotFittingInTx(
     const types = new Map(
         entityIds.length > 0
             ? (
-                  await tx
+                  await executor
                       .select({
                           id: knowledgeEntities.id,
                           typeKey: knowledgeEntities.typeKey,
                       })
                       .from(knowledgeEntities)
-                      .where(inArray(knowledgeEntities.id, entityIds))
+                      .where(
+                          inArray(knowledgeEntities.id, [
+                              ...new Set(entityIds),
+                          ]),
+                      )
               ).map((row) => [row.id, row.typeKey])
             : [],
     );
@@ -1817,11 +1926,7 @@ async function factsNotFittingInTx(
         .filter(
             (fact) =>
                 !relationFits(
-                    {
-                        subjectTypes: shape.subjectTypes,
-                        objectTypes: shape.objectTypes,
-                        objectKind: shape.objectKind,
-                    },
+                    shape,
                     typeOf(fact.subjectPersonId, fact.subjectEntityId),
                     fact.objectPersonId || fact.objectEntityId
                         ? {
@@ -1833,7 +1938,7 @@ async function factsNotFittingInTx(
                         : { literal: true },
                 ),
         )
-        .map((fact) => fact.id);
+        .map(({ id, userId }) => ({ id, userId }));
 }
 
 /**
@@ -1918,6 +2023,12 @@ export async function readVocabularyProposalInbox(
     return rows.map((row) => ({ ...row, phrase: decryptText(row.phrase) }));
 }
 
+/** The relation a suggested phrase becomes, named as suggested unless it says otherwise. */
+type AdoptedRelationSpec = Omit<
+    Extract<NewTypeSpec, { kind: "relation" }>,
+    "kind" | "label"
+> & { label?: string };
+
 /**
  * Adopt a suggested phrase as an Organization relation type. Private
  * relation types of the same name record the new key (`adoptedAsKey`), so
@@ -1926,96 +2037,101 @@ export async function readVocabularyProposalInbox(
 export async function adoptPhrase(
     actorUserId: string,
     proposalId: string,
-    spec: Omit<Extract<NewTypeSpec, { kind: "relation" }>, "kind" | "label"> & {
-        label?: string;
-    },
+    spec: AdoptedRelationSpec,
 ): Promise<string> {
     const ownerUserId = await organizationOwner(actorUserId);
     return db.transaction(async (tx) => {
         // A merge of an entity type the new one relates takes the type rows
         // in the other order: one waits for the other here.
         await lockOrgPeople(tx);
-        const [proposal] = await tx
-            .select({
-                phrase: knowledgeVocabularyProposals.phrase,
-                status: knowledgeVocabularyProposals.status,
-            })
-            .from(knowledgeVocabularyProposals)
-            .where(eq(knowledgeVocabularyProposals.id, proposalId))
-            .for("update")
-            .limit(1);
-        if (!proposal || proposal.status !== "open") {
-            throw new AppError(
-                ErrorCode.NOT_FOUND,
-                "Suggestion not found",
-                404,
-            );
-        }
-        const phrase = decryptText(proposal.phrase);
-        const label = spec.label ?? phrase;
-        // Members' types named as they suggested it, whatever the curator
-        // names the new relation.
-        const labelHmac = domainLookupHash(
-            LABEL_DOMAIN.relation,
-            cleanTypeLabel(phrase),
-        );
-        // The members' types of that name first, as renaming or deleting
-        // one takes it before the vocabulary's version: the type rows,
-        // then the version, then the scopes.
-        const adopters = await tx
-            .select({
-                id: knowledgeRelationTypes.id,
-                userId: knowledgeRelationTypes.userId,
-            })
-            .from(knowledgeRelationTypes)
-            .where(
-                and(
-                    eq(knowledgeRelationTypes.labelHmac, labelHmac),
-                    sql`${knowledgeRelationTypes.userId} is not null`,
-                    sql`not ${orgOwnedCondition(knowledgeRelationTypes.userId)}`,
-                ),
-            )
-            .orderBy(asc(knowledgeRelationTypes.id))
-            .for("update");
-        const key = await insertTypeInTx(tx, ownerUserId, actorUserId, "o", {
-            kind: "relation",
-            label,
-            subjectTypes: spec.subjectTypes,
-            objectTypes: spec.objectTypes,
-            objectKind: spec.objectKind,
-            cardinality: spec.cardinality,
-        });
+        return adoptPhraseInTx(tx, ownerUserId, actorUserId, proposalId, spec);
+    });
+}
+
+/** `adoptPhrase` inside a caller's transaction, which holds the Organization-people lock and checked the actor curates. */
+export async function adoptPhraseInTx(
+    tx: Tx,
+    ownerUserId: string,
+    actorUserId: string,
+    proposalId: string,
+    spec: AdoptedRelationSpec,
+): Promise<string> {
+    const [proposal] = await tx
+        .select({
+            phrase: knowledgeVocabularyProposals.phrase,
+            status: knowledgeVocabularyProposals.status,
+        })
+        .from(knowledgeVocabularyProposals)
+        .where(eq(knowledgeVocabularyProposals.id, proposalId))
+        .for("update")
+        .limit(1);
+    if (!proposal || proposal.status !== "open") {
+        throw new AppError(ErrorCode.NOT_FOUND, "Suggestion not found", 404);
+    }
+    const phrase = decryptText(proposal.phrase);
+    const label = spec.label ?? phrase;
+    // Members' types named as they suggested it, whatever the curator
+    // names the new relation.
+    const labelHmac = domainLookupHash(
+        LABEL_DOMAIN.relation,
+        cleanTypeLabel(phrase),
+    );
+    // The members' types of that name first, as renaming or deleting
+    // one takes it before the vocabulary's version: the type rows,
+    // then the version, then the scopes.
+    const adopters = await tx
+        .select({
+            id: knowledgeRelationTypes.id,
+            userId: knowledgeRelationTypes.userId,
+        })
+        .from(knowledgeRelationTypes)
+        .where(
+            and(
+                eq(knowledgeRelationTypes.labelHmac, labelHmac),
+                sql`${knowledgeRelationTypes.userId} is not null`,
+                sql`not ${orgOwnedCondition(knowledgeRelationTypes.userId)}`,
+            ),
+        )
+        .orderBy(asc(knowledgeRelationTypes.id))
+        .for("update");
+    const key = await insertTypeInTx(tx, ownerUserId, actorUserId, "o", {
+        kind: "relation",
+        label,
+        subjectTypes: spec.subjectTypes,
+        objectTypes: spec.objectTypes,
+        objectKind: spec.objectKind,
+        cardinality: spec.cardinality,
+    });
+    await tx
+        .update(knowledgeVocabularyProposals)
+        .set({
+            status: "adopted",
+            adoptedAsKey: key,
+            updatedAt: new Date(),
+        })
+        .where(eq(knowledgeVocabularyProposals.id, proposalId));
+    if (adopters.length > 0) {
         await tx
-            .update(knowledgeVocabularyProposals)
+            .update(knowledgeRelationTypes)
             .set({
-                status: "adopted",
                 adoptedAsKey: key,
+                adoptionRefusedAt: null,
+                adoptionRefusedAs: null,
                 updatedAt: new Date(),
             })
-            .where(eq(knowledgeVocabularyProposals.id, proposalId));
-        if (adopters.length > 0) {
-            await tx
-                .update(knowledgeRelationTypes)
-                .set({
-                    adoptedAsKey: key,
-                    adoptionRefusedAt: null,
-                    adoptionRefusedAs: null,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    inArray(
-                        knowledgeRelationTypes.id,
-                        adopters.map((row) => row.id),
-                    ),
-                );
-        }
-        await bumpVocabularyVersionInTx(tx);
-        await bumpScopeInTx(tx, [
-            ownerUserId,
-            ...adopters.map((row) => row.userId),
-        ]);
-        return key;
-    });
+            .where(
+                inArray(
+                    knowledgeRelationTypes.id,
+                    adopters.map((row) => row.id),
+                ),
+            );
+    }
+    await bumpVocabularyVersionInTx(tx);
+    await bumpScopeInTx(tx, [
+        ownerUserId,
+        ...adopters.map((row) => row.userId),
+    ]);
+    return key;
 }
 
 /**
@@ -2033,89 +2149,95 @@ export async function mapPhrase(
     const ownerUserId = await organizationOwner(actorUserId);
     await db.transaction(async (tx) => {
         await lockOrgPeople(tx);
-        const [proposal] = await tx
-            .select({
-                phrase: knowledgeVocabularyProposals.phrase,
-                status: knowledgeVocabularyProposals.status,
-            })
-            .from(knowledgeVocabularyProposals)
-            .where(eq(knowledgeVocabularyProposals.id, proposalId))
-            .for("update")
-            .limit(1);
-        if (!proposal || proposal.status !== "open") {
-            throw new AppError(
-                ErrorCode.NOT_FOUND,
-                "Suggestion not found",
-                404,
-            );
-        }
-        const [target] = await tx
-            .select({ key: knowledgeRelationTypes.key })
-            .from(knowledgeRelationTypes)
-            .where(
-                and(
-                    eq(knowledgeRelationTypes.key, key),
-                    eq(knowledgeRelationTypes.status, "active"),
-                    or(
-                        isNull(knowledgeRelationTypes.userId),
-                        orgOwnedCondition(knowledgeRelationTypes.userId),
-                    ),
+        await mapPhraseInTx(tx, ownerUserId, proposalId, key);
+    });
+}
+
+/** `mapPhrase` inside a caller's transaction, as `adoptPhraseInTx`. */
+export async function mapPhraseInTx(
+    tx: Tx,
+    ownerUserId: string,
+    proposalId: string,
+    key: string,
+): Promise<void> {
+    const [proposal] = await tx
+        .select({
+            phrase: knowledgeVocabularyProposals.phrase,
+            status: knowledgeVocabularyProposals.status,
+        })
+        .from(knowledgeVocabularyProposals)
+        .where(eq(knowledgeVocabularyProposals.id, proposalId))
+        .for("update")
+        .limit(1);
+    if (!proposal || proposal.status !== "open") {
+        throw new AppError(ErrorCode.NOT_FOUND, "Suggestion not found", 404);
+    }
+    const [target] = await tx
+        .select({ key: knowledgeRelationTypes.key })
+        .from(knowledgeRelationTypes)
+        .where(
+            and(
+                eq(knowledgeRelationTypes.key, key),
+                eq(knowledgeRelationTypes.status, "active"),
+                or(
+                    isNull(knowledgeRelationTypes.userId),
+                    orgOwnedCondition(knowledgeRelationTypes.userId),
                 ),
-            )
-            .for("share")
-            .limit(1);
-        if (!target) {
-            throw new AppError(ErrorCode.NOT_FOUND, "Relation not found", 404);
-        }
-        const labelHmac = domainLookupHash(
-            LABEL_DOMAIN.relation,
-            cleanTypeLabel(decryptText(proposal.phrase)),
-        );
-        const adopters = await tx
-            .select({
-                id: knowledgeRelationTypes.id,
-                userId: knowledgeRelationTypes.userId,
-            })
-            .from(knowledgeRelationTypes)
-            .where(
-                and(
-                    eq(knowledgeRelationTypes.labelHmac, labelHmac),
-                    sql`${knowledgeRelationTypes.userId} is not null`,
-                    sql`not ${orgOwnedCondition(knowledgeRelationTypes.userId)}`,
-                ),
-            )
-            .orderBy(asc(knowledgeRelationTypes.id))
-            .for("update");
+            ),
+        )
+        .for("share")
+        .limit(1);
+    if (!target) {
+        throw new AppError(ErrorCode.NOT_FOUND, "Relation not found", 404);
+    }
+    const labelHmac = domainLookupHash(
+        LABEL_DOMAIN.relation,
+        cleanTypeLabel(decryptText(proposal.phrase)),
+    );
+    const adopters = await tx
+        .select({
+            id: knowledgeRelationTypes.id,
+            userId: knowledgeRelationTypes.userId,
+        })
+        .from(knowledgeRelationTypes)
+        .where(
+            and(
+                eq(knowledgeRelationTypes.labelHmac, labelHmac),
+                sql`${knowledgeRelationTypes.userId} is not null`,
+                sql`not ${orgOwnedCondition(knowledgeRelationTypes.userId)}`,
+            ),
+        )
+        .orderBy(asc(knowledgeRelationTypes.id))
+        .for("update");
+    await tx
+        .update(knowledgeVocabularyProposals)
+        .set({
+            status: "adopted",
+            adoptedAsKey: key,
+            updatedAt: new Date(),
+        })
+        .where(eq(knowledgeVocabularyProposals.id, proposalId));
+    if (adopters.length > 0) {
         await tx
-            .update(knowledgeVocabularyProposals)
+            .update(knowledgeRelationTypes)
             .set({
-                status: "adopted",
                 adoptedAsKey: key,
+                adoptionRefusedAt: null,
+                adoptionRefusedAs: null,
                 updatedAt: new Date(),
             })
-            .where(eq(knowledgeVocabularyProposals.id, proposalId));
-        if (adopters.length > 0) {
-            await tx
-                .update(knowledgeRelationTypes)
-                .set({
-                    adoptedAsKey: key,
-                    adoptionRefusedAt: null,
-                    adoptionRefusedAs: null,
-                    updatedAt: new Date(),
-                })
-                .where(
-                    inArray(
-                        knowledgeRelationTypes.id,
-                        adopters.map((row) => row.id),
-                    ),
-                );
-            await bumpVocabularyVersionInTx(tx);
-        }
-        await bumpScopeInTx(tx, [
-            ownerUserId,
-            ...adopters.map((row) => row.userId),
-        ]);
-    });
+            .where(
+                inArray(
+                    knowledgeRelationTypes.id,
+                    adopters.map((row) => row.id),
+                ),
+            );
+        await bumpVocabularyVersionInTx(tx);
+    }
+    await bumpScopeInTx(tx, [
+        ownerUserId,
+        ...adopters.map((row) => row.userId),
+    ]);
 }
 
 /**
@@ -2127,7 +2249,15 @@ export async function rejectPhrase(
     proposalId: string,
 ): Promise<void> {
     await organizationOwner(actorUserId);
-    const [rejected] = await db
+    await rejectPhraseIn(db, proposalId);
+}
+
+/** `rejectPhrase` with the caller's executor, once the actor was checked to curate. */
+export async function rejectPhraseIn(
+    executor: Pick<typeof db, "update">,
+    proposalId: string,
+): Promise<void> {
+    const [rejected] = await executor
         .update(knowledgeVocabularyProposals)
         .set({ status: "rejected", updatedAt: new Date() })
         .where(

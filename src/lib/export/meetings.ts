@@ -47,7 +47,11 @@ const pointArchive = z.object({
     origin: z.enum(["manual", "carry_over", "ai", "live"]),
     originPointId: id.nullable(),
     sources: z
-        .object({ itemIds: z.array(id), taskIds: z.array(id) })
+        .object({
+            itemIds: z.array(id),
+            taskIds: z.array(id),
+            deletedTaskOwnerIds: z.array(id).optional(),
+        })
         .nullable()
         .default(null),
     version: z.number().int().nonnegative(),

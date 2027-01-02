@@ -59,8 +59,9 @@ next-env.d.ts
 # README
 README.md
 
-# The sidecar has its own image, but Next type-checks the test that imports its
-# pure logic module during the app build. Keep only that module in this context;
-# the app image's runner stage still copies neither it nor the tests.
+# The sidecar has its own image, but Next type-checks the tests that import its
+# modules during the app build. Keep only those modules in this context; the app
+# image's runner stage still copies neither them nor the tests.
 /agent-bridge/*
 !/agent-bridge/lib.mjs
+!/agent-bridge/responses-adapter.mjs

@@ -1,10 +1,33 @@
+import {
+    arrangeAgendaPoints,
+    type BlockArrangement,
+} from "@/lib/meetings/agenda-arrange";
+import { appendPointPosition, pointSiblings } from "@/lib/meetings/point-order";
 import type { MeetingDetail, MeetingPoint, MeetingTask } from "./types";
 
 type Suggestion = MeetingDetail["suggestions"][number];
 type DraftBlock = Suggestion & { block: NonNullable<Suggestion["block"]> };
 type SuggestedTask = NonNullable<MeetingDetail["suggestionTasks"]>[number];
 
-export type DraftSelection = { id: string; lineKeys: string[] };
+export type DraftSelection = {
+    id: string;
+    lineKeys: string[];
+    /** Existing points to move under the block; none unless they are arranged. */
+    pointIds?: string[];
+};
+
+/** Only the author and those who manage the agenda may move a point. */
+export function canMovePoint(
+    detail: MeetingDetail,
+    point: Pick<MeetingPoint, "authorUserId"> | undefined,
+    userId: string | undefined,
+) {
+    return (
+        point !== undefined &&
+        (detail.permissions.manage ||
+            (userId !== undefined && point.authorUserId === userId))
+    );
+}
 
 /** Return visible open blocks in the order saved by the draft job. */
 export function openDraftBlocks(detail: MeetingDetail) {
@@ -104,9 +127,14 @@ export function applyAgendaDraft(
     selections: DraftSelection[],
     userId: string | undefined,
     at: string,
+    /** Put the existing points that act as blocks into the draft's order. */
+    placeRoots = false,
 ): MeetingDetail {
     const selected = new Map(
-        selections.map(({ id, lineKeys }) => [id, new Set(lineKeys)]),
+        selections.map(({ id, lineKeys, pointIds = [] }) => [
+            id,
+            { keys: new Set(lineKeys), pointIds },
+        ]),
     );
     const points = [...detail.points];
     const tasks = new Map(detail.tasks.map((task) => [task.id, task]));
@@ -117,34 +145,52 @@ export function applyAgendaDraft(
     let taskPosition =
         detail.tasks.reduce((max, task) => Math.max(max, task.position), -1) +
         1;
-    let rootPosition =
-        points.reduce(
-            (max, point) =>
-                point.parentId === null ? Math.max(max, point.position) : max,
-            -1,
-        ) + 1;
+    const arrangements: BlockArrangement[] = [];
     for (const suggestion of openDraftBlocks(detail)) {
-        const keys = selected.get(suggestion.id);
-        if (!keys) continue;
-        const id = `pending-draft-${suggestion.id}`;
+        const choice = selected.get(suggestion.id);
+        if (!choice) continue;
+        const { keys, pointIds } = choice;
         added.add(suggestion.id);
-        points.push(
-            pendingAgendaPoint(detail, userId, at, {
-                id,
-                text: suggestion.text,
-                parentId: null,
-                position: rootPosition++,
-                origin: "ai",
-            }),
+        const anchor = detail.points.find(
+            (point) => point.id === suggestion.block.rootPointId,
         );
-        let blockPosition = 0;
-        let pointPosition = 0;
+        const pendingId = `pending-draft-${suggestion.id}`;
+        const id = anchor?.id ?? pendingId;
+        if (!anchor)
+            points.push(
+                pendingAgendaPoint(detail, userId, at, {
+                    id,
+                    text: suggestion.text,
+                    parentId: null,
+                    position: 0,
+                    origin: "ai",
+                }),
+            );
+        arrangements.push({
+            rootId: id,
+            placeRoot: anchor
+                ? placeRoots && canMovePoint(detail, anchor, userId)
+                : true,
+            pointIds,
+        });
+        let blockPosition = anchor
+            ? detail.tasks.reduce(
+                  (max, task) =>
+                      task.blockPointId === id
+                          ? Math.max(max, task.blockPosition ?? 0)
+                          : max,
+                  -1,
+              ) + 1
+            : 0;
+        let pointPosition = appendPointPosition(
+            pointSiblings(detail.points, id),
+        );
         for (const line of suggestion.block.lines) {
             if (!keys.has(line.key)) continue;
             if (line.kind === "point") {
                 points.push(
                     pendingAgendaPoint(detail, userId, at, {
-                        id: `${id}-${line.key}`,
+                        id: `${pendingId}-${line.key}`,
                         text: line.text,
                         parentId: id,
                         position: pointPosition++,
@@ -167,9 +213,15 @@ export function applyAgendaDraft(
             }
         }
     }
+    const arranged = new Map(
+        arrangeAgendaPoints(points, arrangements).map((point) => [
+            point.id,
+            point,
+        ]),
+    );
     return {
         ...detail,
-        points,
+        points: points.map((point) => arranged.get(point.id) ?? point),
         tasks: [...tasks.values()],
         suggestions: detail.suggestions.map((suggestion) =>
             added.has(suggestion.id)

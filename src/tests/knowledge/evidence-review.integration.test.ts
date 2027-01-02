@@ -96,6 +96,7 @@ import {
     changedFactsFor,
     dropChangedFact,
     keepChangedFact,
+    organizationChangedFactCount,
 } from "@/lib/knowledge/evidence-review";
 import { confirmManualFact } from "@/lib/knowledge/facts";
 import { readScopeGenerations } from "@/lib/knowledge/scope-generation";
@@ -104,6 +105,8 @@ import {
     type SpeakerAnswer,
 } from "@/lib/knowledge/speaker-changes";
 import { seedCoreVocabulary } from "@/lib/knowledge/vocabulary";
+import type { McpRole } from "@/lib/mcp/roles";
+import { listAlmanacCare } from "@/lib/mcp/tools/almanac-care";
 import { ensureOrgAccount } from "@/lib/org/account";
 import { upsertTranscription } from "@/lib/transcription/persist";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
@@ -113,6 +116,7 @@ import {
 } from "@/tests/helpers/knowledge";
 import { insertRecordings } from "@/tests/integration/items";
 import { tombstoneRecording } from "@/tests/integration/tombstone-recording";
+import { userCaller } from "@/tests/mcp/fixtures";
 
 const testDatabaseUrl = getTestDatabaseUrl();
 const describeWithDatabase = testDatabaseUrl ? describe : describe.skip;
@@ -357,6 +361,55 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             ]);
             expect(await changedFactCount(OWNER)).toBe(1);
             expect(await shownFacts(OWNER, { personId: jan })).toEqual([]);
+        });
+
+        it("is listed to the person's agent, what was said only with transcript access", async () => {
+            await confirm();
+            await write(reworded);
+            const list = async (roles: McpRole[], user = OWNER) =>
+                listAlmanacCare.run(
+                    {
+                        caller: userCaller(
+                            user,
+                            `${user}@example.test`,
+                            roles,
+                            orgUserId,
+                        ),
+                        touched: [],
+                    } as never,
+                    { kind: "changed_fact" } as never,
+                );
+            const bare = await list(["knowledge:curate"]);
+            expect(bare).toMatchObject({
+                scope: "personal",
+                items: [
+                    {
+                        kind: "changed_fact",
+                        subject: "Jan Dvořák",
+                        object: "Orion",
+                        change: "words",
+                        recording: null,
+                    },
+                ],
+            });
+            expect(JSON.stringify(bare)).not.toContain(OTHER_WORDS);
+            expect(
+                await list(["knowledge:curate", "transcripts:read"]),
+            ).toMatchObject({
+                items: [
+                    {
+                        recording: {
+                            id: REC,
+                            title: `Meeting ${REC}`,
+                            before: SAID,
+                            now: OTHER_WORDS,
+                        },
+                    },
+                ],
+            });
+            expect(
+                await list(["knowledge:curate", "transcripts:read"], MEMBER),
+            ).toMatchObject({ items: [] });
         });
 
         it("is nobody else's", async () => {
@@ -778,6 +831,8 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
                 }),
             ]);
             expect(await changedFactCount(orgUserId)).toBe(0);
+            expect(await organizationChangedFactCount(orgUserId)).toBe(1);
+            expect(await organizationChangedFactCount(OWNER)).toBe(0);
 
             await dropChangedFact(
                 orgUserId,
@@ -797,6 +852,7 @@ describeWithDatabase("facts whose evidence changed (PostgreSQL)", () => {
             await confirm();
             await share();
             await write(reworded);
+            expect(await organizationChangedFactCount(MEMBER)).toBe(0);
             expect(await changedFactsFor(MEMBER)).toEqual({
                 own: { facts: [], more: 0 },
                 organization: { facts: [], more: 0 },

@@ -152,6 +152,24 @@ omezující velikost pod limit OpenAI 25 MiB je i zde vynecháno, stejně jako u
 Speechmatics je pouze pro přepis — nemá `chat/completions`
 koncový bod, takže si ponechte zvláštního poskytovatele jako výchozí pro sumarizaci.
 
+<span id="self-hosted-whisperx" />
+
+### Vlastní server WhisperX
+
+Server WhisperX s API kompatibilním s OpenAI, například
+[whisperx-openai-api](https://github.com/etalab-ia/whisperx-openai-api), přepisuje
+na Vašem vlastním hardwaru a umí rozlišit mluvčí. Přidejte poskytovatele **Vlastní**
+s adresou serveru končící na `/v1`, jeho klíčem a ID modelu doplněným o `+diarize`:
+`large-v3-turbo+diarize`. Klepna odešle ID bez této přípony a vyžádá si formát
+`diarized_json`. Bez přípony dostanete přepis bez mluvčích.
+
+Celá nahrávka jde v jednom požadavku, který zůstává otevřený až do dokončení
+přepisu, u dlouhé schůzky několik minut. Reverzní proxy před serverem proto
+potřebuje dostatečně dlouhý limit čekání na odpověď. Samotná Klepna čeká nejvýše
+`WHISPER_REQUEST_TIMEOUT_MS` (60 minut). Pokud používáte `AI_PROVIDER_ALLOWED_HOSTS`,
+uveďte v něm server jménem: spojení se serverem, který povoluje jen `public`, se po pěti
+minutách ticha přeruší.
+
 <span id="what-gets-sent-to-the-provider" />
 
 ## Co je předáváno poskytovateli
@@ -167,6 +185,21 @@ u této položky a možné dřívější úkoly ze stejného rozsahu složek. Mo
 může navrhnout shodu, dokončení, změnu termínu, zrušení nebo předání. Posílají
 se pouze úkoly viditelné v daném rozsahu zpracování, a to poskytovateli
 zvolenému profilem použitým pro shrnutí.
+
+U nahrávky se [snímky obrazovky](../user-guide/transcripts#meeting-screenshots)
+přepis v požadavku na shrnutí uvádí i to, kdy který snímek vznikl. Samotné snímky dostane
+jen poskytovatel, u kterého je v **Nastavení → Poskytovatelé** zapnuto **Model
+čte obrázky**. Volba je vypnutá, dokud ji nezapnete, a platí pro všechna
+shrnutí, která u tohoto poskytovatele běží. Jeden požadavek nese nejvýše 20
+snímků, dohromady do 12 MB; když jich je víc, Klepna je vybere rovnoměrně z celé
+nahrávky. Shrnutí s více průchody je pošle jen v prvním. Pokud poskytovatel
+obrázky odmítne nebo na nich selže, shrnutí vznikne bez nich. Přepis zvuku, názvy, témata a
+Učení snímky nikdy neposílají.
+
+Claude Code a Codex dostanou snímky jen přes můstek sestavený z vydání novějšího než
+2026.46. Starší můstek je zahazuje, proto se ho Klepna nejdřív zeptá a jinak pošle jen
+časy. U poskytovatele **Custom**, který na můstek míří, se neptá: než tam volbu zapnete,
+můstek znovu sestavte.
 
 Hraniční bod důvěry je právě vámi zvolený poskytovatel.
 Šifrování uložených dat u aplikace Klepna chrání databázi, nikoliv síťový přenos
@@ -249,7 +282,8 @@ z koncového bodu s rozpoznáním mluvčích, pracovní stanice zobrazí jeden b
 na každé vystoupení s jménem mluvčího nad ním (barevně odlišené),
 seskupené podle mluvčího. Týká se to
 `gpt-4o-transcribe-diarize`, `scribe_v3+diarize`, `scribe_v2+diarize`, modelů
-`+diarize` od Speechmatics a přepisů importovaných z Plaud.
+`+diarize` od Speechmatics, modelu [vlastního serveru WhisperX](#self-hosted-whisperx) s `+diarize`
+a přepisů importovaných z Plaud.
 
 Každý jiný přepis se zobrazuje stejně jako dříve, tedy prostý text.
 Je to záměr, nikoliv omezení: Gemini a poskytovatelé typu chat mají pokyn

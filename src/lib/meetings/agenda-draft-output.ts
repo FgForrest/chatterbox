@@ -1,12 +1,15 @@
 import { nanoid } from "nanoid";
 import { z } from "zod";
+import { canJoinBlock, subtreeIds } from "@/lib/meetings/agenda-arrange";
 import type { AgendaDraftInput } from "@/lib/meetings/agenda-draft-input";
 import {
     type BlockDraftLine,
     type BlockDraftPayload,
     type BlockDraftSuggestion,
     blockDraftTextSchema,
+    MAX_BLOCK_POINTS,
 } from "@/lib/meetings/block-draft";
+import type { TreePoint } from "@/lib/meetings/model";
 
 const outputLine = z.strictObject({
     text: blockDraftTextSchema,
@@ -18,6 +21,8 @@ export const agendaDraftOutput = z.strictObject({
     blocks: z.array(
         z.strictObject({
             title: blockDraftTextSchema,
+            pointId: z.string().nullish(),
+            pointIds: z.array(z.string()).nullish(),
             delivered: z.array(outputLine),
             taskIds: z.array(z.string()),
             discuss: z.array(outputLine),
@@ -37,7 +42,17 @@ function suggestionKey(text: string) {
 export function normalizeAgendaDraft(
     output: z.infer<typeof agendaDraftOutput>,
     input: AgendaDraftInput,
-    currentTitles: string[],
+    current: {
+        points: readonly (TreePoint & {
+            text: string;
+            groupKey?: string | null;
+            /** Set for the points the model could read. */
+            sources?: { itemIds: string[]; taskIds: string[] } | null;
+        })[];
+        /** Points that hold tasks of the review. */
+        blockPointIds: ReadonlySet<string>;
+        dismissed: readonly string[];
+    },
     window: NonNullable<BlockDraftPayload["window"]>,
     previousAgendaItemId: string | null,
     predecessorLineage: { itemIds: string[]; taskIds: string[] },
@@ -50,7 +65,38 @@ export function normalizeAgendaDraft(
     ]);
     const suppliedTasks = new Set(input.tasks.map((task) => task.id));
     const usedTasks = new Set<string>();
-    const titles = new Set(currentTitles.map(suggestionKey));
+    const titles = new Set(
+        [
+            ...current.points.map((point) => point.text),
+            ...current.dismissed,
+        ].map(suggestionKey),
+    );
+    // The model saw only these, and a point may have moved since.
+    const suppliedRoots = new Set(input.currentPoints.map((point) => point.id));
+    const roots = new Map(
+        current.points
+            .filter(
+                (point) =>
+                    point.parentId === null && suppliedRoots.has(point.id),
+            )
+            .map((point) => [point.id, point]),
+    );
+    const rootByTitle = new Map(
+        [...roots.values()].map((point) => [
+            suggestionKey(point.text),
+            point.id,
+        ]),
+    );
+    const usedPoints = new Set<string>();
+    const anchors = output.blocks.map((block) => {
+        const id =
+            block.pointId && roots.has(block.pointId)
+                ? block.pointId
+                : rootByTitle.get(suggestionKey(block.title));
+        if (!id || usedPoints.has(id)) return null;
+        usedPoints.add(id);
+        return id;
+    });
     const blocks: BlockDraftSuggestion[] = [];
 
     function pointLines(
@@ -106,9 +152,36 @@ export function normalizeAgendaDraft(
             .slice(0, 6);
     }
 
-    for (const block of output.blocks) {
+    function sourcesBelow(pointIds: readonly string[]) {
+        const ids = new Set(
+            pointIds.flatMap((id) => [...subtreeIds(current.points, id)]),
+        );
+        const sources = current.points.flatMap((point) =>
+            ids.has(point.id) && point.sources ? [point.sources] : [],
+        );
+        return {
+            itemIds: sources.flatMap((source) => source.itemIds),
+            taskIds: sources.flatMap((source) => source.taskIds),
+        };
+    }
+
+    for (const [index, block] of output.blocks.entries()) {
+        const rootPointId = anchors[index];
         const title = suggestionKey(block.title);
-        if (titles.has(title)) continue;
+        if (!rootPointId && titles.has(title)) continue;
+        const pointIds: string[] = [];
+        for (const id of block.pointIds ?? []) {
+            const point = roots.get(id);
+            if (
+                !point ||
+                usedPoints.has(id) ||
+                pointIds.length === MAX_BLOCK_POINTS ||
+                !canJoinBlock(current.points, point, current.blockPointIds)
+            )
+                continue;
+            usedPoints.add(id);
+            pointIds.push(id);
+        }
         const taskIds = [...new Set(block.taskIds)]
             .filter((id) => suppliedTasks.has(id) && !usedTasks.has(id))
             .slice(0, 8);
@@ -121,15 +194,26 @@ export function normalizeAgendaDraft(
             })),
             ...pointLines(block.discuss, "discuss", taskIds),
         ];
-        if (!lines.length) continue;
+        // An existing point that gains nothing keeps its place.
+        if (!lines.length && !pointIds.length) continue;
         for (const line of lines) {
             if (line.kind === "task") usedTasks.add(line.taskId);
             else for (const id of line.sources.taskIds) usedTasks.add(id);
         }
         titles.add(title);
         blocks.push({
-            title: block.title,
-            payload: { v: 1, order: blocks.length, lines, window },
+            title: rootPointId ? null : block.title,
+            ...(rootPointId || !pointIds.length
+                ? {}
+                : { titleSources: sourcesBelow(pointIds) }),
+            payload: {
+                v: 1,
+                order: blocks.length,
+                ...(rootPointId ? { rootPointId } : {}),
+                ...(pointIds.length ? { pointIds } : {}),
+                lines,
+                window,
+            },
         });
         if (blocks.length === 6) break;
     }

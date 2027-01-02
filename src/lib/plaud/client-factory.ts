@@ -47,6 +47,8 @@ interface CreatePlaudClientOptions {
     onTokensStored?: (bearerToken: string) => void;
     /** Lets sync surface a rejected refresh even inside a best-effort step. */
     onRefreshRejected?: (error: PlaudTokenRejection) => void;
+    /** Called when a request starts and as audio arrives. */
+    onActivity?: () => void;
 }
 
 /** Build a client that refreshes and saves credentials for this connection. */
@@ -76,7 +78,10 @@ export async function createPlaudClient(
             decrypt(connection.bearerToken),
             apiBase,
             workspaceId,
-            { bearerCiphertext: connection.bearerToken },
+            {
+                bearerCiphertext: connection.bearerToken,
+                onActivity: options.onActivity,
+            },
         );
     }
 
@@ -221,6 +226,10 @@ export async function createPlaudClient(
         userToken ?? decrypt(bearerToken),
         apiBase,
         workspaceId,
-        { bearerCiphertext: bearerToken, refreshUserToken },
+        {
+            bearerCiphertext: bearerToken,
+            refreshUserToken,
+            onActivity: options.onActivity,
+        },
     );
 }

@@ -57,6 +57,7 @@ import { transcriptRewrittenInTx } from "@/lib/knowledge/transcript-rewrite";
 import { cancelRecordingCorrectionsInTx } from "@/lib/learn/correction-pass-queue";
 import { notifyOrgChange } from "@/lib/org/events";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
+import { forgetRecordingInProposalsInTx } from "@/lib/recordings/change-proposal-store";
 import {
     type CutPayload,
     type CutTx,
@@ -275,6 +276,7 @@ export async function commitRecordingCut(
             ...(audio
                 ? {
                       storagePath: audio.storagePath,
+                      audioEncryption: null,
                       storageFilename: recording.storageFilename ?? null,
                       filesize: audio.filesize,
                       fileMd5: md5,
@@ -289,6 +291,10 @@ export async function commitRecordingCut(
         .where(
             and(eq(recordings.id, recording.id), eq(recordings.userId, userId)),
         );
+    // Before a rewritten transcript locks the knowledge scope, as erasing does.
+    await forgetRecordingInProposalsInTx(tx, userId, recording.id, {
+        deleted: false,
+    });
     const rewrittenBySource = new Map<string, TranscriptTurn[]>();
     for (const transcript of transcripts) {
         const previous = storedSpeakerVersion(transcript);

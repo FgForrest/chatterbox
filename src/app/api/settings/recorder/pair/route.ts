@@ -8,6 +8,7 @@ import { assertNotOrgAccount } from "@/lib/org/config";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import {
     getRecorderServerConfig,
+    isInstallationId,
     serializeRecorderServerConfig,
 } from "@/lib/recorder/config";
 
@@ -43,11 +44,9 @@ export const POST = apiHandler(async (request: Request) => {
         label?: unknown;
         installationId?: unknown;
     };
-    const installationId =
-        typeof body.installationId === "string" &&
-        /^[0-9a-f-]{36}$/i.test(body.installationId)
-            ? body.installationId
-            : null;
+    const installationId = isInstallationId(body.installationId)
+        ? body.installationId
+        : null;
     const label =
         typeof body.label === "string" && body.label.trim() !== ""
             ? body.label.trim().slice(0, 80)

@@ -1,4 +1,4 @@
-import { OpenAI } from "openai";
+import { APIError, OpenAI } from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { buildChatCompletionParams } from "@/lib/ai/chat-completion-params";
 import { enhancementChatModel } from "@/lib/ai/enhancement-provider";
@@ -26,6 +26,14 @@ import {
     parseSummaryPayloadResult,
     type SummaryPayload,
 } from "./payload";
+import {
+    keepAllowedScreenshots,
+    picturesMessage,
+    SCREENSHOT_MARKERS_DIRECTIVE,
+    SCREENSHOT_MERGE_DIRECTIVE,
+    SCREENSHOT_PICTURES_DIRECTIVE,
+    type SummaryPicture,
+} from "./screenshot-prompt";
 
 /** The provider a summary runs on: the actor's, who pays for it. */
 export interface SummaryModel {
@@ -57,6 +65,32 @@ const PASS_RETRY_BASE_MS = 1_500;
 const PASS_RETRY_MAX_MS = 15_000;
 const SUMMARY_MAX_TOKENS = 16_000;
 const CONTEXT_FALLBACK_TOKENS = 2_000;
+
+/** Statuses about the account or its limits, which leaving pictures out cannot change. */
+const PICTURE_UNRELATED_STATUSES = new Set<number | undefined>([
+    401, 402, 403, 429,
+]);
+
+/**
+ * Whether a request with pictures may succeed without them: the provider
+ * refused it, it did not fit, or a server or proxy on the way broke on it.
+ */
+function failedOverPictures(error: unknown): boolean {
+    if (mapErrorToAppError(error).code === ErrorCode.AI_CONTEXT_LENGTH_EXCEEDED)
+        return true;
+    return (
+        error instanceof APIError &&
+        !PICTURE_UNRELATED_STATUSES.has(error.status)
+    );
+}
+
+/** A 500 is how some local servers refuse a picture, so sending it again is wasted. */
+function isRetryableWithPictures(error: unknown): boolean {
+    return (
+        !(error instanceof APIError && error.status === 500) &&
+        isRetryableError(error)
+    );
+}
 
 /** Output allowance proportional to the assembled transcript prompt. */
 export function summaryOutputTokens(promptLength: number): number {
@@ -116,6 +150,11 @@ export interface RunSummaryInput {
     };
     systemContent: string;
     prompt: string;
+    /**
+     * Set when the prompt carries screenshot markers: the pictures that go
+     * with the first pass, none for a model that does not read them.
+     */
+    screenshots?: { pictures: readonly SummaryPicture[] };
     mergeContext?: string;
     /** The merge's system message, around the user's merge prompt. */
     mergeSystem: (mergePrompt: string) => string;
@@ -134,6 +173,8 @@ export interface RunSummaryInput {
 export async function runSummary(input: RunSummaryInput): Promise<{
     payload: SummaryPayload;
     multiPass?: MultiPassSummaryOutcome;
+    /** Whether a pass that got the pictures answered. */
+    picturesRead: boolean;
 }> {
     const {
         openai,
@@ -167,6 +208,7 @@ export async function runSummary(input: RunSummaryInput): Promise<{
     const withPassRetry = <T>(
         label: string,
         run: () => Promise<T>,
+        isRetryable = isRetryableError,
     ): Promise<T> =>
         retryWithBackoff({
             attempts: PASS_RETRY_ATTEMPTS,
@@ -176,7 +218,7 @@ export async function runSummary(input: RunSummaryInput): Promise<{
             // limit rejects them all at the same instant. Without jitter they
             // would then retry at the same instant, recreating the burst.
             jitter: 0.5,
-            isRetryable: isRetryableError,
+            isRetryable,
             run,
             onRetry: ({ attempt, delayMs }) => {
                 console.warn(
@@ -189,6 +231,10 @@ export async function runSummary(input: RunSummaryInput): Promise<{
         label: string,
         messages: ChatCompletionMessageParam[],
         maxTokens: number,
+        {
+            withPictures = false,
+            fallback = false,
+        }: { withPictures?: boolean; fallback?: boolean } = {},
     ): Promise<string> => {
         const paramsFor = (
             requestMessages: ChatCompletionMessageParam[],
@@ -210,48 +256,65 @@ export async function runSummary(input: RunSummaryInput): Promise<{
             let params = initialParams;
             let firstAttempt = true;
             const request = () =>
-                withPassRetry(requestLabel, async () => {
-                    if (!preReservedMultiPass || !firstAttempt) {
-                        try {
-                            await reserveCall();
-                        } catch (error) {
-                            if (
-                                error instanceof AppError &&
-                                error.code === ErrorCode.AI_RATE_LIMITED
-                            ) {
-                                reservationError = error;
+                withPassRetry(
+                    requestLabel,
+                    async () => {
+                        if (
+                            !preReservedMultiPass ||
+                            fallback ||
+                            !firstAttempt
+                        ) {
+                            try {
+                                await reserveCall();
+                            } catch (error) {
+                                // Without its fallback a pass is lost; the others stand.
+                                if (
+                                    !fallback &&
+                                    error instanceof AppError &&
+                                    error.code === ErrorCode.AI_RATE_LIMITED
+                                ) {
+                                    reservationError = error;
+                                }
+                                throw error;
                             }
-                            throw error;
                         }
-                    }
-                    firstAttempt = false;
-                    const response = await chatCompletionWithUsage(
-                        {
-                            recordingId: input.usage.itemId,
-                            ownerUserId: input.usage.ownerUserId,
-                            actorUserId: input.usage.actorUserId,
-                            payerUserId,
-                            operation: "summary",
-                            provider: credentials.provider,
-                            model,
-                            baseUrl: credentials.baseUrl,
-                            credentialId: credentials.id,
-                        },
-                        () => openai.chat.completions.create(params),
-                    );
+                        firstAttempt = false;
+                        const response = await chatCompletionWithUsage(
+                            {
+                                recordingId: input.usage.itemId,
+                                ownerUserId: input.usage.ownerUserId,
+                                actorUserId: input.usage.actorUserId,
+                                payerUserId,
+                                operation: "summary",
+                                provider: credentials.provider,
+                                model,
+                                baseUrl: credentials.baseUrl,
+                                credentialId: credentials.id,
+                            },
+                            () =>
+                                withPictures
+                                    ? openai.chat.completions.create(params, {
+                                          maxRetries: 0,
+                                      })
+                                    : openai.chat.completions.create(params),
+                        );
 
-                    return {
-                        raw:
-                            response.choices[0]?.message?.content?.trim() || "",
-                        finishReason: response.choices[0]?.finish_reason,
-                        maxTokens: allowance(params),
-                    };
-                });
+                        return {
+                            raw:
+                                response.choices[0]?.message?.content?.trim() ||
+                                "",
+                            finishReason: response.choices[0]?.finish_reason,
+                            maxTokens: allowance(params),
+                        };
+                    },
+                    withPictures ? isRetryableWithPictures : undefined,
+                );
             try {
                 return await request();
             } catch (error) {
                 const requestedTokens = allowance(params);
                 if (
+                    withPictures ||
                     requestedTokens <= CONTEXT_FALLBACK_TOKENS ||
                     mapErrorToAppError(error).code !==
                         ErrorCode.AI_CONTEXT_LENGTH_EXCEEDED
@@ -341,17 +404,56 @@ Correct the serialization without dropping or inventing information. Return exac
         return raw;
     };
 
-    /** One summary pass. Identical every time -- multi-pass relies on
-     * sampling variance between runs, not on varying the prompt. */
-    const runPass = async (): Promise<string> =>
+    const pictures = input.screenshots?.pictures ?? [];
+    let picturesRead = false;
+
+    const runTextPass = (fallback = false): Promise<string> =>
         runStructuredCompletion(
             "pass",
             [
-                { role: "system", content: input.systemContent },
+                {
+                    role: "system",
+                    content: input.screenshots
+                        ? `${input.systemContent} ${SCREENSHOT_MARKERS_DIRECTIVE}`
+                        : input.systemContent,
+                },
                 { role: "user", content: input.prompt },
             ],
             outputTokens,
+            { fallback },
         );
+
+    /** One summary pass. Identical every time -- multi-pass relies on
+     * sampling variance between runs, not on varying the prompt. Only the
+     * first one carries the pictures, whose cost would multiply too. */
+    const runPass = async (index: number): Promise<string> => {
+        if (index > 0 || pictures.length === 0) return runTextPass();
+        try {
+            const reply = await runStructuredCompletion(
+                "pass with pictures",
+                [
+                    {
+                        role: "system",
+                        content: `${input.systemContent} ${SCREENSHOT_PICTURES_DIRECTIVE}`,
+                    },
+                    {
+                        role: "user",
+                        content: picturesMessage(input.prompt, pictures),
+                    },
+                ],
+                outputTokens,
+                { withPictures: true },
+            );
+            picturesRead = true;
+            return reply;
+        } catch (error) {
+            if (!failedOverPictures(error)) throw error;
+            console.warn(
+                `[summary] the provider refused a request with ${pictures.length} pictures; continuing without them`,
+            );
+            return runTextPass(true);
+        }
+    };
 
     const runMerge = async (
         mergeInput: string,
@@ -360,7 +462,12 @@ Correct the serialization without dropping or inventing information. Return exac
         runStructuredCompletion(
             "merge",
             [
-                { role: "system", content: input.mergeSystem(mergePrompt) },
+                {
+                    role: "system",
+                    content: picturesRead
+                        ? `${input.mergeSystem(mergePrompt)}\n\n${SCREENSHOT_MERGE_DIRECTIVE}`
+                        : input.mergeSystem(mergePrompt),
+                },
                 {
                     role: "user",
                     content: [mergeInput, input.mergeContext]
@@ -373,9 +480,10 @@ Correct the serialization without dropping or inventing information. Return exac
 
     if (!input.multiPass) {
         return {
-            payload: parseSummaryPayload(await runPass(), {
+            payload: parseSummaryPayload(await runPass(0), {
                 tasksEnabled: input.tasksEnabled,
             }),
+            picturesRead,
         };
     }
 
@@ -390,6 +498,17 @@ Correct the serialization without dropping or inventing information. Return exac
         result = await runMultiPassSummary({
             rounds: multiPassRounds ?? clampRounds(input.multiPass.rounds),
             runPass,
+            ...(input.screenshots
+                ? {
+                      reviewPass: (payload, index) =>
+                          index === 0 && picturesRead
+                              ? payload
+                              : keepAllowedScreenshots(payload, {
+                                    offered: new Set(),
+                                    existing: new Set(),
+                                }),
+                  }
+                : {}),
             runMerge,
             mergePrompt: input.multiPass.mergePrompt,
             onProgress: input.onProgress,
@@ -411,6 +530,7 @@ Correct the serialization without dropping or inventing information. Return exac
     }
     return {
         payload: result.payload,
+        picturesRead,
         multiPass: {
             roundsRequested: result.roundsRequested,
             passesUsed: result.passesUsed,

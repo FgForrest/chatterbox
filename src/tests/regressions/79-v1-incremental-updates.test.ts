@@ -42,11 +42,15 @@ vi.mock("@/lib/meetings/pipeline-context", async (importOriginal) => ({
 
 vi.mock("@/lib/env", () => ({ env: mockEnv }));
 
+vi.mock("@/lib/summary/summary-screenshots", () => ({
+    listSummaryScreenshots: vi.fn(async () => []),
+    readSummaryPictures: vi.fn(async () => []),
+}));
 vi.mock("@/lib/summary/corrections", () => ({
     summaryEditState: vi.fn().mockResolvedValue(null),
     summaryCorrectionsContext: vi
         .fn()
-        .mockResolvedValue({ text: "", count: 0 }),
+        .mockResolvedValue({ text: "", count: 0, screenshots: new Set() }),
 }));
 
 vi.mock("@/db", () => ({

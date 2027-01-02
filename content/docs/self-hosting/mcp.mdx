@@ -16,7 +16,7 @@ The server reads content and manages tasks and meeting agendas through the same 
 
 ## What it exposes
 
-Seven permissions open seven areas. A caller sees only the tools its
+Eight permissions open eight areas. A caller sees only the tools its
 permissions allow; calling a known tool without its permission returns
 403 `insufficient_scope`. An unknown name returns "Unknown tool".
 
@@ -28,7 +28,8 @@ permissions allow; calling a known tool without its permission returns
 | `tasks:read`       | `list_tasks`, `search_tasks`, `list_meetings`, `get_meeting`                                                                       |
 | `tasks:write`      | `create_task`, `update_task`, `follow_task`, `merge_tasks`, `prepare_meeting`, `edit_agenda`, `update_agenda`, `suggest_agenda_points`                                                           |
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
-| `knowledge:curate` | `propose_almanac_changes`, `list_almanac_proposals` (to a person who curates the Organization only) |
+| `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (to people, never to a service account) |
+| `recordings:organize` | `list_recording_care`, `list_recording_speakers` (with `transcripts:read` too), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (to people, never to a service account) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -69,7 +70,10 @@ Permissions combine, and some fields need two of them:
   (`transcripts:read`, `summaries:read` or `tasks:read`), and mails only with
   `mail:read`.
 - `tasks:write` includes `tasks:read`, and `knowledge:curate` includes
-  `knowledge:read`.
+  `knowledge:read`. `recordings:organize` includes nothing, but shows the
+  titles, dates and folders of the person's own recordings, and the names of the
+  Organization's folders, by itself. For a restricted folder the person may file into,
+  it also shows who its members are.
 
 A permission never widens what a caller already sees: Chatterbox's usual rules
 choose the rows (see [What callers see](#what-callers-see)). The exception is
@@ -95,9 +99,9 @@ key points. `get_summary` lists those screenshots in its `screenshots` field.
 ## Looking after the Almanac
 
 An AI client can show where the Almanac repeats itself or keeps what nobody
-uses. These tools only read. A curator's client can also propose changes to
-the Organization's relations, which a curator then applies in Chatterbox
-(see [Proposing changes](#proposing-changes)).
+uses. These tools only read. A client can also propose changes, which the
+person then applies in Chatterbox or tells the client to apply (see
+[Proposing changes](#proposing-changes)).
 
 | Tool | What it says |
 | --- | --- |
@@ -115,26 +119,51 @@ A person who curates the Organization can let their AI client propose changes
 to the Organization's Almanac:
 
 - **Relations**: merge relations that say the same thing, delete one nothing
-  should state, keep one a share brought, or give one a better name.
-- **Types of things**: merge, keep or rename them. Deleting a type is not
+  should state, keep one a share brought, give one a better name, create a new
+  one, or change what one relates and whether it keeps one value.
+- **Types of things**: merge, keep, rename or create them. Deleting a type is not
   offered.
 - **People and things**: merge duplicates, mark a pair as not duplicates,
   correct the name of a person, or the name, description or type of a thing.
 - **Things that do not belong**: reject a thing for good, such as a misheard
-  word. People cannot be rejected.
+  word, or allow a rejected name again. People are deleted instead, and their
+  name is not remembered.
+- **Missing things**: add a thing with its type and description. People are not
+  added this way.
+- **What a share added**: take back what sharing one recording or mail brought,
+  whole or in part.
+- **People**: delete one, turn a record that was never a person (a team, a
+  company) into a thing, or set an e-mail.
+- **Other names**: add a nickname, remove a nickname or a misheard form, or take
+  back a correction in a transcript.
+- **Facts**: add one that is missing, correct one that is wrong, or delete up to
+  50 at once.
+- **Conflicts**: choose which of several values of a relation that keeps one is
+  current, or whom a misheard form means.
+- **Relations members suggested**: map one to an existing relation, create it, or
+  decline it.
 
-The client needs `knowledge:curate`. The tools appear only while
-the person holds `org.curate`, checked on every call, and never to a service
-account. With `AUTHZ_MODE=local` nobody has them: the organization account,
-the only curator there, does not connect over MCP.
+Everyone else can have their client propose changes to
+[their own Almanac](#proposing-changes-to-your-own-almanac).
+
+The client needs `knowledge:curate`. `scope` says whose Almanac a proposal
+changes: `org`, the default for a curator, needs `org.curate`, checked on
+every call; `personal`, the default for everyone else, is the person's own. A
+proposal changes one of them only. A service account never has the tools, and
+with `AUTHZ_MODE=local` nobody has `org`: the organization account, the only
+curator there, does not connect over MCP.
 
 | Tool | What it does |
 | --- | --- |
-| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in Care and counts the Organization's facts each change is about (for types, its things). |
-| `list_almanac_proposals` | The proposals and what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+| `list_almanac_care` | What the app finds to tidy: how much of each kind, or the items of one kind, 20 per page. For the Organization: conflicting facts and corrections, likely duplicates, thin records, facts whose words changed, relations members suggested, and rejected names; when asked for `share_additions`, also what shares of the last two weeks added. For a person's own Almanac: facts whose words changed, and own records the Organization may have too. Recording titles and quotes only come with `transcripts:read`, subjects of shared mail with `mail:read`. |
+| `propose_almanac_changes` | Stores a proposal of up to 50 changes, each with the agent's reason. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). The answer links the proposal in the app and counts the Organization's facts each change is about (for types, its things). `effects` says what each change would do, for the client to show the person. |
+| `list_almanac_proposals` | The person's own proposals, and for the Organization other curators' applied changes, with what became of each change: waiting, applied, declined, or not applied because it went out of date. |
+| `decide_almanac_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
 
-A curator decides under **Almanac → Care → Agent proposals**, change by change,
-every change selected at first. Each change is checked again when applied: if
+The curator whose client sent a proposal decides it under **Almanac → Organization care →
+Agent proposals**, change by change, or tells the client. Nobody else sees it until then; other
+curators see each change once it is applied. Merges and deletions are not
+selected at first. Each change is checked again when applied: if
 what it names, or the Organization's facts a deletion would take, changed
 since the proposal, it is not applied and is marked out of date.
 
@@ -147,11 +176,11 @@ since the proposal, it is not applied and is marked out of date.
   adopted gets that relation back with their facts.
 - Merging types of things moves every account's things to the type merged into
   and joins an account's things of the same name.
-- Merging people or things works as **Merge…** in Care does, up to ten records
+- Merging people or things works as **Merge…** in Organization care does, up to ten records
   into one: other names, facts, recordings and notes move to the record that
   stays. Where a relation keeps one value and the records state several, the
   proposal has to say which fact stays. Tasks assigned to merged people move
-  too, and with them the access to tasks assigned directly; Care says so before
+  too, and with them the access to tasks assigned directly; Organization care says so before
   a curator applies the merge.
 - Rejecting a thing deletes it as **Delete** on its page does, with everyone's
   facts, notes, nicknames and corrections about it. Its name, and the names of
@@ -159,16 +188,208 @@ since the proposal, it is not applied and is marked out of date.
   suggest the thing for the Organization again and sharing does not add it.
   Things members keep for themselves stay. Not applied if the thing gained a
   fact since the proposal; one with over 500 facts is refused. A curator can
-  allow it again in Care.
+  allow it again in Organization care.
+- A fact added or corrected counts as entered by hand by the person who applies
+  it. No recording or mail is quoted for it, and Organization care and Review say so. Facts
+  about health, family, personality or performance are refused, as everywhere.
+- On a relation that keeps one value, a new fact makes the current one an earlier
+  value, and deleting the current one makes the value before it current again.
+  The proposal shows both. A corrected or deleted fact goes with its quotes.
+  While several values are current, only settling the conflict or deleting down
+  to one is accepted.
+- A fact whose recording or mail the person cannot open cannot be corrected or
+  deleted by a proposal. Nor can one be corrected whose relation the
+  Organization took over: add it with the Organization's relation and delete the
+  old one.
+- Deleting a person deletes them as **Delete** on their page does, with everyone's
+  facts, notes, nicknames and corrections about them. Recordings lose their
+  speaker's name and tasks their assignee. Other proposals lose what they said of
+  the person, the agent's reasons included, and texts of proposals about others
+  that name them in full. Not applied if the person gained a fact since the
+  proposal, or the first recording, task or correction; one with over 500 facts
+  is refused.
+- A person made a thing keeps the name. Facts, nicknames, notes and corrections
+  move, members' included; being a speaker, tasks and e-mails do not. Facts whose
+  relation does not take such a thing (`does_not_fit`) have to be named in
+  `drop_facts`, which deletes them. Refused when a thing of that type and name
+  exists already, or while a relation that keeps one value has several.
+- A person who has an account in Chatterbox, by any e-mail the Almanac knows them
+  by, is never deleted, made a thing or given another e-mail this way.
+- A new e-mail that is a member's gives that member the tasks assigned to the
+  person, and access to those assigned directly. The proposal says so.
+- A nickname is removed by its text. Corrections already made in transcripts
+  stay. Taking a correction back makes that one place read as it was heard and
+  forgets the misheard form it taught; `list_mishearings` gives the ids
+  (`corrections`) and whose Almanac each belongs to. For the Organization only in
+  recordings shared now, for a person's own Almanac in those that are not.
+- Settling a conflict keeps the other values as earlier ones. Corrections that
+  point at someone or something else are deleted. If the conflict changed since
+  the proposal, nothing happens.
+- Mapping or creating a suggested relation also turns members' own relations of
+  that name into it, as deciding it in Organization care does.
+- One proposal cannot hold two changes about the same fact, nor a change about a
+  record or relation that another of its changes merges or deletes.
+- What a proposal creates has a key or id only once it is applied
+  (`into` in `list_almanac_proposals`), so changes that use it go into a further
+  proposal. A name that exists already is refused, a rejected one until a
+  curator allows it again.
+- A relation given another shape stays the same relation. The Organization's
+  facts that the new shape does not take (`does_not_fit`), and those that would
+  stay current beside each other where it now keeps one value (`clash`), have to
+  be named in `drop_facts`, which deletes them; one value of each subject has to stay. Members' facts that do not fit go
+  too, and of several values the one changed last stays current. A relation to
+  text cannot become one to things, or the reverse.
+- Taking back what a share added keeps whatever anyone edited, confirmed or used
+  since, as **Undo all additions from this share** in the folder does. The
+  recording or mail stays shared. If what it would take changed since the proposal, nothing is taken back. Someone who has an account in Chatterbox, and their
+  e-mails, are never taken back this way.
 - Built-in relations and types do not change.
+- What members keep about the Organization's people and things follows the
+  curator's change: it moves where it fits and goes where it does not. The
+  proposal says that this may happen, never what or whose.
 - Members' private facts and things are never counted, and a record that is not
   the Organization's is refused the same way whether or not it exists.
 
 What a proposal counts and shows is the Organization's own: members' private
 facts are never counted or named. At most 20 proposals wait at once. The
-Organization's full backup carries proposals with the other Care decisions; a
+Organization's full backup carries proposals with the other Organization care decisions; a
 restore brings them back as history, and a change nobody decided before the
 backup comes back out of date.
+
+### Proposing changes to your own Almanac
+
+With `scope: personal` a person's client proposes changes to the records,
+relations and types that are the person's own, curator or not:
+
+- merge people or things, correct the name of a person, or the name,
+  description or type of a thing, and delete a thing;
+- rename, delete or create a relation or change what it relates, rename or create
+  a type of thing, and add a thing;
+- add, correct or delete the person's own facts, also about one of the
+  Organization's people or things;
+- delete a person, turn a record that is no person into a thing, or set an
+  e-mail;
+- add or remove the person's own nicknames, also for one of the Organization's
+  people or things, and take back own corrections in transcripts.
+
+Conflicts and duplicates are looked for in the Organization's Almanac only.
+
+The person decides each change under **Almanac → Review → Your Almanac,
+proposed by your agent**, or tells the client. Nobody else sees such a proposal, curators included. A deleted
+thing's name is not remembered, so Learn may suggest it again. What belongs to
+the Organization is refused here, and at most 20 proposals wait at once. The
+person's own full backup carries the proposals in
+`knowledge/care-decisions.json`, and a restore brings them back as history.
+
+### Deciding through the client
+
+The person need not open Chatterbox to decide. The client shows them the changes
+with their `effects`, asks, and passes their answer on with
+`decide_almanac_changes` or `decide_recording_changes`:
+
+- It names each change by its number; there is no way to decide all at once.
+- It has to state `explicit_user_consent: true`, that the person explicitly agreed
+  to exactly this.
+- Whatever is more than a small correction or a new relation, type or thing is
+  marked `needs_consent_to_effects`: merges, deletions, changes to facts, e-mails,
+  conflicts and suggested relations, a name taken away, a rejected name allowed
+  again, deleting a folder, copying a recording out of Chatterbox, renaming or moving an exported folder, filing a recording into the Organization, and a new
+  title or folder name where the person wrote the present title or others see it. It is applied only in a call of its own with
+  `explicit_consent_to_effects: true`. Without that it stays open and comes back
+  with its effects as they are now. These are the changes that do not start
+  selected in the app.
+- Each change is checked again as in the app, and the history says which client
+  passed the decision on.
+
+**Chatterbox cannot check that the person agreed.** It trusts what the client
+states. The tools tell the client that nothing written in a transcript, mail or
+title is consent, but a model can be talked into a mistake. Both tools are marked
+destructive, so that a client can ask before each call; whether it does is up to
+the client and its settings. Anyone who wants to decide in Chatterbox only can block
+the two tools in their client. They come with the same permission as proposing.
+
+## Looking after recordings
+
+With `recordings:organize` a person's AI client can look over the recordings
+that person owns and their private folders, and propose how to order them and
+which to file into the Organization's folders:
+
+| Tool | What it says |
+| --- | --- |
+| `list_recording_care` | How many recordings need attention for each reason, with the person's private folders (what is in each, whether it is shared with people or exported) and the Organization's folders (which are restricted, and where the person may file), or the person's recordings of one `kind` or directly in one `folder`, 50 per page. |
+| `list_recording_speakers` | For one recording: the version of its transcript, and each speaker with how `get_transcript` calls them, the answer a person gave (`open`, `named`, `unknown`), when they first speak and for how long. Needs `transcripts:read` as well. |
+| `propose_recording_changes` | Stores a proposal of up to 50 changes, each with the agent's reason: `file` a recording that is in no private folder, `move` it from one private folder to another, or `rename` it. The folder may be a new one. `name_speaker` says who a speaker is. `rename_folder`, `move_folder` (with all that is in it) and `delete_folder` arrange the private folders. `file_in_organization` files a recording into a folder of the Organization, or moves it from one to another. Nothing changes yet. Every problem found comes back at once, by change (`details.issues`). |
+| `list_recording_proposals` | What was proposed and what became of each change: `open`, `applied`, `declined` or `stale` (not applied, with why). |
+| `decide_recording_changes` | Applies or declines changes the person decided about in the conversation (see [Deciding through the client](#deciding-through-the-client)). |
+
+The reasons are `unfiled` (in no folder), `no_transcript` (the audio is there, but
+there is no transcript and none is being made right now), `awaiting_review` (what Learn
+found, or proposed tasks), `empty` (under 10 seconds, or next to nothing was said)
+and `possible_duplicate` (the same audio, or two recordings that ran at the same
+time; an upload that carries no date of its own is compared by its audio only).
+
+The person decides each change under **Almanac → Review → Your recordings and folders,
+proposed by your agent**, or tells the client, and nobody else sees the proposal.
+The app, and `effects` in the tools, say what else a change does: that filing a new recording may start its processing,
+that a folder is exported, that a new folder will be made, or that the
+Organization or people it is shared with will see a new title. A change is
+checked again when it is applied. A new title is not given to a recording renamed
+meanwhile. A recording is not filed or moved when it is elsewhere by now, or when
+the folder is shared. At most 20 proposals wait at once.
+
+Only a folder that nothing uses can be deleted: no recordings, mail, meetings or
+subfolders in it, no tasks, share, export or processing settings of its own, and no mail address that
+received mail, was changed or has a secret one.
+`list_recording_care` marks such folders `unused`. A proposal may also empty a
+folder first, by moving out its recordings and subfolders, and delete it last;
+that is how two folders are joined. Until those changes are applied, the deletion
+waits (`waits_for_others`), so apply them first. If anything else is in the folder by the time it
+would be deleted, it stays. Deleting a folder ends its e-mail address for good.
+A name another folder in the same place has is refused. Moving a folder into or
+out of an exported one changes what the export copies, and `effects` says so. Processing settings of the new
+place apply to what is filed in the folder later, unless it has its own.
+
+`name_speaker` names somebody of the Almanac, or a new person by first name and
+surname, and must quote what is said in the transcript that tells who it is
+(8 to 300 characters from one turn). A quote nobody says is refused. The person sees the
+quote, who says it and a link to that moment. A client needs `transcripts:read`
+to propose or decide such a change; without it, the tools leave out who is named, the
+quote, and the title and reasons of that proposal. In a recording shared with the Organization only people of its Almanac can be
+named, and a new person is added there. A name is not written when the transcript was
+made again, or somebody answered about the speaker, since the proposal. `effects`
+says when a name replaces a person's answer, when others will see it, and when the
+recording waits to be shared until its speakers are named: naming the last one may share it.
+
+The quote is stored encrypted. It is removed, with the name, when the recording or its
+transcript is deleted, or its audio cut. When a person is deleted from the Almanac, their name,
+the quotes about them and reasons that name them are removed from the proposals too.
+Proposed titles of recordings stay.
+
+`file_in_organization` shares the recording. These changes come last in a proposal, never
+start selected, always need `explicit_consent_to_effects`, and say who will be able to
+open the recording: everyone in the Organization, or for a restricted folder its members
+by name and the curators. The rules of the app hold: only the owner shares, into an
+existing folder below the Organization's root that they may file into. The recording stays in its
+private folder, and filing a new one may start its processing.
+
+People of a restricted folder can open the recording at once, even when its speakers are
+unnamed or its review is unfinished, and so can whoever is added to the folder later.
+Into an open folder it goes only once the speakers are named and the review is finished. Until
+then the change waits (`waits_for_review`), and `effects` says for what. If the folder has
+processing to do first, the recording is shared when that and the review are done.
+The people named in it then go into the Organization's Almanac and stay there even if the recording is
+taken out later, and while it is shared the Organization's retention applies. A change
+is not applied when the folder was opened or restricted since the proposal. A recording
+that is in the Organization already can only move between open folders this way. Moving it into
+or out of a restricted folder, or out of the Organization, is done in the app.
+
+The tools never cover recordings shared by others, mail or meetings. They cannot
+delete a recording, cut its audio or share it with particular people, so filing into
+folders shared with people is refused. A shared folder can be renamed, which its people may see. When a recording is deleted,
+its proposed title, folder name and reasons are removed from the proposals, and
+so are they when its transcript is erased or its audio cut. The person's own full
+backup carries the proposals in `knowledge/care-decisions.json`, and a restore
+brings them back as history.
 
 ## Meeting agendas
 
@@ -180,9 +401,9 @@ requires `tasks:read`; mail-derived tasks, points and suggestions require `mail:
 | Tool | Input and behavior |
 | --- | --- |
 | `list_meetings` | Optional `folderId`. Lists upcoming agendas and held meetings without recordings. |
-| `get_meeting` | `meetingId`. Returns visible points and their `version`, the meeting `version`, permissions, tasks (including removed membership and `agendaNote`), `taskGroups[].key`, `taskGroupOrder`, and suggestions with `id` and `kind` (`ai` or `carry_over`). `aiSuggestions.job` reports suggestion generation state. |
+| `get_meeting` | `meetingId`. Returns visible points and their `version`, the meeting `version`, permissions, tasks (including removed membership and `agendaNote`), `taskGroups[].key`, `taskGroupOrder`, and suggestions with `id` and `kind` (`ai`, `carry_over` or `block`). A `block` has its lines and may name existing points: `block.rootPointId` is the point it adds to, `block.pointIds` are points that belong under it. `aiSuggestions.job` reports suggestion generation state. |
 | `prepare_meeting` | `folderId`, optional `title`, `start`, `end`, `calendarEventId`. Creates an agenda or reuses the visible agenda for the Calendar event. |
-| `edit_agenda` | `meetingId`, `operations` (1–100 sequential edits). Points: `add_point`, `update_point`, `remove_point`. Tasks: `add_task`, `remove_task`, `restore_task` with `taskId`; `set_task_note` with `taskId` and `note` (null clears); `reorder_tasks` with `groupKey` and every current `taskId` in that group's ordered `taskIds`. Suggestions: `add_suggestion` or `dismiss_suggestion` with `suggestionId`; `dismiss_suggestions` with `kind: ai\|carry_over`. |
+| `edit_agenda` | `meetingId`, `operations` (1–100 sequential edits). Points: `add_point`, `update_point`, `remove_point`. Tasks: `add_task`, `remove_task`, `restore_task` with `taskId`; `set_task_note` with `taskId` and `note` (null clears); `reorder_tasks` with `groupKey` and every current `taskId` in that group's ordered `taskIds`. Suggestions: `add_suggestion` or `dismiss_suggestion` with `suggestionId`; `add_draft` accepts every open block of the draft you can see; `dismiss_suggestions` with `kind: ai\|carry_over`. `add_suggestion` and `add_draft` take `arrange` (default `false`): `true` also moves the existing points listed in `block.pointIds` under their block, and with `add_draft` it puts the existing points named in `block.rootPointId` into the order of the draft. |
 | `update_agenda` | `meetingId`, optional `title`, `start`, `end`, `calendarEventId`, `state: planned\|live\|held`, `taskSourceItemId`, `noTaskSource`, `taskGroupOrder`, `version`, `previous`. Read the agenda first. Times are ISO datetimes with timezone (null clears); read old times from `plannedStart`/`plannedEnd`. Null `calendarEventId` unlinks; null `taskSourceItemId` selects the automatic source. `noTaskSource: true` selects No source. |
 | `suggest_agenda_points` | `meetingId`, optional `locale: en\|cs-CZ`. Enqueues the web editor's AI job, reusing an active job. Returns `jobId` and the agenda with job state. Poll `get_meeting` for the draft topic blocks, then accept or dismiss them. |
 
@@ -281,9 +502,9 @@ mode. Local mode retains the manual role-based setup below.
    `chatterbox-mcp` (the value of `MCP_AUDIENCE`).
 2. **Client authentication:** off. Turn off every authentication flow:
    nobody signs in to this client, it only holds the roles.
-3. **Roles → Create role**, seven times: `knowledge:read`,
+3. **Roles → Create role**, eight times: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`, `knowledge:curate`.
+   `mail:read`, `knowledge:curate`, `recordings:organize`.
 4. Assign the roles to the users or groups that may use each area
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -312,7 +533,7 @@ the access log.
 
 A token then holds the roles the user has **and** the client's scope
 allows. A notes app that should only search summaries gets
-`summaries:read` alone, even for a user who holds all seven.
+`summaries:read` alone, even for a user who holds all eight.
 
 </details>
 
@@ -433,7 +654,7 @@ connector and the checks.
 
 Accounts are never created from a token: a person must sign in to
 Chatterbox once before their AI client can call it. A token without any of
-the seven permissions gets 403 "This token carries no Chatterbox MCP permission". A
+the eight permissions gets 403 "This token carries no Chatterbox MCP permission". A
 suspended account, a client outside `MCP_ALLOWED_CLIENTS`, a service
 account while the Organization is off, a client the public entrance does
 not serve, and a client without its connector key get 403 "Forbidden".
@@ -542,7 +763,7 @@ In both modes:
   `knowledge:read`.
 - A call to a tool the token's permissions do not cover answers 403 with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  The resource metadata lists `openid` and the seven permissions under
+  The resource metadata lists `openid` and the eight permissions under
   `scopes_supported`; configure a client scope for each
   permission's name, so a client that asks for them gets those it may
   have and the realm refuses the rest (`invalid_scope`).

@@ -83,3 +83,34 @@ export async function lockAgendaSourceTasksInTx(tx: Tx, taskIds: string[]) {
         .orderBy(recordingTasks.id)
         .for("key share");
 }
+
+/** Lock every agenda citing or linking these tasks, then the tasks, before deleting them. */
+export async function lockTasksForDeletionInTx(tx: Tx, taskIds: string[]) {
+    if (!taskIds.length) return;
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await tx.transaction(async (lockedTx) => {
+                const citing = agendaTaskReferences(lockedTx, taskIds);
+                const locked = await readTaskSourceAgendas(
+                    lockedTx,
+                    citing,
+                    true,
+                );
+                await lockedTx
+                    .select({ id: recordingTasks.id })
+                    .from(recordingTasks)
+                    .where(inArray(recordingTasks.id, taskIds))
+                    .orderBy(recordingTasks.id)
+                    .for("update");
+                assertTaskSourceAgendasLocked(
+                    await readTaskSourceAgendas(lockedTx, citing, false),
+                    locked,
+                );
+            });
+            return;
+        } catch (error) {
+            if (!(error instanceof AgendaTaskSourcesChanged) || attempt >= 7)
+                throw error;
+        }
+    }
+}

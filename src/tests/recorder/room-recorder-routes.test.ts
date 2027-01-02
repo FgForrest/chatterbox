@@ -23,6 +23,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/env", () => ({ env: mocks.env }));
 vi.mock("@/db", () => ({ db: {} }));
+vi.mock("@/db/queries/recorder-credentials", () => ({
+    claimInstallation: vi.fn(async () => {}),
+}));
 vi.mock("@/lib/recording-sessions/route-gate", () => ({
     gateRecordingSessionRequest: mocks.gate,
 }));

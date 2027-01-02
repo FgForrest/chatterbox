@@ -574,7 +574,13 @@ it.each([
     [
         { action: "add_suggestion", suggestionId: "suggestion" },
         "decide",
-        ["owner", "agenda", "suggestion", "added"],
+        [
+            "owner",
+            "agenda",
+            "suggestion",
+            "added",
+            { arrange: false, hiddenPointIds: undefined },
+        ],
     ],
     [
         { action: "dismiss_suggestion", suggestionId: "suggestion" },

@@ -29,6 +29,9 @@ type StorageReconciliationModule = {
     startStorageReconciliationSeeder: () => void;
 };
 
+type AudioEncryptionModule = { startAudioEncryptionSeeder: () => void };
+type UnfinishedWritesModule = { startUnfinishedWriteSweep: () => void };
+
 type FolderExportModule = {
     startFolderExportSeeder: () => void;
 };
@@ -67,6 +70,8 @@ type EnvModule = {
         DATABASE_URL?: string;
     };
 };
+
+type MediaEncryptionModule = { mediaEncryptionNotice: () => string };
 
 type McpConfigModule = { mcpConfigWarnings: () => string[] };
 
@@ -118,6 +123,10 @@ export async function register() {
         require("./lib/mcp/config") as McpConfigModule;
     for (const warning of mcpConfigWarnings()) console.warn(warning);
 
+    const { mediaEncryptionNotice } =
+        require("./lib/storage/media-encryption-notice") as MediaEncryptionModule;
+    console.info(mediaEncryptionNotice());
+
     const { startWebhookWorker } =
         require("./lib/webhooks/worker") as WebhookWorkerModule;
     startWebhookWorker();
@@ -152,6 +161,15 @@ export async function register() {
     const { startStorageReconciliationSeeder } =
         require("./lib/recordings/storage-reconciliation-job") as StorageReconciliationModule;
     startStorageReconciliationSeeder();
+
+    // Encrypts the audio stored before encryption, in the background.
+    const { startAudioEncryptionSeeder } =
+        require("./lib/recordings/audio-encryption-job") as AudioEncryptionModule;
+    startAudioEncryptionSeeder();
+
+    const { startUnfinishedWriteSweep } =
+        require("./lib/storage/unfinished-writes") as UnfinishedWritesModule;
+    startUnfinishedWriteSweep();
 
     const { startFolderExportSeeder } =
         require("./lib/folder-exports/jobs") as FolderExportModule;

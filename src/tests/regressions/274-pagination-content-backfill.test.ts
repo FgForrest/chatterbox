@@ -246,6 +246,8 @@ function mockSelects(opts: {
                             id: "conn-1",
                             userId: USER_ID,
                             bearerToken: "encrypted-token",
+                            listReadAt: new Date(),
+                            lastSyncFailedRecordings: 0,
                         },
                     ]);
                 }

@@ -65,7 +65,7 @@ async function lockFinalizeSession(tx: Tx, attempt: RecordingFinalizeAttempt) {
         !session ||
         session.captureKeyId !== original.captureKeyId ||
         session.clientRecordingId !== original.clientRecordingId ||
-        session.apiKeyId !== original.apiKeyId ||
+        // Not the recorder key: pairing the extension again changes it meanwhile.
         (session.jobId !== attempt.jobId &&
             !(
                 session.jobId === null &&
