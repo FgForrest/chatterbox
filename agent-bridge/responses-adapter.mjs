@@ -54,16 +54,41 @@ function flatHistory(input) {
     });
 }
 
-function messageText(output) {
-    const text = output
-        .filter((item) => item.type === "message")
-        .flatMap((item) => item.content)
-        .map((part) => part.text ?? "")
+function outputText(output) {
+    return output
+        .filter((item) => item?.type === "message")
+        .flatMap((item) => item.content ?? [])
+        .map((part) => part?.text ?? "")
         .join("");
+}
+
+function messageText(output) {
+    const text = outputText(output);
     if (LEAKED_MARKER.test(text)) {
         throw new AdapterError("the model returned an unfinished tool call");
     }
     return text;
+}
+
+function cutoffReply(output, usage) {
+    const text = outputText(output);
+    const marker = text.search(LEAKED_MARKER);
+    const { input_tokens, output_tokens, total_tokens } = usage ?? {};
+    const hasInput = Number.isFinite(input_tokens) && input_tokens >= 0;
+    const hasOutput = Number.isFinite(output_tokens) && output_tokens >= 0;
+    const total = hasInput && hasOutput ? input_tokens + output_tokens : total_tokens;
+    const hasTotal = Number.isFinite(total) && total >= 0;
+    return {
+        content: marker === -1 ? text : text.slice(0, marker),
+        usage: hasInput || hasOutput || hasTotal
+            ? {
+                  ...(hasInput ? { prompt_tokens: input_tokens } : {}),
+                  ...(hasOutput ? { completion_tokens: output_tokens } : {}),
+                  ...(hasTotal ? { total_tokens: total } : {}),
+              }
+            : undefined,
+        finishReason: "length",
+    };
 }
 
 /** The calls under the names Codex knows them by. */
@@ -127,6 +152,12 @@ async function generate({ baseUrl, apiKey }, body, signal) {
         );
     }
     const data = await readJson(response);
+    if (
+        data.status === "incomplete" &&
+        data.incomplete_details?.reason === "max_output_tokens"
+    ) {
+        return { ...data, output: Array.isArray(data.output) ? data.output : [] };
+    }
     if (data.status !== "completed" || !Array.isArray(data.output)) {
         throw new AdapterError("the model's answer was cut off");
     }
@@ -137,7 +168,7 @@ async function generate({ baseUrl, apiKey }, body, signal) {
 }
 
 /** One step of Codex's turn: tool calls, or the final answer. */
-async function answerStep(upstream, body, { namespace, allowed, first }, signal) {
+async function answerStep(upstream, body, { namespace, allowed, first, maxOutputTokens }, signal) {
     const input = flatHistory(body.input);
     const base = {
         model: body.model,
@@ -145,6 +176,7 @@ async function answerStep(upstream, body, { namespace, allowed, first }, signal)
         input,
         store: false,
         stream: false,
+        max_output_tokens: maxOutputTokens,
     };
     const answer = (request) =>
         generate(upstream, { ...base, text: body.text, ...request }, signal);
@@ -160,6 +192,7 @@ async function answerStep(upstream, body, { namespace, allowed, first }, signal)
         { ...base, tools, tool_choice: "auto" },
         signal,
     );
+    if (step.status === "incomplete") return step;
     const calls = step.output.filter((item) => item.type === "function_call");
     const draft = messageText(step.output);
     if (calls.length > 0) {
@@ -182,6 +215,7 @@ async function answerStep(upstream, body, { namespace, allowed, first }, signal)
 }
 
 function finished(response) {
+    if (response.status === "incomplete") return response;
     if (!messageText(response.output).trim()) {
         throw new AdapterError("the model returned an empty answer");
     }
@@ -232,13 +266,18 @@ async function readJson(stream) {
  *   upstream: { baseUrl: string; apiKey?: string };
  *   namespace: string;
  *   tools?: string[];
+ *   maxOutputTokens?: number;
  * }} options
  */
-export async function openResponsesAdapter({ upstream, namespace, tools = [] }) {
+export async function openResponsesAdapter({ upstream, namespace, tools = [], maxOutputTokens }) {
     const path = `/${randomUUID()}/v1`;
-    const run = { namespace, allowed: new Set(tools) };
+    const run = { namespace, allowed: new Set(tools), maxOutputTokens };
     const closed = new AbortController();
+    // Codex treats this 400 as terminal with both private-provider retries set to zero.
+    const outputLimit = new AdapterError("the model reached its output limit", 400);
     let steps = 0;
+    let usage;
+    let cutoff;
 
     const server = createServer(async (req, res) => {
         if (req.method !== "POST" || req.url !== `${path}/responses`) {
@@ -248,16 +287,27 @@ export async function openResponsesAdapter({ upstream, namespace, tools = [] }) 
         const gone = new AbortController();
         res.on("close", () => gone.abort());
         try {
+            if (cutoff) throw outputLimit;
             steps += 1;
             if (steps > MAX_STEPS) {
                 throw new AdapterError("the model kept calling tools");
             }
+            const signal = AbortSignal.any([closed.signal, gone.signal]);
+            const body = await readJson(req);
+            if (cutoff) throw outputLimit;
             const response = await answerStep(
                 upstream,
-                await readJson(req),
+                body,
                 { ...run, first: steps === 1 },
-                AbortSignal.any([closed.signal, gone.signal]),
+                signal,
             );
+            signal.throwIfAborted();
+            if (cutoff) throw outputLimit;
+            usage = addUsage(usage, response.usage);
+            if (response.status === "incomplete") {
+                cutoff = cutoffReply(response.output, usage);
+                throw outputLimit;
+            }
             res.writeHead(200, { "Content-Type": "text/event-stream" });
             res.end(toEventStream(response));
         } catch (error) {
@@ -275,6 +325,9 @@ export async function openResponsesAdapter({ upstream, namespace, tools = [] }) 
 
     return {
         baseUrl: `http://127.0.0.1:${server.address().port}${path}`,
+        get cutoff() {
+            return cutoff;
+        },
         close() {
             closed.abort();
             server.close();

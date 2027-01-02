@@ -57,8 +57,8 @@ More does not help. Chatterbox makes one summary at a time, however many are
 waiting. Parallel requests draw on the same usage limit of your subscription
 faster.
 
-The bridge cannot pass on the length limit Chatterbox asks for. If a merged
-summary is cut off, the model's own limit is the reason.
+Claude Code and hosted Codex use their own output limits. The bridge forwards
+Chatterbox's requested limit for models on your own server.
 
 ## Learn with tools
 
@@ -99,6 +99,14 @@ BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
 Add a **Codex** provider with the bridge's address and `BRIDGE_TOKEN`, and
 `my-model` as its model. Summaries, titles and topics need no bridge: a **Custom**
 provider that points straight at the server does the same work.
+
+For models listed in `BRIDGE_PRIVATE_MODELS`, the bridge sends the requested
+output limit on every step, including tool calls. The correction pass asks for
+up to 4,000 output tokens per step. If the server reports that it reached the
+limit, Learn or the correction pass ends in failure, and Chatterbox releases
+any summary waiting on it. If only the translation of Learn's explanations is
+cut off, Learn keeps its findings with the original text. To enable this
+behavior, upgrade Chatterbox first, then rebuild the bridge.
 
 Check the results before you rely on them. In a trial with a 26B
 mixture-of-experts model on real meetings, it made dozens of lookups and still

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,6 +34,13 @@ const tool = (name: string) => ({
     parameters: { type: "object" },
 });
 const SCHEMA = { format: { type: "json_schema", name: "a", schema: {} } };
+const USAGE = { input_tokens: 10, output_tokens: 1, total_tokens: 11 };
+const cut = (output: Json[], reason = "max_output_tokens") => ({
+    status: "incomplete",
+    incomplete_details: { reason },
+    output,
+    usage: USAGE,
+});
 const step = (extra: Json = {}) => ({
     model: "my-model",
     stream: true,
@@ -58,8 +65,13 @@ describe("agent-bridge with the operator's own model", () => {
 
     /** A stand-in model server that gives `replies` in order, and an adapter for it. */
     async function adapterFor(
-        replies: Json[][],
-        { tools = ["find_entities"], apiKey = "", status = 200 } = {},
+        replies: (Json[] | Json)[],
+        {
+            tools = ["find_entities"],
+            apiKey = "",
+            status = 200,
+            maxOutputTokens = 500,
+        } = {},
     ) {
         const requests: { body: Json; authorization?: string }[] = [];
         const server: Server = createServer(async (req, res) => {
@@ -73,16 +85,21 @@ describe("agent-bridge with the operator's own model", () => {
                 "Content-Type": "application/json",
                 "Retry-After": "60",
             });
+            const reply = replies[requests.length - 1];
             res.end(
-                JSON.stringify({
-                    status: "completed",
-                    output: replies[requests.length - 1],
-                    usage: {
-                        input_tokens: 10,
-                        output_tokens: 1,
-                        input_tokens_details: { cached_tokens: 4 },
-                    },
-                }),
+                JSON.stringify(
+                    Array.isArray(reply)
+                        ? {
+                              status: "completed",
+                              output: reply,
+                              usage: {
+                                  input_tokens: 10,
+                                  output_tokens: 1,
+                                  input_tokens_details: { cached_tokens: 4 },
+                              },
+                          }
+                        : reply,
+                ),
             );
         });
         await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -93,6 +110,7 @@ describe("agent-bridge with the operator's own model", () => {
             },
             namespace: CODEX_TOOL_NAMESPACE,
             tools,
+            maxOutputTokens,
         });
         close.push(() => {
             adapter.close();
@@ -136,6 +154,7 @@ describe("agent-bridge with the operator's own model", () => {
 
         expect(requests[0].body.tools).toEqual([tool("find_entities")]);
         expect(requests[0].body).not.toHaveProperty("text");
+        expect(requests[0].body.max_output_tokens).toBe(500);
         expect(output).toEqual([
             { ...call("find_entities"), namespace: CODEX_TOOL_NAMESPACE },
         ]);
@@ -162,6 +181,9 @@ describe("agent-bridge with the operator's own model", () => {
         ]);
         expect(requests[1].body).toMatchObject({ text: SCHEMA });
         expect(requests[1].body).not.toHaveProperty("tools");
+        expect(requests.map(({ body }) => body.max_output_tokens)).toEqual([
+            500, 500,
+        ]);
         expect(JSON.stringify(requests[1].body.input)).toContain(
             "It is ent_1.",
         );
@@ -214,6 +236,56 @@ describe("agent-bridge with the operator's own model", () => {
         const { output } = await send(step({ tools: [], text: undefined }));
         expect(output).toEqual([message("So far: ent_1.")]);
         expect(requests[1].body).not.toHaveProperty("tools");
+        expect(requests[1].body.max_output_tokens).toBe(500);
+    });
+
+    it.each<[string, Json[][], Json, string]>([
+        ["tools", [], step(), "  partial "],
+        ["schema", [[message("draft")]], step(), "  partial "],
+        [
+            "history",
+            [[call("find_entities")]],
+            step({ tools: [] }),
+            "  partial ",
+        ],
+        ["function arguments", [], step(), ""],
+    ])("ends a cut-off %s step before sending any output to Codex", async (phase, previous, request, content) => {
+        const partial = { ...call("find_entities"), arguments: '{"text":' };
+        const { adapter, send, requests } = await adapterFor([
+            ...previous,
+            cut(content ? [message(content), partial] : [partial]),
+        ]);
+        if (phase === "history") await send(step());
+        const { status, text } = await send(request);
+        expect(status).toBe(400);
+        expect(text).not.toMatch(/partial|find_entities/);
+        expect(adapter.cutoff).toEqual({
+            content,
+            usage: {
+                prompt_tokens: previous.length ? 20 : 10,
+                completion_tokens: previous.length ? 2 : 1,
+                total_tokens: previous.length ? 22 : 11,
+            },
+            finishReason: "length",
+        });
+        expect((await send(request)).status).toBe(400);
+        expect(requests).toHaveLength(previous.length + 1);
+    });
+
+    it("keeps other incomplete reasons as errors", async () => {
+        const { adapter, send } = await adapterFor([
+            cut([message("partial")], "content_filter"),
+        ]);
+        expect((await send(step())).status).toBe(502);
+        expect(adapter.cutoff).toBeUndefined();
+    });
+
+    it("keeps answer text before an unfinished tool marker", async () => {
+        const { adapter, send } = await adapterFor([
+            cut([message("Draft <|tool_call>call:x")]),
+        ]);
+        expect((await send(step())).status).toBe(400);
+        expect(adapter.cutoff?.content).toBe("Draft ");
     });
 
     it("refuses a first request that lacks the tools", async () => {
@@ -263,9 +335,11 @@ describe("agent-bridge with the operator's own model", () => {
     });
 
     it("points Codex at the adapter", () => {
-        expect(
-            privateProviderArgs("http://127.0.0.1:1/x/v1", 1000).join(" "),
-        ).toContain('base_url="http://127.0.0.1:1/x/v1"');
+        const args = privateProviderArgs("http://127.0.0.1:1/x/v1", 1000).join(
+            " ",
+        );
+        expect(args).toContain('base_url="http://127.0.0.1:1/x/v1"');
+        expect(args).toContain("request_max_retries=0,stream_max_retries=0");
     });
 });
 
@@ -281,6 +355,12 @@ const reply = baseUrl && await fetch(baseUrl + "/responses", {
     method: "POST",
     body: JSON.stringify({ model: "my-model", stream: true, input: [] }),
 });
+if (reply && stdin.includes("WAIT_CASE")) {
+    writeFileSync("provider-answered", String(reply.status));
+    setInterval(() => {}, 1000);
+} else if (reply && !reply.ok && !stdin.includes("FAIL_CASE")) {
+    process.exit(1);
+}
 writeFileSync(args[args.indexOf("--output-last-message") + 1], JSON.stringify({
     baseUrl,
     stdin,
@@ -302,23 +382,27 @@ describe("agent-bridge server with the operator's own model", () => {
         for (const undo of cleanup.splice(0).reverse()) await undo();
     });
 
-    async function startBridge(settings: Record<string, string>) {
+    async function startBridge(
+        settings: Record<string, string>,
+        reply: Json = {
+            status: "completed",
+            output: [message("from my server")],
+        },
+    ) {
         const directory = await mkdtemp(join(tmpdir(), "bridge-private-"));
         cleanup.push(() => rm(directory, { recursive: true, force: true }));
         const codex = join(directory, "fake-codex.mjs");
         await writeFile(codex, FAKE_CODEX, { mode: 0o700 });
 
         const keys: (string | undefined)[] = [];
-        const upstream = createServer((req, res) => {
+        const requests: Json[] = [];
+        const upstream = createServer(async (req, res) => {
             keys.push(req.headers.authorization);
-            req.resume();
+            let text = "";
+            for await (const chunk of req) text += chunk;
+            requests.push(JSON.parse(text));
             res.setHeader("Content-Type", "application/json");
-            res.end(
-                JSON.stringify({
-                    status: "completed",
-                    output: [message("from my server")],
-                }),
-            );
+            res.end(JSON.stringify(reply));
         });
         await new Promise<void>((done) =>
             upstream.listen(0, "127.0.0.1", done),
@@ -353,6 +437,10 @@ describe("agent-bridge server with the operator's own model", () => {
             },
         );
         cleanup.push(() => bridge.kill("SIGKILL"));
+        let stdout = "";
+        bridge.stdout.on("data", (chunk) => {
+            stdout += chunk;
+        });
         let stderr = "";
         bridge.stderr.on("data", (chunk) => {
             stderr += chunk;
@@ -363,21 +451,41 @@ describe("agent-bridge server with the operator's own model", () => {
             });
             bridge.once("close", () => done(false));
         });
-        const ask = async (model: string, content: string) => {
+        const ask = async (
+            model: string,
+            content: string,
+            extra: Json = {},
+            signal?: AbortSignal,
+        ) => {
             const response = await fetch(
                 `http://127.0.0.1:${port}/v1/chat/completions`,
                 {
                     method: "POST",
                     headers: { Authorization: "Bearer example-token" },
+                    signal,
                     body: JSON.stringify({
                         model,
                         messages: [{ role: "user", content }],
+                        ...extra,
                     }),
                 },
             );
             return { status: response.status, body: await response.json() };
         };
-        return { started, stderr: () => stderr, ask, keys };
+        return {
+            started,
+            stdout: () => stdout,
+            stderr: () => stderr,
+            ask,
+            keys,
+            requests,
+            providerStatus: () =>
+                readFile(join(directory, "provider-answered"), "utf8").catch(
+                    () => null,
+                ),
+            health: async () =>
+                (await fetch(`http://127.0.0.1:${port}/health`)).json(),
+        };
     }
 
     it("runs the named model through an adapter that is gone afterwards", async () => {
@@ -414,6 +522,82 @@ describe("agent-bridge server with the operator's own model", () => {
             noProxy: "example.com",
         });
         expect(keys).toEqual([]);
+    });
+
+    it.each([
+        [{ max_tokens: 71 }, 71],
+        [{ max_completion_tokens: 72, max_tokens: 71 }, 72],
+        [{ max_completion_tokens: null, max_tokens: 71 }, 71],
+        [{ max_completion_tokens: "72", max_tokens: 71 }, undefined],
+        [{ max_tokens: 0 }, undefined],
+        [{ max_tokens: -1 }, undefined],
+        [{ max_tokens: 1.5 }, undefined],
+        [{ max_tokens: Number.MAX_SAFE_INTEGER + 1 }, undefined],
+    ])("uses a positive safe integer limit from %j", async (fields, limit) => {
+        const { ask, requests } = await startBridge({});
+        expect((await ask("my-model", "Hello", fields)).status).toBe(200);
+        expect(requests[0].max_output_tokens).toBe(limit);
+    });
+
+    it.each([
+        [
+            '  Draft: {"id":1} and ',
+            USAGE,
+            { prompt_tokens: 10, completion_tokens: 1, total_tokens: 11 },
+        ],
+        ["", undefined, undefined],
+    ])("returns a cut-off reply verbatim, including an empty reply", async (content, usage, expectedUsage) => {
+        const { ask, stdout, stderr, requests } = await startBridge(
+            {},
+            {
+                ...cut(content ? [message(content)] : [call("find_entities")]),
+                usage,
+            },
+        );
+        const { status, body } = await ask("my-model", "Hello");
+        expect(status).toBe(200);
+        expect(body.choices).toEqual([
+            {
+                index: 0,
+                message: { role: "assistant", content },
+                finish_reason: "length",
+            },
+        ]);
+        expect(body.usage).toEqual(expectedUsage);
+        expect(requests).toHaveLength(1);
+        expect(stdout()).toContain(" cut=1");
+        expect(stdout() + stderr()).not.toContain("Draft:");
+    });
+
+    it("lets a timeout win over a recorded cutoff", async () => {
+        const { ask, stdout, providerStatus, requests } = await startBridge(
+            { BRIDGE_TIMEOUT_MS: "1000" },
+            cut([message("partial")]),
+        );
+        expect((await ask("my-model", "WAIT_CASE")).status).toBe(504);
+        expect(await providerStatus()).toBe("400");
+        expect(requests).toHaveLength(1);
+        expect(stdout()).not.toContain("cut=1");
+    });
+
+    it("lets caller abort win over a recorded cutoff", async () => {
+        const { ask, stdout, providerStatus, health } = await startBridge(
+            {},
+            cut([message("partial")]),
+        );
+        const abort = new AbortController();
+        const request = ask("my-model", "WAIT_CASE", {}, abort.signal);
+        const aborted = expect(request).rejects.toMatchObject({
+            name: "AbortError",
+        });
+        try {
+            await expect.poll(providerStatus).toBe("400");
+        } finally {
+            abort.abort();
+            await aborted;
+        }
+        await expect.poll(async () => (await health()).active).toBe(0);
+        expect(stdout()).not.toContain("cut=1");
     });
 
     it.each([

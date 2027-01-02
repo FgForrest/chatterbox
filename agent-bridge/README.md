@@ -404,6 +404,8 @@ Your application then asks for `my-model` like for any other. For requests witho
 
 The server must offer the Responses API with function calling and JSON Schema output. Codex groups MCP tools in a `namespace` and sends the answer's schema with every step; vLLM 0.22 understood neither, so its model saw no usable tool and made up ids. `responses-adapter.mjs` sits between the two on loopback for the length of one run: it passes the tools on as plain functions, turns calls back into Codex's form, and asks for the schema in a last step without tools. It answers only under a random path given to that one CLI, and refuses a call to a tool the request did not name. The bridge also repeats after the input that the model should make the tool calls its instructions ask for, because a small model forgets it behind a long text. The hardening flags stay the same.
 
+For these models, the bridge forwards the caller's `max_completion_tokens` (or `max_tokens` if unset) as `max_output_tokens` on each Responses API request. The value must be a positive safe integer. Invalid values are ignored. The limit applies separately to tool steps, history summaries and the final answer. When the server reports `incomplete` with reason `max_output_tokens`, the bridge ends the run and returns HTTP 200 with `finish_reason: "length"`, any partial text and known usage. It discards unfinished tool calls and logs `cut=1`.
+
 **Check the results before you rely on them.** The adapter makes the lookups work, not the model good at using them. In a trial on long texts, a 26B mixture-of-experts model made dozens of lookups and still missed almost everything a large hosted model had found with them.
 
 ## Things worth knowing
@@ -412,7 +414,7 @@ The server must offer the Responses API with function calling and JSON Schema ou
 
 **These are coding agents, not completion endpoints.** Asked for bare JSON, an agent sometimes prefaces it with a sentence. The bridge compensates: `extractJson` pulls a JSON payload out of a fenced block or surrounding prose. Anything not recognisably JSON passes through untouched, so callers that want plain text are unaffected. To be sure of the shape, send a [JSON Schema](#tools-and-json-schema).
 
-**`temperature` and `max_tokens` are dropped.** Neither CLI exposes them. Replies come out at the agent's own defaults, and a reply cut short has hit the agent's own limit, not yours.
+**`temperature` is dropped.** Claude Code and hosted Codex also ignore `max_tokens` and `max_completion_tokens` and use their own output limits. The bridge forwards token limits for [models on your own server](#your-own-model-server).
 
 **Streaming is not supported.** The whole reply comes at once, so give your client a timeout longer than `BRIDGE_TIMEOUT_MS`.
 

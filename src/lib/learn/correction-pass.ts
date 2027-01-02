@@ -147,6 +147,7 @@ export interface StandingCorrection extends AnchorPosition {
 }
 
 const ANSWER_MAX_TOKENS = 16_000;
+const BRIDGE_ANSWER_MAX_TOKENS = 4_000;
 const WINDOW_CHARS = 30_000;
 
 const TASK = [
@@ -289,7 +290,7 @@ export async function runCorrectionPass(
                 token: input.token,
                 tools: LEARN_MCP_TOOLS.map((tool) => tool.name),
             },
-            maxTokens: ANSWER_MAX_TOKENS,
+            maxTokens: BRIDGE_ANSWER_MAX_TOKENS,
         });
         let answer = parseJsonAnswer(correctionOutputSchema, reply);
         if (!answer.ok) {
@@ -301,7 +302,7 @@ export async function runCorrectionPass(
                 user: `The application rejected it: ${answer.error}\n\nDRAFT:\n${reply}`,
                 schema,
                 mcp: null,
-                maxTokens: ANSWER_MAX_TOKENS,
+                maxTokens: BRIDGE_ANSWER_MAX_TOKENS,
             });
             answer = parseJsonAnswer(correctionOutputSchema, reply);
             if (!answer.ok) {

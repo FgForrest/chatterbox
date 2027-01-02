@@ -988,8 +988,9 @@ export function parseCliError(stdout, prompt = "", secrets = []) {
  * @param {string} id
  * @param {number} [createdMs]
  * @param {Record<string, number> | null} [usage]
+ * @param {"stop" | "length"} [finishReason]
  */
-export function chatCompletion(model, content, id, createdMs = Date.now(), usage = null) {
+export function chatCompletion(model, content, id, createdMs = Date.now(), usage = null, finishReason = "stop") {
     return {
         id: `chatcmpl-${id}`,
         object: "chat.completion",
@@ -998,8 +999,11 @@ export function chatCompletion(model, content, id, createdMs = Date.now(), usage
         choices: [
             {
                 index: 0,
-                message: { role: "assistant", content: extractJson(content) },
-                finish_reason: "stop",
+                message: {
+                    role: "assistant",
+                    content: finishReason === "length" ? content : extractJson(content),
+                },
+                finish_reason: finishReason,
             },
         ],
         ...(usage ? { usage } : {}),

@@ -60,8 +60,8 @@ BRIDGE_MAX_CONCURRENCY=3
 Vyšší hodnota nepomůže. Klepna dělá vždy jen jedno shrnutí, ať jich čeká kolik
 chce. Souběžné požadavky rychleji čerpají stejný limit vašeho předplatného.
 
-Můstek neumí předat omezení délky, o které Klepna žádá. Pokud je sloučené shrnutí
-useknuté, je důvodem limit samotného modelu.
+Claude Code a hostovaný Codex používají vlastní limity délky odpovědi. Modelům
+na vašem serveru můstek předává limit požadovaný Klepnou.
 
 <span id="learn-with-tools" />
 
@@ -107,6 +107,13 @@ BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
 Přidejte poskytovatele **Codex** s adresou můstku, `BRIDGE_TOKEN` a modelem
 `my-model`. Shrnutí, názvy a témata můstek nepotřebují: stačí poskytovatel
 **Custom**, který míří přímo na server.
+
+Modelům uvedeným v `BRIDGE_PRIVATE_MODELS` můstek předává limit výstupu v každém
+kroku, včetně volání nástrojů. Opravný průchod žádá nejvýše 4 000 výstupních
+tokenů na krok. Když server ohlásí dosažení limitu, Učení nebo opravný průchod
+skončí chybou a Klepna uvolní případné čekající shrnutí. Když se usekne jen
+překlad vysvětlivek, Učení si nálezy ponechá s původním textem. Nejdřív
+aktualizujte Klepnu, potom znovu sestavte můstek.
 
 Než se na výsledky spolehnete, zkontrolujte je. Při zkoušce na skutečných schůzkách
 model typu mixture-of-experts o velikosti 26B provedl desítky hledání, a přesto
