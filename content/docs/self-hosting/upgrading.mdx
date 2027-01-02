@@ -240,6 +240,24 @@ permission, create one of this name too. Without the role nothing changes.
 The proposals live in the new table `recording_change_proposals` (migration 0176),
 empty until someone uses it.
 
+### Processing profiles over MCP
+
+The seven [profile and folder tools](mcp#processing-profiles) require a new
+permission, `profiles:manage`. Existing MCP connections and tools work as
+before without it. This feature requires no database migration or app setting.
+
+- In `AUTHZ_MODE=idp`, create a Keycloak OIDC client scope named
+  `profiles:manage`, enable **Include in token scope**, and attach it as a
+  default scope only to the AI clients you want to grant this access to.
+  If the app cached the realm metadata before you added the scope, restart
+  it to publish the scope in protected-resource discovery.
+- In `AUTHZ_MODE=local`, create a role of that name on the MCP resource
+  client, assign it to the people who need it, and include it in the chosen
+  clients' scope mappings.
+- Reconnect the AI client to obtain a fresh token and tool list. Organization
+  writes still require a current curator, and service clients do not receive
+  the tools.
+
 ### Encrypted recording audio
 
 Releases after 2026.46 encrypt recording audio in storage: new audio when it is

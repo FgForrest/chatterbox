@@ -33,6 +33,9 @@
                 },
                 {
                     "name": "recordings:organize"
+                },
+                {
+                    "name": "profiles:manage"
                 }
             ]
         }
@@ -172,7 +175,8 @@
                     "tasks:write",
                     "mail:read",
                     "knowledge:curate",
-                    "recordings:organize"
+                    "recordings:organize",
+                    "profiles:manage"
                 ]
             },
             {
@@ -185,7 +189,8 @@
                     "tasks:write",
                     "mail:read",
                     "knowledge:curate",
-                    "recordings:organize"
+                    "recordings:organize",
+                    "profiles:manage"
                 ]
             }
         ]

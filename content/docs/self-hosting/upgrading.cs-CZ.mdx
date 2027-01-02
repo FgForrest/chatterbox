@@ -246,6 +246,24 @@ rozsah klienta, vytvořte ho i pod tímto názvem. Bez této role se nic neměn�
 Návrhy ukládá nová tabulka `recording_change_proposals` (migrace 0176), prázdná,
 dokud je nikdo nezačne používat.
 
+### Profily zpracování přes MCP
+
+Sedm [nástrojů pro profily a složky](mcp#processing-profiles) vyžaduje nové
+oprávnění `profiles:manage`. Bez něj fungují dosavadní připojení MCP i nástroje
+jako dříve. Tato funkce nevyžaduje migraci databáze ani nastavení Klepny.
+
+- V režimu `AUTHZ_MODE=idp` vytvořte v Keycloaku klientský rozsah OIDC
+  `profiles:manage`, zapněte **Include in token scope** a připojte ho jako
+  výchozí rozsah pouze klientům AI, kterým chcete tento přístup udělit.
+  Pokud si Klepna uložila metadata realmu do mezipaměti před přidáním rozsahu,
+  restartujte ji, aby metadata chráněného zdroje obsahovala nový rozsah.
+- V režimu `AUTHZ_MODE=local` vytvořte stejnojmennou roli u klienta chráněných
+  zdrojů MCP, přiřaďte ji lidem, kteří ji potřebují, a přidejte ji do
+  mapování rozsahů vybraných klientů.
+- Připojte klienta AI znovu, aby získal nový token a seznam nástrojů.
+  Zápisy pro Organizaci dál vyžadují aktuálního kurátora. Servisní klienti
+  tyto nástroje nedostanou.
+
 ### Šifrovaný zvuk nahrávek
 
 Vydání novější než 2026.46 šifrují zvuk nahrávek v úložišti: nový při zápisu

@@ -5,7 +5,13 @@ const { mockEnv, config } = vi.hoisted(() => ({
     config: {
         isMcpEnabled: vi.fn<() => boolean>(),
         issuerMetadata:
-            vi.fn<() => Promise<{ issuer: string; jwksUri: string }>>(),
+            vi.fn<
+                () => Promise<{
+                    issuer: string;
+                    jwksUri: string;
+                    scopesSupported?: string[];
+                }>
+            >(),
     },
 }));
 
@@ -30,6 +36,7 @@ describe("protected-resource metadata", () => {
         config.issuerMetadata.mockReset().mockResolvedValue({
             issuer: ISSUER,
             jwksUri: "http://keycloak:8080/realms/acme/certs",
+            scopesSupported: ["openid", "profiles:manage"],
         });
     });
 
@@ -66,10 +73,22 @@ describe("protected-resource metadata", () => {
                 "mail:read",
                 "knowledge:curate",
                 "recordings:organize",
+                "profiles:manage",
             ],
             bearer_methods_supported: ["header"],
             resource_name: "Chatterbox",
         });
+    });
+
+    it("does not advertise profiles:manage for a realm without that client scope", async () => {
+        config.issuerMetadata.mockResolvedValue({
+            issuer: ISSUER,
+            jwksUri: "https://id.example.com/keys",
+            scopesSupported: ["openid", "recordings:organize"],
+        });
+        expect(
+            (await (await protectedResourceMetadata()).json()).scopes_supported,
+        ).not.toContain("profiles:manage");
     });
 
     it("answers 503 while the realm cannot be discovered", async () => {

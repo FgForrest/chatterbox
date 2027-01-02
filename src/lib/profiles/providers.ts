@@ -188,14 +188,37 @@ function invalidPin(message: string, path: string[]): AppError {
     });
 }
 
-/** Validate every provider pin before profile settings are saved. */
+async function pinProvider(credentialId: string, ownerUserId: string) {
+    const [credential] = await db
+        .select({
+            provider: apiCredentials.provider,
+            disabledAt: apiCredentials.disabledAt,
+        })
+        .from(apiCredentials)
+        .where(
+            and(
+                eq(apiCredentials.id, credentialId),
+                eq(apiCredentials.userId, ownerUserId),
+            ),
+        )
+        .limit(1);
+    return credential;
+}
+
+/** Validate pin ownership and check that newly selected providers can run their steps. */
 export async function validateProfileProviderPins(input: {
     actorUserId: string;
     profileOwnerUserId: string;
     profileScope: ProfileScope;
     settings: ProfileSettings;
+    changedSteps?: ReadonlySet<string>;
+    onlyChanged?: boolean;
 }): Promise<void> {
     for (const { path, pin } of submittedPins(input.settings)) {
+        const step = path[2];
+        const changed = input.changedSteps?.has(step);
+        if (input.onlyChanged && !changed) continue;
+        let credential: Awaited<ReturnType<typeof pinProvider>>;
         if (pin.scope === "personal") {
             if (input.profileScope !== "personal") {
                 throw invalidPin(
@@ -209,32 +232,39 @@ export async function validateProfileProviderPins(input: {
                     path,
                 );
             }
-            const credential = await credentialByOwner(
-                pin.credentialId,
-                input.actorUserId,
-            );
+            credential = await pinProvider(pin.credentialId, input.actorUserId);
             if (!credential) {
                 throw invalidPin(
                     "The pinned personal provider does not belong to you",
                     path,
                 );
             }
-            continue;
+        } else {
+            const orgUserId = await getOrgUserId();
+            if (!orgUserId) {
+                throw invalidPin(
+                    "Organization providers are not available on this instance",
+                    path,
+                );
+            }
+            credential = await pinProvider(pin.credentialId, orgUserId);
+            if (!credential) {
+                throw invalidPin(
+                    "The pinned Organization provider does not exist",
+                    path,
+                );
+            }
         }
 
-        const orgUserId = await getOrgUserId();
-        if (!orgUserId) {
-            throw invalidPin(
-                "Organization providers are not available on this instance",
-                path,
-            );
-        }
-        const credential = await credentialByOwner(pin.credentialId, orgUserId);
-        if (!credential) {
-            throw invalidPin(
-                "The pinned Organization provider does not exist",
-                path,
-            );
+        if (!changed) continue;
+        if (credential.disabledAt)
+            throw invalidPin("The pinned provider is disabled", path);
+        if (
+            step === "transcribe"
+                ? isEnhancementOnlyProvider(credential.provider)
+                : isTranscriptionOnlyProvider(credential.provider)
+        ) {
+            throw invalidPin("The pinned provider cannot run this step", path);
         }
     }
 }

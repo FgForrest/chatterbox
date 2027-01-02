@@ -27,7 +27,9 @@ Claude může vlastní a přímo přiřazené úkoly zařadit do Vaší soukrom�
 
 Stejné právo dovolí Claude pracovat s agendami tak, jak by Vám to dovolila stránka agendy: připravit agendu pro složku nebo událost v Kalendáři, přidávat, upravovat, odsazovat, přesouvat, odškrtávat a odebírat body k projednání, přidávat úkoly do kontroly úkolů nebo je z ní odebírat a měnit jejich pořadí, psát k úkolu poznámku ze schůzky, měnit název, čas, zdroj úkolů nebo stav a vyžádat si návrh agendy, jehož bloky může přidat nebo zahodit. Vaše stávající body podle návrhu přesune, jen když o to požádáte. Při návrhu se použije stejný [poskytovatel pro agendu](settings.md#agenda) jako při volbě **Navrhnout agendu** v Klepně. Poznámky ze schůzky zůstávají u agendy; pro dokončení úkolu nebo změnu jeho vlastní poznámky Claude mění samotný úkol. Smazání agendy, její sdílení, připojení nahrávky a zápis do Kalendáře zůstávají v aplikaci. Agenda, která přešla k nahrávce, je jen pro čtení.
 
-Vše ostatní je jen pro čtení. Klepna zaznamenává každé vyhledávání (co se hledalo a kterých nahrávek či záznamů se týkalo), nikdy ne to, na co jste se ptali ani co Claude odpověděl.
+S oprávněním `profiles:manage` může Claude číst Vaše profily zpracování a profily Organizace, které smíte používat. Můžete ho požádat o vytvoření či úpravu osobního profilu, změnu zadání nebo výběr výchozího profilu pro Vaši podsložku. Změny Organizace vyžadují aktuálního kurátora. Claude Vám má před uložením ukázat přesnou změnu a požádat Vás o souhlas. Vybraný poskytovatel určuje, kam krok pošle obsah. Poskytovatele spravujete v nastavení Klepny, kde také archivujete profily a měníte výchozí profil účtu. Viz [Profily přes MCP](../self-hosting/mcp#processing-profiles).
+
+Klepna zaznamenává, které nástroje byly použity a kterých záznamů se týkaly. Vaše otázky ani odpovědi Claude se do tohoto záznamu neukládají.
 
 <span id="before-you-connect" />
 
@@ -80,6 +82,7 @@ Ptejte se tak, jako byste se ptali kolegy, který všechno četl:
 - „Shrň, co Tereza Šimková řekla na úvodní schůzce k Přístavu.“
 - „Kdo je Marek Řehák a co o něm víme?“
 - „Které moje úkoly jsou po termínu?“
+- „Ukaž mi zadání pro shrnutí v mém profilu Projektové poznámky. Navrhni úpravu, která uvede rozhodnutí jako první, a ukaž mi ji před uložením.“
 - „Najdi e-mail, ve kterém Parma Rozvoz potvrdila termíny dodávek.“
 - „Označ úkol o přístupu k Dispatch API jako hotový a poznamenej, že byl dodán ve vydání X.“
 - „Připrav agendu na zítřejší týdenní poradu: otevřené úkoly z minula a bod o uživatelském testování Přístavu.“
