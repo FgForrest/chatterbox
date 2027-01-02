@@ -144,6 +144,9 @@ export async function saveUploadedAudioFile(input: {
                         ),
                         profile: profileResolution?.profile ?? null,
                         manualOnly: profileResolution?.manualOnly ?? false,
+                        ...(profileResolution?.source
+                            ? { profileSource: profileResolution.source }
+                            : {}),
                     });
                     await input.publishRecorderInTx?.(tx, {
                         recordingId: arrival.itemId,

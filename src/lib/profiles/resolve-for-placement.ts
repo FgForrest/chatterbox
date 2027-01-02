@@ -1,6 +1,6 @@
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
-import { restrictedFolderVisibleCondition } from "@/db/queries/restricted-folders";
+import { restrictedMemberCondition } from "@/db/queries/restricted-folders";
 import {
     folderDefaultProfiles,
     itemProcessing,
@@ -43,7 +43,7 @@ export type PlacementProfileResolution =
 
 type FolderDefaultOutcome =
     | { kind: "profile"; profile: ProfileRecord }
-    | { kind: "manual_only" };
+    | { kind: "manual_only"; organizationOnly?: boolean };
 
 type ProfileReader = Pick<typeof db, "select">;
 
@@ -63,6 +63,7 @@ interface FolderContext {
     ownerUserId: string;
     parentId: string | null;
     restrictedAt: Date | null;
+    restrictingAt: Date | null;
 }
 
 async function accessibleFolder(
@@ -79,6 +80,7 @@ async function accessibleFolder(
             ownerUserId: recordingFolders.userId,
             parentId: recordingFolders.parentId,
             restrictedAt: recordingFolders.restrictedAt,
+            restrictingAt: recordingFolders.restrictingAt,
         })
         .from(recordingFolders)
         .where(
@@ -88,19 +90,18 @@ async function accessibleFolder(
             ),
         )
         .limit(1);
-    if (folder?.restrictedAt && actorUserId) {
+    if ((folder?.restrictedAt || folder?.restrictingAt) && actorUserId) {
+        const isCurator =
+            authority.isCurator ??
+            (await userCuratesOrganizationNow(actorUserId));
+        if (isCurator) return folder;
         const [visible] = await executor
             .select({ id: recordingFolders.id })
             .from(recordingFolders)
             .where(
                 and(
                     eq(recordingFolders.id, folderId),
-                    restrictedFolderVisibleCondition({
-                        userId: actorUserId,
-                        isCurator:
-                            authority.isCurator ??
-                            (await userCuratesOrganizationNow(actorUserId)),
-                    }),
+                    restrictedMemberCondition(actorUserId),
                 ),
             )
             .limit(1);
@@ -190,6 +191,22 @@ export async function folderDefaultProfileDetails(
         input.actorUserId,
     );
     if (!folder) return null;
+    return readFolderDefaultProfileDetails(folder, {
+        ...input,
+        organizationUserId,
+    });
+}
+
+async function readFolderDefaultProfileDetails(
+    folder: FolderContext,
+    input: {
+        actorUserId: string;
+        channel: ProfileChannel;
+        organizationOnly?: boolean;
+        organizationUserId: string | null;
+    } & ProfileAuthority,
+): Promise<FolderDefaultProfileDetails> {
+    const { organizationUserId } = input;
     if (folder.parentId === null) {
         return {
             own: null,
@@ -395,27 +412,31 @@ async function defaultsForPlacements(
                 input,
                 input.ownerUserId,
             );
-            if (!folder || folder.restrictedAt) return null;
-            const details = await folderDefaultProfileDetails({
+            if (!folder) return null;
+            const restricted = Boolean(
+                folder.restrictedAt || folder.restrictingAt,
+            );
+            const organizationFolder =
+                folder.ownerUserId === organizationUserId;
+            const details = await readFolderDefaultProfileDetails(folder, {
                 ...input,
-                folderId,
-                folderOwnerUserId: folder.ownerUserId,
                 actorUserId: input.ownerUserId,
                 channel: input.channel,
-                organizationOnly: input.view === "org",
+                organizationOnly: input.view === "org" || restricted,
                 organizationUserId,
             });
-            if (details?.effectiveManualOnly) {
-                return { kind: "manual_only" } as const;
+            if (details.effectiveManualOnly) {
+                return {
+                    kind: "manual_only",
+                    organizationOnly: organizationFolder,
+                } as const;
             }
-            return details?.effective
+            return details.effective
                 ? ({ kind: "profile", profile: details.effective } as const)
                 : null;
         }),
     );
-    return profiles.filter(
-        (outcome): outcome is FolderDefaultOutcome => outcome !== null,
-    );
+    return profiles.filter((outcome) => outcome !== null);
 }
 
 async function accountDefaultProfile(input: {
@@ -486,7 +507,7 @@ export async function resolveChannelDefaultProfile(input: {
         ownerUserId: profileOwnerUserId,
         actorUserId: input.ownerUserId,
         channel: input.channel,
-        seedProfiles: input.seedProfiles ?? true,
+        seedProfiles: !input.executor && (input.seedProfiles ?? true),
         throwOnUnavailable: input.throwOnUnavailable ?? true,
         executor: input.executor,
         organizationUserId: input.organizationUserId,
@@ -523,7 +544,7 @@ export async function resolveProfileForPlacements(
             input.executor,
         ),
     };
-    const seedProfiles = input.seedProfiles ?? true;
+    const seedProfiles = !input.executor && (input.seedProfiles ?? true);
     if (input.view === "org" && !input.ignoreItemAssignment) {
         const itemProfile = await organizationItemProfile(input);
         if (itemProfile) {
@@ -545,47 +566,37 @@ export async function resolveProfileForPlacements(
             outcome,
         ]),
     );
-    if (distinctDefaults.size === 1) {
-        const [outcome] = distinctDefaults.values();
-        if (outcome?.kind === "profile") {
-            return {
-                status: "resolved",
-                profile: outcome.profile,
-                manualOnly: false,
-                source: "folder",
-            };
-        }
-        if (outcome?.kind === "manual_only") {
-            const profile = await resolveChannelDefaultProfile({
-                ...input,
-                seedProfiles,
-            });
-            if (profile)
-                return {
-                    status: "resolved",
-                    profile,
-                    manualOnly: true,
-                    source: "folder",
-                };
-        }
+    const [outcome] = distinctDefaults.values();
+    if (distinctDefaults.size === 1 && outcome?.kind === "profile") {
+        return {
+            status: "resolved",
+            profile: outcome.profile,
+            manualOnly: false,
+            source: "folder",
+        };
     }
-    if (input.view === "org") {
-        if (distinctDefaults.size === 0) {
-            const organizationDefault = await resolveChannelDefaultProfile({
-                ...input,
-                seedProfiles,
-            });
-            if (organizationDefault) {
-                return {
-                    status: "resolved",
-                    profile: organizationDefault,
-                    manualOnly: false,
-                    source: "default",
-                };
-            }
-        }
+
+    const manualOnly =
+        distinctDefaults.size === 1 && outcome?.kind === "manual_only";
+    const view =
+        manualOnly &&
+        defaults.some(
+            (candidate) =>
+                candidate.kind === "manual_only" && candidate.organizationOnly,
+        )
+            ? "org"
+            : input.view;
+    const source = manualOnly ? "folder" : "default";
+    if (distinctDefaults.size === 0 || manualOnly) {
+        const profile = await resolveChannelDefaultProfile({
+            ...input,
+            view,
+            seedProfiles,
+        });
+        if (profile) return { status: "resolved", profile, manualOnly, source };
+    }
+    if (input.view === "org" && !manualOnly)
         return { status: "waiting_for_curator" };
-    }
 
     const candidates = await usableProfiles(
         input.ownerUserId,
@@ -594,31 +605,18 @@ export async function resolveProfileForPlacements(
         input.executor,
         input.organizationUserId,
     );
-    if (distinctDefaults.size > 1) {
-        return { status: "choose", candidates: profileCandidates(candidates) };
-    }
-    const ownerDefault = await resolveChannelDefaultProfile({
-        ...input,
-        seedProfiles,
-    });
-    if (ownerDefault) {
-        return {
-            status: "resolved",
-            profile: ownerDefault,
-            manualOnly: false,
-            source: "default",
-        };
-    }
-    if (candidates.length === 1) {
-        const [profile] = candidates;
-        if (profile) {
-            return {
-                status: "resolved",
-                profile,
-                manualOnly: false,
-                source: "default",
-            };
-        }
-    }
-    return { status: "choose", candidates: profileCandidates(candidates) };
+    const eligible =
+        view === "org"
+            ? candidates.filter((profile) => profile.scope === "organization")
+            : candidates;
+    const [profile] = eligible;
+    if (
+        eligible.length === 1 &&
+        profile &&
+        (distinctDefaults.size === 0 || manualOnly)
+    )
+        return { status: "resolved", profile, manualOnly, source };
+    return input.view === "org"
+        ? { status: "waiting_for_curator" }
+        : { status: "choose", candidates: profileCandidates(candidates) };
 }

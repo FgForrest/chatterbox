@@ -263,6 +263,7 @@ export async function loadPrivateCategorizationPanel(
                   channel,
                   folderIds: selectedFolderIds,
                   view: "private",
+                  isCurator: canCreateOrganizationFolders,
                   seedProfiles: false,
                   throwOnUnavailable: false,
               }),

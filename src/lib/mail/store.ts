@@ -363,6 +363,9 @@ export async function storeMailForOwner(input: {
                 canCurate,
                 profile: arrivalProfile?.profile ?? null,
                 manualOnly: arrivalProfile?.manualOnly ?? false,
+                ...(arrivalProfile?.source
+                    ? { profileSource: arrivalProfile.source }
+                    : {}),
             });
         });
         await notifyMailAccepted(owner);

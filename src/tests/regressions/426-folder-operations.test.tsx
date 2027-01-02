@@ -623,7 +623,6 @@ it("retains a restricted Organization placement absent from the filing choices",
 
     expect(JSON.parse(app.writes[0].body ?? "")).toEqual({
         folderIds: [orgFolder.id, restricted.id],
-        profileId: callsProfile.id,
     });
     await act(async () =>
         app.writes[0].reply.resolve(

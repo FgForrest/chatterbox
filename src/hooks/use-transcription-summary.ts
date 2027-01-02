@@ -73,6 +73,7 @@ export interface SummaryData {
     actionItems: string[] | null;
     source: SummarySource;
     itemProfileId?: string | null;
+    itemProfileSource?: "folder" | "default" | "manual";
     profileName?: string | null;
     profileId?: string | null;
     /** On GET, distinguishes missing provenance from denied profile access. */
@@ -196,24 +197,9 @@ export function useTranscriptionSummary({
         SettingsProfileSummary[]
     >([]);
     const [itemProfileId, setItemProfileId] = useState<string | null>(null);
+    const [useAssignedProfile, setUseAssignedProfile] = useState(false);
     const [summaryProfilesLoading, setSummaryProfilesLoading] = useState(true);
     const userSelectedProfileRef = useRef(false);
-    const setSummaryProfileId = useCallback(
-        (profileId: string) => {
-            userSelectedProfileRef.current = true;
-            setSummaryProfileIdState(profileId);
-            if (!itemProfileId) return;
-            const key = `summary-profile:${profileChannel}:${itemProfileId}`;
-            try {
-                if (profileId === itemProfileId) {
-                    localStorage.removeItem(key);
-                } else {
-                    localStorage.setItem(key, profileId);
-                }
-            } catch {}
-        },
-        [itemProfileId, profileChannel],
-    );
 
     const [summaryFetchKey, setSummaryFetchKey] = useState(0);
     const summaryIdentity = `${recordingId}:summary:${summarySource}`;
@@ -249,6 +235,24 @@ export function useTranscriptionSummary({
         [readUrl, setReadSummary],
     );
     const summaryData = readSummary?.summary ? readSummary : null;
+    const hasSummary = summaryData !== null;
+    const setSummaryProfileId = useCallback(
+        (profileId: string) => {
+            userSelectedProfileRef.current = !hasSummary;
+            if (!hasSummary || !useAssignedProfile)
+                setSummaryProfileIdState(profileId);
+            if (!itemProfileId) return;
+            const key = `summary-profile:${profileChannel}:${itemProfileId}`;
+            try {
+                if (profileId === itemProfileId) {
+                    localStorage.removeItem(key);
+                } else {
+                    localStorage.setItem(key, profileId);
+                }
+            } catch {}
+        },
+        [hasSummary, itemProfileId, profileChannel, useAssignedProfile],
+    );
 
     useEffect(() => {
         const controller = new AbortController();
@@ -280,12 +284,12 @@ export function useTranscriptionSummary({
     }, [profileChannel, view]);
 
     useEffect(() => {
-        if (
-            userSelectedProfileRef.current ||
-            summaryProfileOptions.length === 0
-        ) {
+        if (userSelectedProfileRef.current) return;
+        if (useAssignedProfile) {
+            setSummaryProfileIdState(itemProfileId ?? "");
             return;
         }
+        if (summaryProfileOptions.length === 0) return;
         let remembered: string | null = null;
         if (itemProfileId) {
             try {
@@ -310,7 +314,13 @@ export function useTranscriptionSummary({
             summaryProfileOptions.find((profile) => profile.isDefault) ??
             summaryProfileOptions[0];
         setSummaryProfileIdState(selected?.id ?? "");
-    }, [itemProfileId, profileChannel, summaryProfileOptions, view]);
+    }, [
+        useAssignedProfile,
+        itemProfileId,
+        profileChannel,
+        summaryProfileOptions,
+        view,
+    ]);
 
     const recordingIdRef = useRef(recordingId);
     const summarySourceRef = useRef(summarySource);
@@ -345,6 +355,7 @@ export function useTranscriptionSummary({
             summaryCache.current.clear();
             setAvailableSummarySources([]);
             setItemProfileId(null);
+            setUseAssignedProfile(false);
             userSelectedProfileRef.current = false;
         }
         if (!recordingId) return;
@@ -485,6 +496,10 @@ export function useTranscriptionSummary({
         summaryCache.current.set(readUrl, data);
         rememberPresence(recordingId, data);
         setItemProfileId(data.itemProfileId ?? null);
+        setUseAssignedProfile(
+            data.itemProfileSource === "folder" ||
+                data.itemProfileSource === "manual",
+        );
         setAvailableSummarySources(data.availableSources ?? []);
         for (const source of data.availableSources ?? []) {
             if (source === summarySource) continue;
@@ -519,6 +534,17 @@ export function useTranscriptionSummary({
             if (!recordingId) return;
             if (summarySource !== "riffado") return;
             if (summarizingIdsRef.current.has(recordingId)) return;
+            const explicitlySelected =
+                Boolean(selectedProfileId) || userSelectedProfileRef.current;
+            const profileOverride =
+                selectedProfileId ??
+                (!useAssignedProfile || explicitlySelected
+                    ? summaryProfileId
+                    : undefined);
+            userSelectedProfileRef.current = false;
+            if (useAssignedProfile && explicitlySelected) {
+                setSummaryProfileIdState(itemProfileId ?? "");
+            }
             const targetId = recordingId;
             const postGeneration = contentGenerationFor(
                 contentGenByIdRef.current,
@@ -626,10 +652,12 @@ export function useTranscriptionSummary({
                         Accept: "text/event-stream, application/json",
                     },
                     body: JSON.stringify({
-                        ...((selectedProfileId ?? summaryProfileId)
+                        ...(profileOverride
                             ? {
-                                  profileId:
-                                      selectedProfileId ?? summaryProfileId,
+                                  profileId: profileOverride,
+                                  ...(!explicitlySelected
+                                      ? { rememberedProfile: true }
+                                      : {}),
                               }
                             : {}),
                         ...(correction?.reviseWithRemarks
@@ -733,7 +761,9 @@ export function useTranscriptionSummary({
         [
             cancelSummaryRead,
             contentView,
+            useAssignedProfile,
             getDisplayedSummary,
+            itemProfileId,
             recordingId,
             reloadSummary,
             rememberPresence,
@@ -892,6 +922,7 @@ export function useTranscriptionSummary({
         summaryProgress,
         summaryElapsedMs,
         summaryProfileId,
+        useAssignedProfile,
         setSummaryProfileId,
         summaryProfileOptions,
         summaryProfilesLoading,

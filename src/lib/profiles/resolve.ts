@@ -49,7 +49,7 @@ export class ProfileSelectionRequiredError extends AppError {
 
 /** The immutable profile assigned to an item can no longer be used. */
 export class AssignedProfileUnavailableError extends AppError {
-    constructor() {
+    constructor(readonly folderChosen = false) {
         super(
             ErrorCode.CONFLICT,
             "The processing profile assigned to this item is unavailable",
@@ -368,12 +368,14 @@ export async function resolveItemProfile(
     const shared = Boolean(
         orgUserId && (await isRecordingShared(itemId, orgUserId, executor)),
     );
+    const processingColumns = {
+        profileId: itemProcessing.profileId,
+        profileRevisionId: itemProcessing.profileRevisionId,
+        phases: itemProcessing.phases,
+        manualOnly: itemProcessing.manualOnly,
+    };
     let [processing] = await (executor ?? db)
-        .select({
-            profileId: itemProcessing.profileId,
-            profileRevisionId: itemProcessing.profileRevisionId,
-            phases: itemProcessing.phases,
-        })
+        .select(processingColumns)
         .from(itemProcessing)
         .where(
             and(
@@ -399,7 +401,9 @@ export async function resolveItemProfile(
             });
         } catch (error) {
             if (error instanceof AppError && error.code === ErrorCode.NOT_FOUND)
-                throw new AssignedProfileUnavailableError();
+                throw new AssignedProfileUnavailableError(
+                    processing?.phases.categorize?.profileSource === "folder",
+                );
             throw error;
         }
     };
@@ -432,14 +436,41 @@ export async function resolveItemProfile(
             manualOnly: binding.manualOnly,
         };
     }
+    const readAssignment = async (
+        assignment: NonNullable<typeof processing>,
+        scope: "personal" | "organization",
+    ) => {
+        const profileOwner = scope === "personal" ? ownerUserId : orgUserId;
+        if (!assignment.profileId || !profileOwner) return null;
+        const profile = await readProfileRevision({
+            profileId: assignment.profileId,
+            ownerUserId: profileOwner,
+            actorUserId,
+            channel,
+            scope,
+            revisionId: assignment.profileRevisionId ?? undefined,
+            allowArchived: true,
+            executor,
+        });
+        return profile
+            ? { ...profile, assigned: true, manualOnly: assignment.manualOnly }
+            : null;
+    };
     if (shared && actorUserId !== ownerUserId) {
+        if (
+            processing &&
+            (processing.phases.categorize?.profileChoice === "manual" ||
+                processing.phases.categorize?.profileSource === "folder")
+        ) {
+            const organization = await readAssignment(
+                processing,
+                "organization",
+            );
+            if (organization) return organization;
+        }
         view = "org";
         [processing] = await (executor ?? db)
-            .select({
-                profileId: itemProcessing.profileId,
-                profileRevisionId: itemProcessing.profileRevisionId,
-                phases: itemProcessing.phases,
-            })
+            .select(processingColumns)
             .from(itemProcessing)
             .where(
                 and(
@@ -455,51 +486,17 @@ export async function resolveItemProfile(
         view = "org";
     }
     if (processing?.profileId) {
-        if (view === "private") {
-            const personal = await readProfileRevision({
-                profileId: processing.profileId,
-                ownerUserId,
-                actorUserId,
-                channel,
-                scope: "personal",
-                ...(processing.profileRevisionId
-                    ? { revisionId: processing.profileRevisionId }
-                    : {}),
-                allowArchived: true,
-                executor,
-            });
-            if (personal) return { ...personal, assigned: true };
-            if (orgUserId) {
-                const organization = await readProfileRevision({
-                    profileId: processing.profileId,
-                    ownerUserId: orgUserId,
-                    actorUserId,
-                    channel,
-                    scope: "organization",
-                    ...(processing.profileRevisionId
-                        ? { revisionId: processing.profileRevisionId }
-                        : {}),
-                    allowArchived: true,
-                    executor,
-                });
-                if (organization) return { ...organization, assigned: true };
-            }
-        } else if (orgUserId) {
-            const organization = await readProfileRevision({
-                profileId: processing.profileId,
-                ownerUserId: orgUserId,
-                actorUserId,
-                channel,
-                scope: "organization",
-                ...(processing.profileRevisionId
-                    ? { revisionId: processing.profileRevisionId }
-                    : {}),
-                allowArchived: true,
-                executor,
-            });
-            if (organization) return { ...organization, assigned: true };
-        }
-        if (view === "private") throw new AssignedProfileUnavailableError();
+        const personal =
+            view === "private"
+                ? await readAssignment(processing, "personal")
+                : null;
+        const assigned =
+            personal ?? (await readAssignment(processing, "organization"));
+        if (assigned) return assigned;
+        const folderChosen =
+            processing.phases.categorize?.profileSource === "folder";
+        if (view === "private" || folderChosen)
+            throw new AssignedProfileUnavailableError(folderChosen);
     }
 
     if (view === "private") {

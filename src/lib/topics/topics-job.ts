@@ -11,11 +11,17 @@ import {
     type EnqueueJobResult,
     enqueueJob,
     getActiveJob,
+    pipelineJobTransaction,
 } from "@/db/queries/async-jobs";
+import { lockTrimRecording } from "@/db/queries/trim-state";
 import { env } from "@/lib/env";
 import { nudge } from "@/lib/jobs/nudge";
 import { JobDeferredError } from "@/lib/jobs/retryable";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
+import {
+    mayEnqueueAutomaticStepInTx,
+    stepIsAutomatic,
+} from "@/lib/profiles/automatic";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
@@ -77,16 +83,7 @@ export function parseTopicsJobPayload(
     };
 }
 
-/**
- * Queue topic detection for one transcript of a recording, or return the
- * job already queued for the recording.
- *
- * The dedupe is per recording, not per transcript: a click on the Plaud
- * transcript while its Custom transcript is being processed returns that
- * job. The route compares the payload's source and says so rather than
- * reporting the other transcript's topics.
- */
-export async function enqueueTopicsJob(input: {
+interface EnqueueTopicsInput {
     /** The actor. On the private view, the recording's owner. */
     userId: string;
     recordingId: string;
@@ -97,8 +94,27 @@ export async function enqueueTopicsJob(input: {
     delayMs?: number;
     /** Put off by the hourly cap; it passes the cap when it starts. */
     rateLimited?: boolean;
-}): Promise<EnqueueJobResult> {
-    const enqueued = await enqueueJob({
+}
+
+/**
+ * Queue topic detection for one transcript of a recording, or return the
+ * job already queued for the recording.
+ *
+ * The dedupe is per recording, not per transcript: a click on the Plaud
+ * transcript while its Custom transcript is being processed returns that
+ * job. The route compares the payload's source and says so rather than
+ * reporting the other transcript's topics.
+ */
+export function enqueueTopicsJob(
+    input: EnqueueTopicsInput & { trigger: "manual" },
+): Promise<EnqueueJobResult>;
+export function enqueueTopicsJob(
+    input: EnqueueTopicsInput,
+): Promise<EnqueueJobResult | null>;
+export async function enqueueTopicsJob(
+    input: EnqueueTopicsInput,
+): Promise<EnqueueJobResult | null> {
+    const request = {
         ...(input.delayMs ? { delayMs: input.delayMs } : {}),
         // A click starts what a rate limit put off, not wait for it; the
         // same transcript's only (the job is per recording).
@@ -123,8 +139,24 @@ export async function enqueueTopicsJob(input: {
             ...(input.view === "org" ? { view: "org" } : {}),
             ...(input.rateLimited ? { rateLimited: true } : {}),
         },
-    });
-    if (enqueued.created) nudge();
+    };
+    const enqueued =
+        input.trigger === "manual"
+            ? await enqueueJob(request)
+            : await pipelineJobTransaction(async (tx) => {
+                  await lockTrimRecording(tx, input.userId, input.recordingId);
+                  if (
+                      !(await mayEnqueueAutomaticStepInTx(
+                          tx,
+                          { itemId: input.recordingId, userId: input.userId },
+                          "topics",
+                          input.view,
+                      ))
+                  )
+                      return null;
+                  return enqueueJob(request, tx);
+              });
+    if (enqueued?.created) nudge();
     return enqueued;
 }
 
@@ -169,8 +201,8 @@ export async function queueAutoTopics(
             userId,
         );
         if (
-            !("topics" in profile.settings.steps) ||
-            !profile.settings.steps.topics.automatic
+            !stepIsAutomatic(profile.settings, "topics") ||
+            profile.manualOnly
         ) {
             return;
         }
@@ -231,7 +263,7 @@ export async function queueAutoTopics(
             );
             return;
         }
-        const { job, created } = await enqueueTopicsJob({
+        const enqueued = await enqueueTopicsJob({
             userId,
             recordingId,
             source,
@@ -248,7 +280,7 @@ export async function queueAutoTopics(
                 : {}),
         });
         // One queued since.
-        if (!created) taken(job);
+        if (enqueued && !enqueued.created) taken(enqueued.job);
     } catch (error) {
         if (strict) throw error;
         console.error(

@@ -174,6 +174,7 @@ export async function executePipelineAction(
                     state: "done",
                     reason: "categorized",
                     profileChoice: "placement",
+                    profileSource: action.source,
                     generation: advance.requestedGeneration,
                     at: new Date().toISOString(),
                 });

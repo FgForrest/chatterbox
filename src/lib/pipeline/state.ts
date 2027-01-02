@@ -91,6 +91,7 @@ export async function updatePhaseInTx(
     if (phase === "categorize")
         record = {
             profileChoice: previous?.profileChoice,
+            profileSource: previous?.profileSource,
             placementProfile: previous?.placementProfile,
             heldProfiles: previous?.heldProfiles,
             ...record,

@@ -50,6 +50,13 @@ function failedResultError(
                 message ?? "The recording is shared with the Organization",
                 409,
             );
+        case "PROFILE_PROVIDER_UNAVAILABLE":
+            return new CompletedTranscriptionFailure(
+                ErrorCode.NO_TRANSCRIPTION_PROVIDER,
+                message ??
+                    "The processing profile or its transcription provider is unavailable",
+                400,
+            );
         default:
             return new CompletedTranscriptionFailure(
                 ErrorCode.TRANSCRIPTION_FAILED,
@@ -89,6 +96,9 @@ export const transcriptionJobHandler: JobHandler<TranscriptionJobPayload> = {
         const result = await transcribeRecording(userId, payload.recordingId, {
             trigger: payload.trigger,
             providerId: payload.providerId,
+            ...(payload.profileRevisionId
+                ? { profileRevisionId: payload.profileRevisionId }
+                : {}),
             model: payload.model,
             attributionSource: payload.attributionSource,
             force: payload.force,

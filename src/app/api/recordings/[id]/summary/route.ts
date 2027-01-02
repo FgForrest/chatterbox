@@ -24,6 +24,7 @@ import { removeRecordingSidecar } from "@/lib/export/document-sidecars";
 import { appErrorFromJobFailure } from "@/lib/jobs/retryable";
 import { watchJob } from "@/lib/jobs/watch";
 import { llmRendering } from "@/lib/learn/llm-input";
+import { effectiveProfilePinSql } from "@/lib/pipeline/effective-profile";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 import { PIPELINE_ADVANCE_JOB_KIND } from "@/lib/pipeline/trigger";
 import { mayUseProfile } from "@/lib/profiles/access";
@@ -138,6 +139,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
     }
     const presetId = body.preset || undefined;
     const profileId = body.profileId || undefined;
+    const rememberedProfile = body.rememberedProfile === true;
     if (presetId && profileId) {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
@@ -189,14 +191,14 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         );
     }
 
-    const selectedProfile = profileId
+    const selected = profileId
         ? await resolveSelectedProfile({
               profileId,
               actorUserId: userId,
               view: access.view,
           })
         : null;
-    if (profileId && !selectedProfile) {
+    if (profileId && !selected && !rememberedProfile) {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
             "The selected profile is unavailable",
@@ -204,7 +206,9 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
             { field: "profileId" },
         );
     }
-    if (selectedProfile && selectedProfile.profile.channel !== access.kind) {
+    const selectedProfile =
+        selected?.profile.channel === access.kind ? selected : null;
+    if (selected && !selectedProfile && !rememberedProfile) {
         throw new AppError(
             ErrorCode.INVALID_INPUT,
             "The selected profile is for the other channel",
@@ -236,6 +240,9 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
         presetId,
         ...(selectedProfile
             ? { profileRevisionId: selectedProfile.revisionId }
+            : {}),
+        ...(selectedProfile && rememberedProfile
+            ? { rememberedProfile: true }
             : {}),
         trigger: "manual",
         view,
@@ -511,19 +518,49 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
                       access.ownerUserId === session.user.id,
               })
             : { hasAgenda: false, agendaCandidateCount: 0 };
-    const [processing] = await db
-        .select({ profileId: itemProcessing.profileId })
-        .from(itemProcessing)
-        .where(
-            and(
-                eq(itemProcessing.itemId, id),
-                eq(itemProcessing.userId, access.ownerUserId),
-                eq(itemProcessing.view, view === "received" ? "private" : view),
-            ),
-        )
-        .limit(1);
-    const itemProfileId =
-        view === "received" ? null : (processing?.profileId ?? null);
+    const pin = effectiveProfilePinSql(itemProcessing);
+    const profileColumns = {
+        profileId: pin.profileId,
+        phases: itemProcessing.phases,
+    };
+    const itemScope = and(
+        eq(itemProcessing.itemId, id),
+        eq(itemProcessing.userId, access.ownerUserId),
+    );
+    const [sharedBinding] =
+        view === "org" && access.shared && access.orgUserId
+            ? await db
+                  .select(profileColumns)
+                  .from(itemProcessing)
+                  .innerJoin(
+                      processingProfiles,
+                      and(
+                          eq(pin.profileId, processingProfiles.id),
+                          eq(processingProfiles.ownerUserId, access.orgUserId),
+                          eq(processingProfiles.scope, "organization"),
+                      ),
+                  )
+                  .where(and(itemScope, eq(itemProcessing.view, "private")))
+                  .limit(1)
+            : [];
+    const [processing] =
+        sharedBinding?.phases?.categorize?.placementProfile ||
+        sharedBinding?.phases?.categorize?.profileChoice === "manual" ||
+        sharedBinding?.phases?.categorize?.profileSource === "folder"
+            ? [sharedBinding]
+            : view === "received"
+              ? []
+              : await db
+                    .select(profileColumns)
+                    .from(itemProcessing)
+                    .where(and(itemScope, eq(itemProcessing.view, view)))
+                    .limit(1);
+    const itemProfileId = processing?.profileId ?? null;
+    const categorize = processing?.phases?.categorize;
+    const itemProfileSource =
+        itemProfileId && categorize?.profileChoice === "manual"
+            ? "manual"
+            : categorize?.profileSource;
 
     // Reported alongside the summary so a page opened while a summary is
     // being generated -- in another tab, by an automatic run, or by a worker
@@ -571,6 +608,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
             availableSources,
             activeJob: source === "riffado" ? activeJob : undefined,
             itemProfileId,
+            itemProfileSource,
             ...agendaPresence,
         });
     }
@@ -645,6 +683,7 @@ export const GET = apiHandler<IdContext>(async (request, context) => {
         availableSources,
         activeJob: source === "riffado" ? activeJob : undefined,
         itemProfileId,
+        itemProfileSource,
         canEditSummary:
             source === "riffado" &&
             view !== "received" &&

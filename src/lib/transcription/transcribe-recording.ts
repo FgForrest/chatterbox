@@ -52,7 +52,11 @@ import {
     type ResolvedStepProvider,
     resolveStepProvider,
 } from "@/lib/profiles/providers";
-import { resolveItemProfile } from "@/lib/profiles/resolve";
+import {
+    AssignedProfileUnavailableError,
+    loadSelectedProfileRevision,
+    resolveItemProfile,
+} from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
 import type { RecordingView } from "@/lib/sharing/access";
@@ -104,6 +108,7 @@ import { emitEvent } from "@/lib/webhooks/emit";
 export type TranscribeErrorCode =
     | "RECORDING_NOT_FOUND"
     | "NO_TRANSCRIPTION_PROVIDER"
+    | "PROFILE_PROVIDER_UNAVAILABLE"
     | "RECORDING_DELETED"
     /** The retention sweep deleted the audio; nothing left to transcribe. */
     | "AUDIO_REAPED"
@@ -396,6 +401,7 @@ export async function storeBrowserTranscription(
 export interface TranscribeOptions {
     /** Use a specific provider (by id, user-scoped) instead of the user's default. */
     providerId?: string;
+    profileRevisionId?: string;
     /** Override the provider's default model for this single call. */
     model?: string;
     /** Override the language for one explicitly requested re-transcription. */
@@ -488,6 +494,11 @@ async function transcribeRecordingInner(
             "The Organization is read-only on this instance",
         );
     }
+    if (orgView && opts.profileRevisionId) {
+        return recordingSharedResult(
+            "The selected profile requires your private recording",
+        );
+    }
     const refusal = await contentWriterRefusalNow({
         recordingId,
         ownerUserId: ctx.ownerUserId,
@@ -566,32 +577,31 @@ async function transcribeRecordingInner(
             };
         }
 
-        const profile = await ((opts.trigger ?? "manual") === "manual"
-            ? resolveManualItemProfile
-            : resolveItemProfile)(
-            recordingId,
-            ctx.view,
-            ctx.ownerUserId,
-            ctx.actorUserId,
-            (opts.trigger ?? "manual") !== "manual" && opts.jobId
-                ? "transcribe"
-                : undefined,
-            (opts.trigger ?? "manual") !== "manual" ? opts.jobId : undefined,
-        );
+        const manual = (opts.trigger ?? "manual") === "manual";
+        const profile = opts.profileRevisionId
+            ? await loadSelectedProfileRevision({
+                  revisionId: opts.profileRevisionId,
+                  actorUserId: ctx.actorUserId,
+                  channel: "audio",
+                  view: "private",
+              })
+            : await (manual ? resolveManualItemProfile : resolveItemProfile)(
+                  recordingId,
+                  ctx.view,
+                  ctx.ownerUserId,
+                  ctx.actorUserId,
+                  !manual && opts.jobId ? "transcribe" : undefined,
+                  !manual ? opts.jobId : undefined,
+              );
         const profileSettings = profile.settings as AudioProfileSettings;
         const transcribeStep = profileSettings.steps.transcribe;
-        const categorized = orgView || profile.assigned === true;
-        const manualBeforeCategorization =
-            (opts.trigger ?? "manual") === "manual" && !categorized;
         let resolved: ResolvedStepProvider;
         try {
             resolved = await resolveStepProvider({
                 step: "transcription",
                 pin: opts.providerId
                     ? { credentialId: opts.providerId, scope: "personal" }
-                    : manualBeforeCategorization
-                      ? null
-                      : transcribeStep.provider,
+                    : transcribeStep.provider,
                 actorUserId: ctx.actorUserId,
             });
         } catch (error) {
@@ -608,7 +618,7 @@ async function transcribeRecordingInner(
             }
             if (
                 !opts.providerId &&
-                (manualBeforeCategorization || !transcribeStep.provider) &&
+                !transcribeStep.provider &&
                 error instanceof AppError &&
                 error.code === ErrorCode.NO_TRANSCRIPTION_PROVIDER
             ) {
@@ -622,6 +632,17 @@ async function transcribeRecordingInner(
                     ...(error.details?.organizationProviderMissing === true
                         ? { organizationProviderMissing: true }
                         : {}),
+                };
+            }
+            if (
+                !opts.providerId &&
+                transcribeStep.provider &&
+                error instanceof AppError
+            ) {
+                return {
+                    success: false,
+                    error: error.message,
+                    errorCode: "PROFILE_PROVIDER_UNAVAILABLE",
                 };
             }
             throw error;
@@ -946,7 +967,15 @@ async function transcribeRecordingInner(
             inputs: {
                 contentId: recording.id,
                 contentRevision: recording.fileMd5,
-                ...(opts.language ? { language: opts.language } : {}),
+                ...(!opts.providerId && !opts.model && transcribeStep.provider
+                    ? {
+                          language: defaultLanguage ?? null,
+                          profileProviderId:
+                              transcribeStep.provider.credentialId,
+                      }
+                    : opts.language
+                      ? { language: opts.language }
+                      : {}),
             },
             allowReaped: (opts.trigger ?? "manual") === "manual",
             actorUserId: ctx.actorUserId,
@@ -1057,7 +1086,14 @@ async function transcribeRecordingInner(
             success: false,
             error:
                 error instanceof Error ? error.message : "Transcription failed",
-            errorCode: "TRANSCRIPTION_FAILED",
+            errorCode:
+                error instanceof AppError &&
+                ((opts.profileRevisionId &&
+                    error.code === ErrorCode.NOT_FOUND) ||
+                    (error.code === ErrorCode.CONFLICT &&
+                        error instanceof AssignedProfileUnavailableError))
+                    ? "PROFILE_PROVIDER_UNAVAILABLE"
+                    : "TRANSCRIPTION_FAILED",
         };
     }
 }

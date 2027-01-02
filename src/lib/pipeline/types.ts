@@ -86,6 +86,7 @@ export interface PhaseRecord {
     };
     problems?: ShareGateProblem[];
     profileChoice?: "manual" | "placement";
+    profileSource?: "folder" | "default";
     placementProfile?: PlacementProfileBinding;
     heldProfiles?: Partial<
         Record<ProfileStepName, { jobId: string; profileRevisionId: string }>
@@ -163,6 +164,7 @@ export interface PipelineFacts {
             profileId: string;
             profileRevisionId: string;
             manualOnly: boolean;
+            source?: PhaseRecord["profileSource"];
         };
     };
     hasEnhancementCredential: boolean;
@@ -262,6 +264,7 @@ export type PipelineAction =
           profileId: string;
           profileRevisionId: string;
           manualOnly: boolean;
+          source?: PhaseRecord["profileSource"];
       }
     | { type: "markPhase"; phase: PhaseName; record: PhaseRecord };
 

@@ -13,6 +13,8 @@ Otevřete položku. Prvním krokem pracovního postupu je vložená karta **Zař
 
 Karta ukazuje popis profilu a větu popisující, co se spustí samo, například přepis, Učení, shrnutí, název a témata. Při volbě **Bez automatického zpracování** uvádí **Nic se nespustí automaticky. Každý krok spustíte sami.** Volbu uložte tlačítkem **Zařadit nahrávku** nebo **Zařadit e-mail**. U zvuku je k dispozici také **Přepsat nyní**, pokud potřebujete přepis ještě před zařazením.
 
+Volba **Přepsat nyní** použije poskytovatele přepisu z profilu přiřazeného k položce. Pokud položka ještě nemá profil, použije profil vybraný na kartě. Před zařazením při volbě **Bez automatického zpracování** nebo pokud na kartě není dostupný žádný profil použije Váš výchozí profil. Profil bez určeného poskytovatele přepisu použije Vašeho obvyklého poskytovatele. Pokud určený poskytovatel není dostupný, přepis se nezdaří. Jazyk přepisu se řídí nastavením Vašeho účtu. Při prvním zařazení Klepna hotový přepis zachová, pokud odpovídá zvuk, revize profilu, určený poskytovatel i jazyk přepisu.
+
 Položku můžete také přetáhnout na složku ve stromu. Položky adresované nebo nahrané přímo do složky toto čekání přeskočí. Patří sem pošta poslaná na adresu složky a relace Nahrávání schůzek nebo nahrávání, u kterých jste vybrali složku.
 
 Po zařazení se v řádku pod názvem zobrazí štítky složek, **Přidat do složky**, zamýšlené složky Organizace a vpravo štítek profilu. Jeho nabídka umožňuje změnit profil nebo zvolit **Bez automatického zpracování**.
@@ -37,7 +39,7 @@ Profil obsahuje také volby pro danou práci: poskytovatele a model, jazyk přep
 
 ![Úprava profilu Nahrávky](images/cs-CZ/profile-editor.png)
 
-V horní části seznamu zvolíte samostatné výchozí profily pro nahrávky a poštu. Každý může sledovat aktuální výchozí profil Organizace, použít konkrétní profil Organizace nebo jeden z Vašich profilů. Osobní profily můžete vytvářet, duplikovat, mazat, archivovat a obnovovat. Smazání nepoužitého profilu jej odstraní natrvalo; pokud na něj odkazuje historie zpracování nebo úloha ve frontě, Klepna jej odebere ze seznamů, ale ponechá jej pod **Archivované**, aby mohla práce skončit a historie zůstala zachována. Ruční shrnutí může použít libovolný dostupný profil pro stejný druh položky. Výběr profilu shrnutí začíná profilem položky, poté Vaším účinným výchozím profilem, a v tomto prohlížeči si pamatuje poslední ruční volbu pro daný profil.
+V horní části seznamu zvolíte samostatné výchozí profily pro nahrávky a poštu. Každý může sledovat aktuální výchozí profil Organizace, použít konkrétní profil Organizace nebo jeden z Vašich profilů. Osobní profily můžete vytvářet, duplikovat, mazat, archivovat a obnovovat. Smazání nepoužitého profilu jej odstraní natrvalo; pokud na něj odkazuje historie zpracování nebo úloha ve frontě, Klepna jej odebere ze seznamů, ale ponechá jej pod **Archivované**, aby mohla práce skončit a historie zůstala zachována. Ruční shrnutí může použít libovolný dostupný profil pro stejný druh položky. Pokud profil položky určila složka nebo jste jej vybrali ručně, nabídka profilu shrnutí jej předvybere. Jiná volba platí pro jedno spuštění. V ostatních případech si nabídka v tomto prohlížeči pamatuje Vaši poslední volbu pro daný profil.
 
 **Profily Organizace** jsou sdílené recepty. Členové je mohou používat na soukromé položky a duplikovat do osobního profilu. Štítek **Vaše výchozí** označuje profil, který právě používáte; **Výchozí profil Organizace** označuje volbu Organizace. Když sledujete výchozí profil Organizace, tento profil má oba štítky. Kurátoři mohou vytvářet a upravovat verze Organizace.
 
@@ -63,11 +65,17 @@ U názvu složky nebo v nabídce **⋯** otevřete **Nastavení složky** a u ř
 
 - **Dědit** použije nejbližšího předka s nastavenou volbou. Pokud ji nemá žádný, Klepna použije Váš výchozí profil pro daný druh položky.
 - Výběrem profilu přiřadíte položkám zařazeným do složky tento recept.
-- **Bez automatického zpracování** přiřadí běžný výchozí profil, ale vypne všechny automatické kroky. Kroky můžete stále spouštět ručně.
+- **Bez automatického zpracování** ponechá kroky k ručnímu spuštění. Použije běžný výchozí profil, případně jediný dostupný profil, pokud žádný výchozí profil nemáte.
 
 Pokud smažete osobní profil zvolený jako výchozí pro složku, složka se vrátí k volbě **Dědit**.
 
-Pokud složky položky navrhují rozdílné výchozí profily, vložená karta **Zařazení** Vás požádá o výběr profilu. Složky Organizace používají profily Organizace.
+Pokud složky položky navrhují rozdílné výchozí profily, vložená karta **Zařazení** Vás požádá o výběr profilu. Pokud máte přístup do omezené složky Organizace, použije se i v ní její vlastní nebo zděděná volba. Dokud je položka zadržena, zůstává ve Vašem soukromém zobrazení. Omezené složky používají profily Organizace. Volba **Bez automatického zpracování** použije výchozí profil Organizace, případně jediný dostupný profil Organizace, a vypne automatické kroky.
+
+Když položku nasdílíte nebo přesunete do složky Organizace, pro další kroky se použije vlastní nebo zděděná volba cílové složky. Pokud cílová složka žádnou volbu nemá, položka si ponechá profil Organizace i nastavení automatického zpracování z předchozí složky. Osobní profil z předchozí složky nahradí profil Organizace. Profil, který jste vybrali ručně, položce zůstane. Ručně zvolený profil Organizace platí i tehdy, když zpracování sdílené položky spustí kurátor.
+
+Změna výchozího profilu složky platí pro další zařazení. Omezení složky ani zrušení omezení nezmění profil, který už složka položce přiřadila. Pokud je položka stále v omezené složce, ke které už nemáte přístup, ponechá si svůj dosavadní profil. Po odebrání posledního zadrženého umístění se profil určí podle zbývajících složek a Vašeho výchozího nastavení.
+
+Při změně přiřazení použijí automatické úlohy ve frontě novou revizi profilu, pokud je nový profil stále spouští automaticky. Volba **Bez automatického zpracování** zruší všechny automatické úlohy ve frontě. Po zrušení Učení ve frontě už shrnutí na tento běh nečeká. Běžící úlohy se dokončí s původní revizí a ručně spuštěné úlohy zůstanou ve frontě.
 
 <span id="the-workflow-indicator" />
 

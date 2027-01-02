@@ -1,7 +1,7 @@
 ---
 title: Remove restricted-folder contributors without unfiling their items and preserve owner exit
 date: 2026-11-11
-updated: 2026-11-11 13:17
+updated: 2027-01-02 14:32
 status: accepted
 kind: fix
 issues: [381]
@@ -9,7 +9,7 @@ prs: [396]
 areas: [src/lib/folders, src/lib/pipeline, src/lib/mail/detail.ts, src/lib/meetings, src/app/api/recordings, src/components/sharing]
 supersedes: [2026-11-10-restricted-organization-folders]
 superseded-by: []
-relates: []
+relates: [2027-01-02-explicit-folder-profiles-survive-placement]
 ---
 
 # Remove restricted-folder contributors without unfiling their items and preserve owner exit
@@ -58,6 +58,8 @@ Shared self-host users may manage an audience while retaining prior contribution
 ## Related work
 
 - [Restricted Organization folders](2026-11-10-restricted-organization-folders.md): supersedes rule 3's contributor-removal refusal and rule 1's concealment of the owner's own placement. Other rules, including owner retention and publication gates, remain in force.
+
+- [Explicit folder profiles](2027-01-02-explicit-folder-profiles-survive-placement.md) describes the processing profile a retained placement keeps after contributor removal.
 
 ## Timeline
 
