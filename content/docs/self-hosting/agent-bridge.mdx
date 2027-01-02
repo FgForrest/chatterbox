@@ -1,0 +1,111 @@
+---
+title: Claude Code and Codex subscriptions
+description: Let summaries, topics, titles and Learn run on a Claude or ChatGPT subscription, or on a model on your own server, through the agent bridge.
+---
+
+The agent bridge is an optional service that answers Chatterbox's AI requests
+with the Claude Code or Codex command-line tools. Summaries, topics, titles and
+Learn then run on a Claude or ChatGPT subscription instead of an API key. It
+cannot transcribe audio.
+
+The bridge itself is a general wrapper that knows nothing about Chatterbox. This
+page covers Chatterbox's side. Signing in, hardening, all settings and
+troubleshooting are in
+[the bridge's README](https://github.com/FgForrest/chatterbox/blob/dev/agent-bridge/README.md).
+
+## Setting it up
+
+The bridge is built from the `agent-bridge/` directory of this repository, so start
+from a checkout of it. `docker-compose.yml` there already has the service, behind the
+`agent-bridge` profile:
+
+```bash
+echo "BRIDGE_TOKEN=$(openssl rand -hex 32)" >> .env
+docker compose --profile agent-bridge up -d --build agent-bridge
+```
+
+Then sign in to Claude, Codex or both, as the README describes, and check the
+result:
+
+```bash
+./agent-bridge/smoke.sh          # with one subscription: smoke.sh claude, or codex
+```
+
+In **Settings → Providers**, add **Claude Code** or **Codex**. The address and
+model are filled in; paste `BRIDGE_TOKEN` as the API key. Keep a provider with an
+API key as a fallback.
+
+If Chatterbox runs from its own directory with only the release files, build the
+image from the checkout and add the service from the README to that compose file.
+
+There is no prebuilt image, because Claude Code's licence does not allow
+republishing it. Rebuild the bridge when release notes say so.
+
+## Several passes at once
+
+The bridge runs one request at a time. A
+[summary with several passes](../user-guide/summaries-and-tasks.md#summary-instructions-and-multi-pass)
+sends them in parallel and then merges them, so with the default they run one
+after another: the result is the same, but it takes several times longer. Set the
+limit to the number of passes:
+
+```bash
+BRIDGE_MAX_CONCURRENCY=3
+```
+
+More does not help. Chatterbox makes one summary at a time, however many are
+waiting. Parallel requests draw on the same usage limit of your subscription
+faster.
+
+The bridge cannot pass on the length limit Chatterbox asks for. If a merged
+summary is cut off, the model's own limit is the reason.
+
+## Learn with tools
+
+Through the bridge, Learn's model can look people and things up in the Almanac
+itself instead of getting it all in its prompt:
+
+```bash
+LEARN_MCP_URL=http://app:3000/api/mcp/learn
+LEARN_BRIDGE_URL=http://agent-bridge:8787/v1
+BRIDGE_TIMEOUT_MS=900000
+```
+
+`LEARN_MCP_URL` is where the bridge finds Chatterbox's read-only tools; the
+bridge gets it as `BRIDGE_MCP_URL`. `LEARN_BRIDGE_URL` must be exactly the address
+of the provider: Chatterbox sends a run's token only to a **Claude Code** or
+**Codex** provider with that address. The token belongs to one Learn run and stops
+working when the run ends. In a compose file of your own, pass
+`BRIDGE_MCP_URL` to the bridge yourself.
+
+## Screenshots
+
+With **The model reads images** on for the provider, summaries send
+[meeting screenshots](../user-guide/transcripts.md#meeting-screenshots) through the
+bridge. Chatterbox first asks the bridge whether it passes pictures on. One built
+from release 2026.46 or older does not, and then gets only the times of the
+screenshots. A **Custom** provider that points at the bridge is not asked.
+
+## A model on your own server
+
+The bridge can also run Learn with a model on your own OpenAI-compatible server,
+such as vLLM, so nothing Learn reads leaves your network:
+
+```bash
+BRIDGE_PRIVATE_MODELS=my-model
+BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
+```
+
+Add a **Codex** provider with the bridge's address and `BRIDGE_TOKEN`, and
+`my-model` as its model. Summaries, titles and topics need no bridge: a **Custom**
+provider that points straight at the server does the same work.
+
+Check the results before you rely on them. In a trial with a 26B
+mixture-of-experts model on real meetings, it made dozens of lookups and still
+found almost none of the name corrections a large hosted model had found.
+
+## Cost
+
+Chatterbox shows the cost the bridge reports: what the same tokens would cost
+through the API, not a share of your subscription. A request the bridge cannot
+price stays without a cost, unless you set prices on the provider.

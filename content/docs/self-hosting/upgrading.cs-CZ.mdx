@@ -194,6 +194,22 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 ./agent-bridge/smoke.sh
 ```
 
+### Obecné názvy v můstku
+
+Vydání novější než 2027.1 přejmenovávají rozhraní můstku pro nástroje. Pokud můstek
+používáte, sestavte ho z tohoto vydání znovu, před aktualizací aplikace, nebo po ní; staré
+názvy fungují dál. Ve vlastním souboru compose přejmenujte u služby `agent-bridge`
+proměnnou `BRIDGE_LEARN_MCP_URL` na `BRIDGE_MCP_URL`, ale až poběží nově sestavený můstek:
+starší nový název nezná. Do té doby to můstek při startu připomíná v logu. Hodnota
+`*_EXTRA_ARGS`, která jmenuje nástroj `mcp__riffado__…`, musí nově uvádět `mcp__tools__…`. Můstek teď instaluje Claude Code 2.1.358 a Codex 0.180.0,
+pokud nepřipnete jiné verze. Nastavení na straně Klepny má
+[vlastní stránku](./agent-bridge.mdx).
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
 ### Návrhy změn Almanachu přes MCP
 
 Vydání novější než 2026.46 mění, pro koho může AI klient připojený přes

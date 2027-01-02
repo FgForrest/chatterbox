@@ -90,7 +90,7 @@ echo "BRIDGE_TOKEN=$(openssl rand -hex 32)" >> .env
 docker compose --profile agent-bridge up -d --build agent-bridge
 ```
 
-Sign the bridge in to Claude or Codex once (see `agent-bridge/README.md` in the repository), then in Chatterbox add a **Claude Code** or **Codex** provider with the bridge token as its API key. The bridge has no prebuilt image and publishes no port. It runs one request at a time by default; raise `BRIDGE_MAX_CONCURRENCY` to the number of passes if you use multi-pass summaries. Keep an API-key provider as a fallback.
+Sign the bridge in to Claude or Codex once, then in Chatterbox add a **Claude Code** or **Codex** provider with the bridge token as its API key. The bridge has no prebuilt image and publishes no port. It runs one request at a time by default; raise `BRIDGE_MAX_CONCURRENCY` to the number of passes if you use multi-pass summaries. Keep an API-key provider as a fallback. [Claude Code and Codex subscriptions](../self-hosting/agent-bridge.mdx) has every step, including a model on your own server.
 
 ## Claude and Claude Code
 

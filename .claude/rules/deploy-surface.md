@@ -61,3 +61,7 @@ they do not add does nothing.
 - Operators build the agent bridge from source (`docker compose --profile agent-bridge up -d --build
   agent-bridge`, see `agent-bridge/README.md`), so a change under `agent-bridge/` reaches nobody
   until they rebuild it: say so in the upgrade section.
+- **`agent-bridge/` is a general wrapper that other applications use too.** Nothing in it, README
+  and comments included, names Chatterbox or describes its features; what Chatterbox does with the
+  bridge belongs in `content/docs/self-hosting/agent-bridge.mdx`. `src/tests/ai/agent-bridge-generic.test.ts`
+  guards it.

@@ -1,12 +1,9 @@
 # agent-bridge: OpenAI-compatible `chat/completions` in front of the
 # Claude Code and Codex CLIs.
-#
-# Same Node pin as the app's `deps` stage (see the root Dockerfile) so
-# there is one Node version to track across the stack.
 FROM node:22.20.0-bookworm-slim
 
-ARG DEFAULT_CLAUDE_CODE_VERSION=2.1.337
-ARG DEFAULT_CODEX_VERSION=0.174.0
+ARG DEFAULT_CLAUDE_CODE_VERSION=2.1.358
+ARG DEFAULT_CODEX_VERSION=0.180.0
 ARG CLAUDE_CODE_VERSION
 ARG CODEX_VERSION
 
@@ -23,7 +20,7 @@ RUN apt-get update \
 # platform binary in its postinstall. That is the trade this image makes
 # explicit: the two CLIs are its entire trusted surface, which is also
 # why `server.mjs` has no npm dependencies of its own.
-# Released Compose files pass `latest` when no version is set.
+# An empty version or `latest` means the default above.
 RUN case "$CLAUDE_CODE_VERSION" in ""|latest) CLAUDE_CODE_VERSION="$DEFAULT_CLAUDE_CODE_VERSION" ;; esac \
     && case "$CODEX_VERSION" in ""|latest) CODEX_VERSION="$DEFAULT_CODEX_VERSION" ;; esac \
     && npm install -g \
@@ -32,10 +29,10 @@ RUN case "$CLAUDE_CODE_VERSION" in ""|latest) CLAUDE_CODE_VERSION="$DEFAULT_CLAU
     && npm cache clean --force
 
 # The CLIs are agents: they will look at whatever directory they are
-# started in. Give them an empty one that is not the app source, so a
-# stray Read/Grep finds nothing rather than the repo. Credentials live in
-# /home/node, which is the volume mount point -- the CLIs refresh their
-# own OAuth tokens in place, so it has to be writable and persistent.
+# started in. Give them an empty one, so a stray Read/Grep finds nothing.
+# Credentials live in /home/node, which is the volume mount point -- the
+# CLIs refresh their own OAuth tokens in place, so it has to be writable
+# and persistent.
 RUN mkdir -p /work /home/node/.claude /home/node/.codex /srv/agent-bridge \
     && chown -R node:node /work /home/node /srv/agent-bridge
 

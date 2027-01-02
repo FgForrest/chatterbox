@@ -3,7 +3,7 @@
  * in which the CLI looks things up in the knowledge base itself with
  * Riffado's read-only tools (`/api/mcp/learn`, this run's token) and
  * answers in the Learn output's JSON Schema. The bridge knows the tools'
- * URL (`BRIDGE_LEARN_MCP_URL`); the request brings only the token and the
+ * URL (`BRIDGE_MCP_URL`); the request brings only the token and the
  * tool names.
  *
  * The transcript is data, as in the fallback: the prompt says so, the

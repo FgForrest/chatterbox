@@ -1,0 +1,121 @@
+---
+title: Předplatná Claude Code a Codex
+description: Shrnutí, témata, názvy i Učení mohou přes můstek pro agenty běžet na předplatném Claude nebo ChatGPT, případně na modelu na vašem serveru.
+---
+
+Můstek pro agenty je volitelná služba, která na požadavky Klepny na AI odpovídá
+pomocí nástrojů Claude Code a Codex pro příkazový řádek. Shrnutí, témata, názvy
+i Učení pak běží na předplatném Claude nebo ChatGPT místo API klíče. Přepisovat
+zvuk neumí.
+
+Samotný můstek je obecný a o Klepně nic neví. Tato stránka popisuje stranu Klepny.
+Přihlášení, zabezpečení, všechna nastavení a řešení potíží najdete v
+[README můstku](https://github.com/FgForrest/chatterbox/blob/dev/agent-bridge/README.md)
+(anglicky).
+
+<span id="setting-it-up" />
+
+## Zprovoznění
+
+Můstek se sestavuje z adresáře `agent-bridge/` tohoto repozitáře, začněte proto
+v jeho naklonované kopii. Tamní `docker-compose.yml` už službu obsahuje, v profilu
+`agent-bridge`:
+
+```bash
+echo "BRIDGE_TOKEN=$(openssl rand -hex 32)" >> .env
+docker compose --profile agent-bridge up -d --build agent-bridge
+```
+
+Potom se podle README přihlaste ke Claude, ke Codexu nebo k oběma a výsledek
+ověřte:
+
+```bash
+./agent-bridge/smoke.sh          # s jedním předplatným: smoke.sh claude, nebo codex
+```
+
+V **Nastavení → Poskytovatelé** přidejte **Claude Code** nebo **Codex**. Adresa
+a model se vyplní samy, jako API klíč vložte `BRIDGE_TOKEN`. Jako zálohu si nechte
+poskytovatele s API klíčem.
+
+Pokud Klepna běží z vlastního adresáře jen se soubory z vydání, sestavte obraz
+z naklonované kopie a službu z README přidejte do jejího souboru compose.
+
+Hotový obraz můstku neexistuje, protože licence Claude Code nedovoluje jeho další
+šíření. Můstek sestavte znovu vždy, když to uvádějí poznámky k vydání.
+
+<span id="several-passes-at-once" />
+
+## Více průchodů najednou
+
+Můstek zpracovává jeden požadavek po druhém.
+[Shrnutí s více průchody](../user-guide/summaries-and-tasks.md#summary-instructions-and-multi-pass)
+je posílá souběžně a pak je sloučí, takže při výchozím nastavení běží jeden po
+druhém: výsledek je stejný, jen trvá několikrát déle. Nastavte limit na počet
+průchodů:
+
+```bash
+BRIDGE_MAX_CONCURRENCY=3
+```
+
+Vyšší hodnota nepomůže. Klepna dělá vždy jen jedno shrnutí, ať jich čeká kolik
+chce. Souběžné požadavky rychleji čerpají stejný limit vašeho předplatného.
+
+Můstek neumí předat omezení délky, o které Klepna žádá. Pokud je sloučené shrnutí
+useknuté, je důvodem limit samotného modelu.
+
+<span id="learn-with-tools" />
+
+## Učení s nástroji
+
+Přes můstek si model Učení může lidi a věci dohledávat v Almanachu sám, místo aby
+je všechny dostal v zadání:
+
+```bash
+LEARN_MCP_URL=http://app:3000/api/mcp/learn
+LEARN_BRIDGE_URL=http://agent-bridge:8787/v1
+BRIDGE_TIMEOUT_MS=900000
+```
+
+`LEARN_MCP_URL` říká, kde můstek najde nástroje Klepny, které jen čtou; můstek ji
+dostane jako `BRIDGE_MCP_URL`. `LEARN_BRIDGE_URL` musí přesně odpovídat adrese
+poskytovatele: Klepna pošle token jen poskytovateli **Claude Code** nebo **Codex**
+s touto adresou. Token patří jednomu běhu Učení a s jeho koncem přestane platit.
+Ve vlastním souboru compose předejte můstku `BRIDGE_MCP_URL` sami.
+
+<span id="screenshots" />
+
+## Snímky obrazovky
+
+Když je u poskytovatele zapnuto **Model čte obrázky**, posílají shrnutí přes můstek
+i [snímky ze schůzky](../user-guide/transcripts.md#meeting-screenshots). Klepna se
+nejdřív můstku zeptá, zda obrázky předává. Můstek sestavený z vydání 2026.46 nebo
+staršího to neumí a dostane jen časy snímků. U poskytovatele **Custom**, který na
+můstek míří, se Klepna neptá.
+
+<span id="a-model-on-your-own-server" />
+
+## Model na vašem serveru
+
+Můstek umí spustit Učení i s modelem na vašem serveru kompatibilním s OpenAI,
+například vLLM, takže nic z toho, co Učení čte, neopustí vaši síť:
+
+```bash
+BRIDGE_PRIVATE_MODELS=my-model
+BRIDGE_PRIVATE_BASE_URL=http://vllm.example.com:8000/v1
+```
+
+Přidejte poskytovatele **Codex** s adresou můstku, `BRIDGE_TOKEN` a modelem
+`my-model`. Shrnutí, názvy a témata můstek nepotřebují: stačí poskytovatel
+**Custom**, který míří přímo na server.
+
+Než se na výsledky spolehnete, zkontrolujte je. Při zkoušce na skutečných schůzkách
+model typu mixture-of-experts o velikosti 26B provedl desítky hledání, a přesto
+nenašel téměř žádnou z oprav jmen, které našel velký hostovaný model.
+
+<span id="cost" />
+
+## Cena
+
+Klepna ukazuje cenu, kterou hlásí můstek: kolik by stejné tokeny stály přes API,
+ne podíl na vašem předplatném. Požadavek, který můstek ocenit neumí, zůstane bez
+ceny, pokud u poskytovatele nenastavíte vlastní ceny.

@@ -155,7 +155,7 @@ The **[user guide](content/docs/user-guide/index.md)** in this repository covers
 - [Inbound mail](content/docs/self-hosting/mail.mdx); for users: [Mail](content/docs/user-guide/mail.md)
 - [External MCP server](content/docs/self-hosting/mcp.mdx) and [Claude and Claude Code](content/docs/self-hosting/claude.mdx); for users: [Chatterbox in Claude](content/docs/user-guide/claude.md)
 - [Google Drive exports, Calendar and Meet](content/docs/self-hosting/google-drive.mdx)
-- [Claude Code and Codex through the agent bridge](agent-bridge/README.md)
+- [Claude Code and Codex through the agent bridge](content/docs/self-hosting/agent-bridge.mdx); the bridge itself: [agent-bridge](agent-bridge/README.md)
 - [Meeting Recorder for Chrome](content/docs/guides/meeting-recorder.mdx), its [extension README and privacy policy](extensions/recorder/README.md)
 - [Meeting recorder for Linux (meetrec)](cmd/meetrec/README.md)
 

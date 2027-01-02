@@ -89,7 +89,7 @@ export async function learnChatClients(input: {
         model,
         payerUserId: resolved.payerUserId,
         // Path 1: the agent bridge's extension (`agent-bridge/README.md`):
-        // the answer's JSON Schema, and the run's token for Riffado's
+        // the answer's JSON Schema, and the run's token for the app's own
         // tools. Unknown fields travel in the body as they are.
         // One attempt: a CLI session with tools spends the run's lookups,
         // and a second one would answer knowing nothing. The job's own
@@ -123,7 +123,9 @@ export async function learnChatClients(input: {
                                         schema,
                                     },
                                 },
-                                ...(mcp ? { riffado_mcp: mcp } : {}),
+                                // A bridge built before `mcp` reads only the
+                                // old name, and ignores a field it does not know.
+                                ...(mcp ? { mcp, riffado_mcp: mcp } : {}),
                             } as Parameters<
                                 typeof openai.chat.completions.create
                             >[0] & { stream?: false },
