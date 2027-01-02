@@ -2732,7 +2732,7 @@
   "Bm9Vzs": "Default uses your default transcription provider, then the Organization default, then its oldest enabled transcription provider.",
   "gMyemh": "AI for text steps",
   "twl3O-": "Default for each role",
-  "qvqOCk": "Sets the same provider pin for Trim proposal, Learn, Title, Topics, and Summary. Default uses your role choice, then your summary choice for following roles, then the Organization role and summary defaults, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
+  "5BaBJi": "Pins the same provider for each available text step (Trim proposal, Learn, Title, Topics, Agenda, and Summary). Default uses your role choice, then your summary choice for following roles, then the Organization role and summary defaults, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
   "W1J-0J": "Summary focus",
   "TEbvK3": "What should the summary focus on?",
   "SidSOE": "A full prompt replaces the summary focus and output format.",

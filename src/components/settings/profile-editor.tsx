@@ -126,6 +126,13 @@ function getCommonStep(
     return settings.steps[name];
 }
 
+function getTextSteps({ steps }: ProfileSettings) {
+    const shared = [steps.learn, steps.title, steps.summary];
+    return "agenda" in steps
+        ? [...shared, steps.trim, steps.topics, steps.agenda]
+        : shared;
+}
+
 function providerValue(pin: ProviderPin | null): string {
     return pin ? `${pin.scope}:${pin.credentialId}` : DEFAULT_PROVIDER_VALUE;
 }
@@ -848,19 +855,10 @@ function BasicEditor({
     const i18n = useExtracted();
     const stepLabels = useStepLabels();
     const settings = profile.settings;
-    const textSteps: CommonStepName[] = [
-        ...(profile.channel === "audio" ? (["trim"] as const) : []),
-        "learn",
-        "title",
-        ...(profile.channel === "audio" ? (["topics"] as const) : []),
-        "summary",
-    ];
-    const pins = textSteps.map(
-        (name) => getCommonStep(settings, name)?.provider,
-    );
-    const firstValue = providerValue(pins[0] ?? null);
-    const sameProvider = pins.every(
-        (pin) => providerValue(pin ?? null) === firstValue,
+    const firstValue = providerValue(settings.steps.learn.provider);
+    const textSteps = getTextSteps(settings);
+    const sameProvider = textSteps.every(
+        (step) => providerValue(step.provider) === firstValue,
     );
     const basicProvider = sameProvider ? parseProviderValue(firstValue) : null;
     const summary = settings.steps.summary;
@@ -917,16 +915,15 @@ function BasicEditor({
                     disabled={readOnly}
                     onChange={(provider) =>
                         updateSettings((next) => {
-                            for (const name of textSteps) {
-                                const step = getCommonStep(next, name);
-                                if (step) step.provider = provider;
+                            for (const step of getTextSteps(next)) {
+                                step.provider = provider;
                             }
                         })
                     }
                 />
                 <p className="text-xs text-muted-foreground">
                     {i18n(
-                        "Sets the same provider pin for Trim proposal, Learn, Title, Topics, and Summary. Default uses your role choice, then your summary choice for following roles, then the Organization role and summary defaults, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
+                        "Pins the same provider for each available text step (Trim proposal, Learn, Title, Topics, Agenda, and Summary). Default uses your role choice, then your summary choice for following roles, then the Organization role and summary defaults, then your first enabled chat provider, then the Organization’s oldest enabled chat provider.",
                     )}
                 </p>
             </div>
