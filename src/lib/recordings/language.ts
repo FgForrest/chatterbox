@@ -4,7 +4,7 @@ import {
     normalizeAiOutputLanguage,
 } from "@/lib/ai/summary-presets";
 
-const TRANSCRIPTION_LANGUAGE_CODES = [
+export const TRANSCRIPTION_LANGUAGE_CODES = [
     "en",
     "es",
     "fr",

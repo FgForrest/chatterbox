@@ -32,12 +32,16 @@ export function resourceMetadataUrl(): string {
 export async function protectedResourceMetadata(): Promise<Response> {
     if (!isMcpEnabled()) return new Response(null, { status: 404 });
     try {
-        const { issuer } = await issuerMetadata();
+        const { issuer, scopesSupported } = await issuerMetadata();
         return Response.json(
             {
                 resource: mcpResourceUrl(),
                 authorization_servers: [issuer],
-                scopes_supported: SUPPORTED_SCOPES,
+                scopes_supported: SUPPORTED_SCOPES.filter(
+                    (scope) =>
+                        scope !== "profiles:manage" ||
+                        scopesSupported?.includes(scope),
+                ),
                 bearer_methods_supported: ["header"],
                 resource_name: productName(defaultLocale),
             },

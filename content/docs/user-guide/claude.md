@@ -25,7 +25,9 @@ Claude can file own and direct tasks in your private subfolders or in Organizati
 
 The same right lets Claude work on agendas as the agenda page would let you: prepare an agenda for a folder or a Calendar event, add, edit, indent, reorder, tick off and remove discussion points, add or remove tasks in the task review and reorder them, write a meeting note on a task, change the title, time, task source or state, and request a draft whose blocks it can add or dismiss. It moves your existing points into the draft only when you ask for it. Drafting uses the same [Agenda provider](settings.md#agenda) as **Draft agenda** in the app. Agenda notes stay with the agenda; to complete a task or change its own note, Claude changes the task itself. Deleting an agenda, sharing it, attaching a recording and writing it into Calendar stay in the app. An agenda that went with its recording is read only.
 
-Everything else is read only. Chatterbox records each lookup (what was looked up and which recordings or records it touched), never what you asked or what Claude answered.
+With `profiles:manage`, Claude can read your processing profiles and the Organization profiles you can use. Ask it to create or edit a personal profile, adjust a prompt, or choose a default for one of your subfolders. Organization changes require a current curator. Claude should show you the exact change and ask before saving it. The provider you choose determines where the step sends content. Manage provider accounts, archive profiles and change your account's default in Chatterbox settings. See [Processing profiles over MCP](../self-hosting/mcp#processing-profiles).
+
+Chatterbox records which tools were called and which records they touched. Your questions and Claude's answers are excluded from that log.
 
 ## Before you connect
 
@@ -70,6 +72,7 @@ Ask the way you would ask a colleague who has read everything:
 - "Summarize what Priya Raman said in the Harbor kickoff."
 - "Who is Marek Dvořák, and what do we know about him?"
 - "Which of my tasks are overdue?"
+- "Show me the summary prompt in my Project notes profile. Draft a version that puts decisions first and show it to me before saving."
 - "Find the mail where Bluefin Logistics confirmed the delivery dates."
 - "Mark the task about Dispatch API access as done and note that it shipped in release X."
 - "Prepare the agenda for tomorrow's weekly sync: open tasks from the last one, and a point about the Harbor usability sessions."
