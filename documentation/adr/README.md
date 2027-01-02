@@ -40,7 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2027-01-02 | [Explicit folder profiles apply while withheld and survive publication](2027-01-02-explicit-folder-profiles-survive-placement.md) | fix | accepted |  |
+| 2027-01-02 | [Explicit folder profiles apply while withheld and survive publication](2027-01-02-explicit-folder-profiles-survive-placement.md) | fix | accepted | [PR #646](https://github.com/FgForrest/chatterbox/pull/646) |
 | 2027-01-02 | [A person's MCP client can edit versioned processing profiles with explicit consent](2027-01-02-processing-profiles-over-mcp.md) | feature | accepted | [PR #645](https://github.com/FgForrest/chatterbox/pull/645) |
 | 2027-01-01 | [An agenda draft also arranges the points people already wrote, and moves them only when the person accepts it](2027-01-01-agenda-draft-arranges-existing-points.md) | feature | accepted | [#527](https://github.com/FgForrest/chatterbox/issues/527) |
 | 2026-12-31 | [An agenda point drafted from a private task stays with the task's owner after the task is deleted, and nobody else starts to see it](2026-12-31-agenda-points-outlive-private-tasks.md) | fix | accepted | [#502](https://github.com/FgForrest/chatterbox/issues/502), [PR #629](https://github.com/FgForrest/chatterbox/pull/629) |

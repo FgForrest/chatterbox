@@ -5,7 +5,7 @@ updated: 2027-01-02 15:18
 status: accepted
 kind: fix
 issues: []
-prs: []
+prs: [646]
 areas: [src/lib/profiles, src/lib/pipeline, src/lib/folders, src/lib/transcription, src/components/pipeline]
 supersedes: [2026-10-19-processing-profiles-and-workflow, 2026-10-22-owner-edits-shared-recording, 2026-11-10-restricted-organization-folders]
 superseded-by: []
