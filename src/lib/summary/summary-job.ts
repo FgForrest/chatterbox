@@ -288,24 +288,22 @@ export async function enqueueSummaryJob(
         }
         let profileRevisionId = input.profileRevisionId;
         if (input.rememberedProfile && executor) {
-            const rows = await executor
+            const [processing] = await executor
                 .select({ phases: itemProcessing.phases })
                 .from(itemProcessing)
                 .where(
                     and(
                         eq(itemProcessing.itemId, input.recordingId),
                         eq(itemProcessing.userId, owner),
-                        input.view === "org"
-                            ? undefined
-                            : eq(itemProcessing.view, "private"),
+                        // The owner's private row holds the assignment in both views.
+                        eq(itemProcessing.view, "private"),
                     ),
-                );
-            if (
-                rows.some(
-                    ({ phases: { categorize } }) =>
-                        categorize?.profileSource === "folder" ||
-                        categorize?.profileChoice === "manual",
                 )
+                .limit(1);
+            const categorize = processing?.phases.categorize;
+            if (
+                categorize?.profileSource === "folder" ||
+                categorize?.profileChoice === "manual"
             )
                 profileRevisionId = undefined;
         }

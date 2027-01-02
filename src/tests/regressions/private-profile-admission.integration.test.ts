@@ -479,6 +479,27 @@ const url = getTestDatabaseUrl();
         });
 
         it.each([
+            "folder",
+            "manual",
+        ] as const)("ignores a curator's remembered profile on a shared item after a %s assignment", async (choice) => {
+            await selectProfile(choice);
+            await enqueueSummaryJob({
+                userId: orgUserId,
+                ownerUserId: OWNER,
+                recordingId: ITEM,
+                profileRevisionId: `${ORIGINAL}-rev`,
+                rememberedProfile: true,
+                trigger: "manual",
+                view: "org",
+            });
+            const [job] = await db()
+                .select()
+                .from(asyncJobs)
+                .where(eq(asyncJobs.kind, "summary"));
+            expect(job?.payload.profileRevisionId).toBeUndefined();
+        });
+
+        it.each([
             ["folder", true, undefined],
             ["manual", true, undefined],
             ["manual", false, `${ORIGINAL}-rev`],

@@ -1084,18 +1084,19 @@ const content = {
         });
 
         it.each([
-            ["cs", true, "done"],
-            ["cs", false, "done"],
-            ["en", true, "outdated"],
-        ] as const)("files an early transcript in %s with phase inputs %s as %s", async (language, phaseInputs, state) => {
+            ["cs", true, "internal-provider", "internal-provider", "done"],
+            ["cs", false, "internal-provider", "internal-provider", "done"],
+            ["en", true, "internal-provider", "internal-provider", "outdated"],
+            ["cs", true, null, undefined, "outdated"],
+            ["cs", true, "internal-provider", undefined, "outdated"],
+        ] as const)("files an early transcript in %s (phase inputs %s, pin %s, transcribed by %s) as %s", async (language, phaseInputs, pinned, transcribedBy, state) => {
             const transcribe = phases().transcribe;
             if (!transcribe) throw new Error("Missing transcribe phase");
             const settings = defaultProfileSettings("audio");
             settings.steps.transcribe.language = "cs";
-            settings.steps.transcribe.provider = {
-                credentialId: "internal-provider",
-                scope: "organization",
-            };
+            settings.steps.transcribe.provider = pinned
+                ? { credentialId: pinned, scope: "organization" }
+                : null;
             await db()
                 .update(processingProfileRevisions)
                 .set({
@@ -1126,7 +1127,9 @@ const content = {
                         contentId: ITEM,
                         contentRevision: "0".repeat(32),
                         language,
-                        profileProviderId: "internal-provider",
+                        ...(transcribedBy
+                            ? { profileProviderId: transcribedBy }
+                            : {}),
                     },
                 })
                 .where(eq(transcriptions.id, TRANSCRIPT));
@@ -1147,7 +1150,7 @@ const content = {
             expect(current?.phases.transcribe?.state).toBe(state);
             expect(
                 (await loadPrivateItemProcessing(OWNER, ITEM))?.processAgain,
-            ).toBe(language !== "cs");
+            ).toBe(state === "outdated");
         });
 
         it.each([
