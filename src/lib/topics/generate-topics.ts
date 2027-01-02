@@ -36,6 +36,7 @@ import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
+import { promptContentLanguage } from "@/lib/recordings/content-language";
 import { recordingOutputLanguage } from "@/lib/recordings/language";
 import { notifyItemChanged } from "@/lib/sharing/notify";
 import { resolveRunContext } from "@/lib/sharing/run-context";
@@ -228,8 +229,11 @@ export async function generateTopicsForTranscript(
                 settings.steps.summary.outputLanguage,
                 recording.confirmedLanguage,
             ) ?? "auto",
-        contentLanguage:
-            recording.confirmedLanguage ?? transcript.detectedLanguage,
+        contentLanguage: promptContentLanguage({
+            confirmed: recording.confirmedLanguage,
+            detected: transcript.detectedLanguage,
+            text: turns.map((turn) => turn.text).join("\n"),
+        }),
         uiLocale: owner?.uiLocale === "cs-CZ" ? "cs-CZ" : "en",
     });
     const templateId = settings.steps.topics.preset;

@@ -44,7 +44,8 @@ const UNKNOWN_LANGUAGE_CODES = new Set([
     "unknown",
 ]);
 
-function normalizedLanguageCode(
+/** A language code in lower case, or null for codes that name no language. */
+export function knownLanguageCode(
     language: string | null | undefined,
 ): string | null {
     if (language === null || language === undefined) return null;
@@ -57,7 +58,7 @@ function normalizedLanguageCode(
 export function promptLocaleForLanguage(
     language: string | null | undefined,
 ): AppLocale | null {
-    const normalized = normalizedLanguageCode(language);
+    const normalized = knownLanguageCode(language);
     if (normalized === null) return null;
     const code = resolveAiOutputLanguage("auto", normalized) ?? normalized;
     if (code === "en" || code.startsWith("en-")) return "en";
@@ -81,7 +82,7 @@ function resolvePromptLocale({
             ? { locale, useLocaleOverride: true }
             : { locale: "en", useLocaleOverride: false };
     }
-    const contentCode = normalizedLanguageCode(contentLanguage);
+    const contentCode = knownLanguageCode(contentLanguage);
     if (contentCode === null) {
         return { locale: uiLocale, useLocaleOverride: true };
     }
