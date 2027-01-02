@@ -14,6 +14,7 @@ import { resolveTitlePrompt } from "@/lib/profiles/prompts";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import type { ProfileSettings } from "@/lib/profiles/settings";
+import { promptContentLanguage } from "@/lib/recordings/content-language";
 import { recordingOutputLanguage } from "@/lib/recordings/language";
 import { readConfirmedLanguage } from "@/lib/recordings/read-language";
 import type { RecordingView } from "@/lib/sharing/view";
@@ -76,7 +77,11 @@ export async function generateTitleFromTranscription(
         ownerUserId,
         recordingId,
     );
-    contentLanguage = confirmedLanguage ?? contentLanguage;
+    contentLanguage = promptContentLanguage({
+        confirmed: confirmedLanguage,
+        detected: contentLanguage,
+        text: transcriptionText,
+    });
     const outputLanguage = recordingOutputLanguage(
         settings.steps.summary.outputLanguage,
         confirmedLanguage,

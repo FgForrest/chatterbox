@@ -42,6 +42,7 @@ import {
 } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import type { AudioProfileSettings } from "@/lib/profiles/settings";
+import { promptContentLanguage } from "@/lib/recordings/content-language";
 import {
     normalizeDetectedLanguage,
     recordingOutputLanguage,
@@ -308,6 +309,11 @@ export async function generateSummaryForRecording(
     }
 
     const input = opts.reading?.input ?? (await modelInput(transcription));
+    const transcriptLanguage = promptContentLanguage({
+        confirmed: recording.confirmedLanguage,
+        detected: transcription.detectedLanguage,
+        text: input.turns?.map((turn) => turn.text).join("\n") ?? input.text,
+    });
     const screenshots = await listSummaryScreenshots(
         recordingId,
         ctx.ownerUserId,
@@ -360,9 +366,7 @@ export async function generateSummaryForRecording(
             ? await loadTasksPromptContext({
                   recording,
                   transcriptionId: transcription.id,
-                  language:
-                      recording.confirmedLanguage ??
-                      transcription.detectedLanguage,
+                  language: transcriptLanguage,
                   orgView,
                   reviewer: await taskViewerById(
                       orgView ? ctx.settingsUserId : ctx.ownerUserId,
@@ -427,9 +431,7 @@ export async function generateSummaryForRecording(
     if (!usedPromptId) throw new Error("Summary prompt resolution failed");
 
     const contentLanguage =
-        recording.confirmedLanguage ??
-        transcription.detectedLanguage ??
-        userSettingsRow?.defaultTranscriptionLanguage;
+        transcriptLanguage ?? userSettingsRow?.defaultTranscriptionLanguage;
     const outputLanguage = profileSettings
         ? recordingOutputLanguage(
               profileSettings.steps.summary.outputLanguage,
@@ -625,8 +627,7 @@ export async function generateSummaryForRecording(
               ownerUserId: ctx.ownerUserId,
               transcriptionId: transcription.id,
               turns: input.turns,
-              language:
-                  recording.confirmedLanguage ?? transcription.detectedLanguage,
+              language: transcriptLanguage,
               orgView,
               reviewer: await taskViewerById(
                   orgView ? ctx.settingsUserId : ctx.ownerUserId,

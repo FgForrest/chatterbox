@@ -328,4 +328,99 @@ describe("auto output language ignores an incorrect provider detection", () => {
         );
         expect(systemPrompts()[0]).not.toContain("Hungarian");
     });
+
+    describe("a transcript whose provider reported no language", () => {
+        const czech =
+            "Dobrý den, pošlu vám ten návrh smlouvy, který jsme si slíbili, a pak se ještě ozvu, jestli to bude v pátek.";
+        const english =
+            "Good morning, I will send you the contract that we have agreed on, and then you can tell us if it is fine.";
+
+        function stageText(
+            text: string,
+            detectedLanguage: string | null,
+            confirmedLanguage: string | null = null,
+        ) {
+            stage("audio", "auto");
+            mocks.rows.set(recordings, [
+                { id: "item", userId: "owner", confirmedLanguage },
+            ]);
+            mocks.rows.set(transcriptions, [
+                {
+                    id: "transcript",
+                    source: "riffado",
+                    revision: 1,
+                    detectedLanguage,
+                    text,
+                },
+            ]);
+            mocks.rows.set(userSettings, [
+                {
+                    aiOutputLanguage: "auto",
+                    defaultTranscriptionLanguage: null,
+                },
+            ]);
+        }
+
+        function userPrompt(): unknown {
+            return mocks.create.mock.calls[0]?.[0].messages.find(
+                (message) => message.role === "user",
+            )?.content;
+        }
+
+        it.each([
+            ["Czech text, English interface", czech, null, null, "en", true],
+            [
+                "English text, Czech interface",
+                english,
+                null,
+                null,
+                "cs-CZ",
+                false,
+            ],
+            ["a code that names no language", czech, "und", null, "en", true],
+            [
+                "the provider's language first",
+                czech,
+                "en",
+                null,
+                "cs-CZ",
+                false,
+            ],
+            ["a confirmed language first", english, "en", "cs", "en", true],
+            ["text too short to tell", "Ahoj.", null, null, "cs-CZ", true],
+        ] as const)("words the summary instructions by %s", async (_, text, detected, confirmed, uiLocale, expectsCzech) => {
+            stageText(text, detected, confirmed);
+            mocks.rows.set(users, [{ uiLocale }]);
+
+            await generateSummaryForRecording("actor", "item");
+
+            expect(userPrompt()).toContain(
+                expectsCzech ? "Doložený úkol" : "A supported task",
+            );
+            // The reading never names the output language.
+            expect(systemPrompts()[0]).toContain(
+                getAiOutputLanguageDirective(confirmed),
+            );
+        });
+
+        it("words the title instructions by the text", async () => {
+            stageText(czech, null);
+            mocks.rows.set(users, [{ uiLocale: "en" }]);
+            mocks.create.mockResolvedValue({
+                choices: [{ message: { content: "Návrh smlouvy" } }],
+            });
+
+            await generateTitleFromTranscription(
+                "actor",
+                "item",
+                czech,
+                "transcript",
+                "owner",
+                "private",
+                null,
+            );
+
+            expect(userPrompt()).toContain("Jste generátor názvů");
+        });
+    });
 });

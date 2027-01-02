@@ -164,13 +164,14 @@ function stage(
     stored?: { topics: unknown; topicsInputFingerprint: string | null },
     confirmedLanguage: string | null = null,
     baseUrl = "",
+    detectedLanguage: string | null = "cs",
 ) {
     const transcript = {
         id: "tr-1",
         revision: 7,
         text: "ciphertext",
         turns,
-        detectedLanguage: "cs",
+        detectedLanguage,
         topics: stored?.topics ?? null,
         topicsInputFingerprint: stored?.topicsInputFingerprint ?? null,
     };
@@ -266,6 +267,29 @@ describe("generateTopicsForTranscript", () => {
         expect(createMock.mock.calls[0]?.[0].messages[0].content).toContain(
             "Write all natural-language output in English",
         );
+    });
+
+    it("words the instructions by the transcript when the provider reported no language", async () => {
+        stage(
+            [
+                {
+                    ...TURNS[0],
+                    text: "Dobrý den, pošlu vám ten návrh smlouvy, který jsme si slíbili, a pak se ještě ozvu, jestli to bude v pátek.",
+                },
+            ],
+            undefined,
+            null,
+            "",
+            null,
+        );
+        selectResults.set(users, [[{ uiLocale: "en" }]]);
+        reply('{"topics":[{"start":"00:18","title":"Návrh smlouvy"}]}');
+
+        await run();
+
+        expect(
+            JSON.stringify(createMock.mock.calls[0]?.[0].messages),
+        ).toContain("Rozdělte tento rozhovor do témat");
     });
 
     it("runs manual topics when automatic topics are off", async () => {
