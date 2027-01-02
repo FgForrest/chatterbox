@@ -41,6 +41,9 @@
                 },
                 {
                     "name": "recordings:organize"
+                },
+                {
+                    "name": "profiles:manage"
                 }
             ]
         }
@@ -272,6 +275,14 @@
                 "include.in.token.scope": "true",
                 "display.on.consent.screen": "true"
             }
+        },
+        {
+            "name": "profiles:manage",
+            "protocol": "openid-connect",
+            "attributes": {
+                "include.in.token.scope": "true",
+                "display.on.consent.screen": "true"
+            }
         }
     ],
     "clients": [
@@ -366,6 +377,7 @@
                 "knowledge:read",
                 "knowledge:curate",
                 "recordings:organize",
+                "profiles:manage",
                 "mail:read",
                 "summaries:read",
                 "tasks:read",

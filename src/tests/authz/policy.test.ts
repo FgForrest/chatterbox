@@ -28,13 +28,16 @@ function actor(...capabilities: string[]): Pick<ActorContext, "capabilities"> {
 }
 
 describe("authorization catalog", () => {
-    it("names three capabilities and eight MCP permissions", () => {
+    it("names three capabilities and nine MCP permissions", () => {
         expect([...CAPABILITIES]).toEqual([
             "use",
             "org.curate",
             "access.manage",
         ]);
-        expect(MCP_PERMISSIONS).toHaveLength(8);
+        expect(MCP_PERMISSIONS).toHaveLength(9);
+        expect([...expandGrants(["profiles:manage"])]).toEqual([
+            "profiles:manage",
+        ]);
         expect(isGrant("tasks:write")).toBe(true);
         expect(isGrant("realm-admin")).toBe(false);
         expect(isCapability("tasks:read")).toBe(false);

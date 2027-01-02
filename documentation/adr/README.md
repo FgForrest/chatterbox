@@ -40,6 +40,7 @@ field, a filename date disagrees with `date:`, a value is not one of the allowed
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2027-01-02 | [A person's MCP client can edit versioned processing profiles with explicit consent](2027-01-02-processing-profiles-over-mcp.md) | feature | accepted | [PR #645](https://github.com/FgForrest/chatterbox/pull/645) |
 | 2027-01-01 | [An agenda draft also arranges the points people already wrote, and moves them only when the person accepts it](2027-01-01-agenda-draft-arranges-existing-points.md) | feature | accepted | [#527](https://github.com/FgForrest/chatterbox/issues/527) |
 | 2026-12-31 | [An agenda point drafted from a private task stays with the task's owner after the task is deleted, and nobody else starts to see it](2026-12-31-agenda-points-outlive-private-tasks.md) | fix | accepted | [#502](https://github.com/FgForrest/chatterbox/issues/502), [PR #629](https://github.com/FgForrest/chatterbox/pull/629) |
 | 2026-12-31 | [Learn's last store pass reads the Almanac again under its locks](2026-12-31-learn-final-pass-reads-again.md) | fix | accepted | [#518](https://github.com/FgForrest/chatterbox/issues/518), [PR #630](https://github.com/FgForrest/chatterbox/pull/630) |

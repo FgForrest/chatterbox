@@ -1,7 +1,7 @@
 ---
 title: An agent may apply a proposed change when it states the person's explicit consent
 date: 2026-12-27
-updated: 2026-12-27 10:45
+updated: 2027-01-02 14:04
 status: superseded
 kind: feature
 issues: []
@@ -9,7 +9,7 @@ prs: [620]
 areas: [src/lib/mcp/tools/deciding.ts, src/lib/mcp/tools/almanac-effects.ts, src/lib/mcp/tools/curation.ts, src/lib/mcp/tools/recording-proposals.ts, src/lib/knowledge/change-consent.ts, src/lib/recordings/change-consent.ts, src/lib/knowledge/change-proposals.ts, src/lib/recordings/change-proposals.ts]
 supersedes: [2026-12-23-almanac-proposals-belong-to-their-curator, 2026-12-26-recordings-ordered-by-an-agent-as-proposals]
 superseded-by: [2026-12-27-agent-proposes-to-share-with-the-organization]
-relates: []
+relates: [2027-01-02-processing-profiles-over-mcp]
 ---
 
 # An agent may apply a proposed change when it states the person's explicit consent
@@ -100,6 +100,7 @@ what the agent is told; the PostgreSQL suites
   and
   [2026-12-26-recordings-ordered-by-an-agent-as-proposals](2026-12-26-recordings-ordered-by-an-agent-as-proposals.md):
   supersedes that only the person, in the app, applies a change. The rest of both holds.
+- Profile and folder tools use the same explicit consent model for direct writes. [Processing profiles over MCP](2027-01-02-processing-profiles-over-mcp.md)
 
 ## Timeline
 

@@ -135,15 +135,13 @@ export function knowledgeContextFor(caller: McpCaller): ReadContext {
     };
 }
 
-/**
- * The task viewer a caller acts as: the user, or the Organization account
- * for a service caller.
- */
-export async function taskViewerFor(caller: McpCaller): Promise<TaskViewer> {
-    if (caller.kind === "service") return taskViewerById(caller.orgUserId);
+/** Resolve a person's current app capabilities for an MCP call. */
+export async function personActorFor(
+    caller: Extract<McpCaller, { kind: "user" }>,
+): Promise<ActorContext> {
     const idpAuthorization = isIdpAuthorization();
     const access = idpAuthorization ? await holderAccess(caller.userId) : null;
-    const actor: ActorContext = {
+    return {
         kind: "user",
         actorId: caller.userId,
         issuer: null,
@@ -157,5 +155,13 @@ export async function taskViewerFor(caller: McpCaller): Promise<TaskViewer> {
         clientPermissions: caller.roles,
         verifiedAt: access?.ok === true ? access.verifiedAt : null,
     };
-    return taskViewer({ id: caller.userId, email: caller.email }, actor);
+}
+
+/** Resolve the task viewer for a person or the Organization's service account. */
+export async function taskViewerFor(caller: McpCaller): Promise<TaskViewer> {
+    if (caller.kind === "service") return taskViewerById(caller.orgUserId);
+    return taskViewer(
+        { id: caller.userId, email: caller.email },
+        await personActorFor(caller),
+    );
 }

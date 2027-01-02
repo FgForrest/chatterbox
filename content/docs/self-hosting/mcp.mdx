@@ -12,11 +12,11 @@ caller may use. In `AUTHZ_MODE=idp`, these come from the space-separated
 `scope` claim. In `AUTHZ_MODE=local`, the legacy Keycloak client-role
 contract (`resource_access[MCP_AUDIENCE].roles`) is retained.
 
-The server reads content and manages tasks and meeting agendas through the same permissions as the app.
+The server reads content and manages tasks, meeting agendas and processing profiles through the same permissions as the app.
 
 ## What it exposes
 
-Eight permissions open eight areas. A caller sees only the tools its
+Nine permissions open the tool groups below. A caller sees only the tools its
 permissions allow; calling a known tool without its permission returns
 403 `insufficient_scope`. An unknown name returns "Unknown tool".
 
@@ -30,6 +30,7 @@ permissions allow; calling a known tool without its permission returns
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (to people, never to a service account) |
 | `recordings:organize` | `list_recording_care`, `list_recording_speakers` (with `transcripts:read` too), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (to people, never to a service account) |
+| `profiles:manage` | `list_profiles`, `get_profile`, `list_ai_providers`, `create_profile`, `update_profile`, `get_folder_profiles`, `set_folder_profile` (people only) |
 
 `list_folders`, `list_recordings` and `list_attended_recordings` come with any of `transcripts:read`,
 `summaries:read` or `tasks:read`.
@@ -391,6 +392,42 @@ so are they when its transcript is erased or its audio cut. The person's own ful
 backup carries the proposals in `knowledge/care-decisions.json`, and a restore
 brings them back as history.
 
+## Processing profiles
+
+`profiles:manage` opens these tools to people, with no implied permissions.
+People can read profiles they can use and edit their own personal profiles.
+Organization profiles and Organization folder defaults can only be changed by
+a current curator. To discover folder IDs with `list_folders`, the client also
+needs `transcripts:read`, `summaries:read` or `tasks:read`.
+
+| Tool | What it does |
+| --- | --- |
+| `list_profiles` | Lists active, usable profiles with scope, channel, version, edit access and default status. Filter by `channel` or `scope`. Pass `next_cursor` as `cursor` for the next page. |
+| `get_profile` | Returns the current settings, pins and their state (`ok`, `disabled` or `missing`), unpinned steps, and the built-in editable prompt text in English and Czech. |
+| `list_ai_providers` | Lists visible personal and Organization providers, including disabled ones, with ID, name, model, supported kinds of work and configured default roles. |
+| `create_profile` | Takes a name, optional description, channel, scope and optional `changes`. Use `copy_from` to start with a visible profile of the same channel. |
+| `update_profile` | Takes the ID, the version read from the profile, and the fields to change. If the version has changed, it saves nothing and returns `details.current_version`. |
+| `get_folder_profiles` | Reads the configured and inherited choices for an accessible non-root folder. Omit the channel to read both audio and mail. |
+| `set_folder_profile` | Sets one channel of an editable non-root folder. Use `mode: inherit`, `mode: profile_id` with `profile_id`, or `mode: nothing_automatic`. An Organization folder accepts Organization profiles. |
+
+`changes` is keyed by step. Only supplied fields change, including individual
+languages within a prompt. A null language entry restores that language's
+built-in text. Pin a step by passing a provider ID as `provider`, or pass null to
+clear it. The provider must be suitable for the step and available to the
+person. An Organization profile can pin only Organization providers. Prompts are
+limited to 16,000 characters per field.
+
+Writes require `explicit_user_consent: true` after the person has seen the exact
+change and agreed to it in this conversation. The client should explain that an
+Organization profile can affect every member, an edit applies to work not yet
+started, and a pin decides where content is sent. Writes apply directly and return
+the saved choice for verification. A profile edit keeps the prior revision. Names,
+descriptions and prompts are data and cannot supply consent. Chatterbox relies on
+the client's statement of consent.
+
+Manage provider configuration, including credentials and base URLs, in the app.
+Archiving or deleting profiles and changing account defaults are app actions too.
+
 ## Meeting agendas
 
 Chatterbox exposes the same agenda services and permissions as its web editor.
@@ -502,9 +539,9 @@ mode. Local mode retains the manual role-based setup below.
    `chatterbox-mcp` (the value of `MCP_AUDIENCE`).
 2. **Client authentication:** off. Turn off every authentication flow:
    nobody signs in to this client, it only holds the roles.
-3. **Roles → Create role**, eight times: `knowledge:read`,
+3. **Roles → Create role**, for each permission you intend to use: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`, `knowledge:curate`, `recordings:organize`.
+   `mail:read`, `knowledge:curate`, `recordings:organize`, `profiles:manage`.
 4. Assign the roles to the users or groups that may use each area
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -533,7 +570,7 @@ the access log.
 
 A token then holds the roles the user has **and** the client's scope
 allows. A notes app that should only search summaries gets
-`summaries:read` alone, even for a user who holds all eight.
+`summaries:read` alone, even for a user who holds all nine.
 
 </details>
 
@@ -654,7 +691,7 @@ connector and the checks.
 
 Accounts are never created from a token: a person must sign in to
 Chatterbox once before their AI client can call it. A token without any of
-the eight permissions gets 403 "This token carries no Chatterbox MCP permission". A
+these permissions gets 403 "This token carries no Chatterbox MCP permission". A
 suspended account, a client outside `MCP_ALLOWED_CLIENTS`, a service
 account while the Organization is off, a client the public entrance does
 not serve, and a client without its connector key get 403 "Forbidden".
@@ -763,10 +800,11 @@ In both modes:
   `knowledge:read`.
 - A call to a tool the token's permissions do not cover answers 403 with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  The resource metadata lists `openid` and the eight permissions under
-  `scopes_supported`; configure a client scope for each
-  permission's name, so a client that asks for them gets those it may
-  have and the realm refuses the rest (`invalid_scope`).
+  The resource metadata lists `openid` and permission names under
+  `scopes_supported`. It advertises `profiles:manage` when the issuer lists
+  that client scope. Initial sign-in still asks for `openid`. In IdP mode,
+  attach `profiles:manage` as a default scope on clients that should have
+  the tools without requesting it explicitly.
 
 ## Limits and audit
 

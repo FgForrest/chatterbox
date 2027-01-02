@@ -37,7 +37,9 @@ export interface McpToolDef {
     title: string;
     description: string;
     annotations: ToolAnnotations;
-    /** The arguments this caller may pass; anything else is dropped. */
+    /** Whether to reject undeclared arguments instead of dropping them. */
+    strictInput?: true;
+    /** The arguments this caller may pass. */
     input: (caller: McpCaller) => z.ZodRawShape;
     /** The structured result; undeclared fields are dropped. */
     output: z.ZodRawShape;
@@ -153,13 +155,18 @@ function issuesOf(error: z.ZodError): { path: string; message: string }[] {
     }));
 }
 
+function toolInputSchema(tool: McpToolDef, caller: McpCaller) {
+    const input = tool.input(caller);
+    return tool.strictInput ? z.strictObject(input) : z.object(input);
+}
+
 function listing(tool: McpToolDef, caller: McpCaller): Tool {
     return {
         name: tool.name,
         title: tool.title,
         description: tool.description,
         annotations: tool.annotations,
-        inputSchema: z.toJSONSchema(z.object(tool.input(caller)), {
+        inputSchema: z.toJSONSchema(toolInputSchema(tool, caller), {
             target: "draft-7",
             io: "input",
         }) as Tool["inputSchema"],
@@ -197,14 +204,19 @@ async function callTool(
         return failure(new McpToolError(INTERNAL_ERROR, "error"));
     };
 
-    const args = z.object(tool.input(caller)).safeParse(rawArgs ?? {});
+    const args = toolInputSchema(tool, caller).safeParse(rawArgs ?? {});
     if (!args.success) {
         await audit("invalid");
         return failure(
             new McpToolError(
                 "Invalid arguments",
                 "invalid",
-                issuesOf(args.error),
+                tool.strictInput
+                    ? args.error.issues.map((issue) => ({
+                          path: issue.path.map(String).join("."),
+                          code: issue.code,
+                      }))
+                    : issuesOf(args.error),
             ),
         );
     }

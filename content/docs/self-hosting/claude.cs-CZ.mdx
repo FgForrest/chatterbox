@@ -43,7 +43,7 @@ Klepna nikdy nevidí heslo. Keycloak nikdy nevidí, na co se Claude ptá.
 ## Než začnete
 
 - [Externí MCP server](./mcp) funguje ve vnitřní síti: `MCP_AUDIENCE` je
-  nastaveno, klient chráněných zdrojů `chatterbox-mcp` má svých osm rolí a lidé mají
+  nastaveno, klient chráněných zdrojů `chatterbox-mcp` má potřebné role a lidé mají
   role, které mít mají.
 - Doporučujeme Keycloak 26.6 nebo novější; testy aplikace Klepna běží proti
   26.6.4. Dokument metadat a koncový bod pro tokeny realmu musí být dostupné z
@@ -80,16 +80,20 @@ V administraci realmu **Clients → Create client**:
    do každého tokenu, který Claude drží.
 6. **Client scopes → `claude-dedicated` → Scope:** vypněte **Full scope
    allowed**, pak **Assign role** a vyberte role `chatterbox-mcp`, které smí
-   Claude nést. Všech osm nechá rozhodovat role každého člověka;
+   Claude nést. Pokud povolíte všech devět, rozhodují role každého člověka;
    `tasks:write` vynechte, pokud Claude nemá úkoly nikdy měnit,
-   `knowledge:curate`, pokud nemá nikdy navrhovat ani provádět změny Almanachu, a
-   `recordings:organize`, pokud nemá procházet vlastní nahrávky lidí
-   a navrhovat ani měnit jejich uspořádání.
+   `knowledge:curate`, pokud nemá navrhovat ani provádět změny Almanachu,
+   `recordings:organize`, pokud nemá uspořádávat nahrávky, a
+   `profiles:manage`, pokud nemá číst ani spravovat profily zpracování.
 7. **Credentials:** zkopírujte **Client secret** pro Ownera v Claude.
 8. Volitelně: **Settings → Login settings → Consent required** zapnuto.
    Realm se pak každého člověka jednou zeptá, zda Claude pustit dovnitř.
    Je to zdvořilost, ne kontrola: Keycloak se už znovu nezeptá a
    neukazuje, který účet Claude přístup dostane.
+
+Krok 6 popisuje `AUTHZ_MODE=local`. V režimu `AUTHZ_MODE=idp` se role
+nepoužívají pro žádné oprávnění: pro každé, které smí Claude nést, připojte
+stejnojmenný klientský rozsah OIDC podle [nastavení Keycloaku](./mcp#keycloak-setup).
 
 <span id="claude-code-for-claude-code" />
 
@@ -318,7 +322,7 @@ odmítnutí: `[mcp] refused (<reason>) a token of client <client>`, a
 | Důvod | Význam | Řešení |
 | --- | --- | --- |
 | `no-account` | Člověk se do aplikace Klepna nikdy nepřihlásil. | Jednou se přihlásí do aplikace Klepna a pak se připojí znovu. |
-| `no-roles` | Token nenese žádnou z osmi rolí. | Dejte člověku roli na `chatterbox-mcp` a klientovi její mapování v rozsahu oprávnění. |
+| `no-roles` | Token nenese žádnou roli MCP. | Dejte člověku roli na `chatterbox-mcp` a klientovi její mapování v rozsahu oprávnění. |
 | `client-not-allowed` | Klient není v `MCP_ALLOWED_CLIENTS`. | Přidejte ho. |
 | `client-not-public` | Veřejným vstupem přišel klient mimo `MCP_PUBLIC_CLIENTS`. | U `claude-code` zvenku očekávané; jinak přidejte zapomenutého osobního klienta. |
 | `connector-key` | `X-API-Key` chybí nebo nesouhlasí. | Zkontrolujte hlavičku požadavku konektoru; konektor přidejte znovu. |
@@ -378,7 +382,7 @@ Token, o který Claude pro tento server požádá, pak nese jako cílového př�
 `invalid_target`. Obnovené tokeny a požadavky bez `resource` (ostatní
 aplikace realmu, servisní účty) si ponechají `chatterbox-mcp`, které
 Klepna dál přijímá. Požadavků bez `resource` se funkce netýká. Známé na
-Keycloaku 26.6.4: člověk bez kterékoliv z osmi rolí dostane při
+Keycloaku 26.6.4: člověk bez jakékoli role MCP dostane při
 připojení chybu serveru Keycloaku místo 403 od aplikace Klepna. Vyzkoušejte to
 nejdřív na testovacím realmu; sada služeb pro testování celého systému na to má doplňkovou konfiguraci (viz
 [Vyzkoušení lokálně](./mcp#trying-it-locally)).
@@ -414,6 +418,9 @@ nejdřív na testovacím realmu; sada služeb pro testování celého systému n
   souhlasil; Klepna to [nemůže ověřit](mcp#deciding-through-the-client). Lidé mohou v Claude zablokovat jednotlivé
   nástroje (**Customize → Connectors →** konektor) a vy můžete
   `tasks:write` vynechat z rozsahu oprávnění klienta `claude`.
+  S oprávněním `profiles:manage` může Claude přímo uložit profil nebo výchozí
+  nastavení složky, když uvede, že s tím člověk výslovně souhlasil. Poskytovatele
+  nastavujete v Klepně.
 - **Tokeny drží Anthropic.** Claude ukládá tokeny každého člověka na
   straně Anthropicu. Platí jen pro Klepna, přístupový token 15 minut, a
   obnovovací token funguje jen s tajemstvím klienta, které drží také

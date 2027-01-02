@@ -6,6 +6,7 @@ vi.mock("@/db", () => ({ db: {} }));
 
 import { MCP_PERMISSIONS } from "@/lib/authz/catalog";
 import type { McpCaller } from "@/lib/mcp/caller";
+import { allowedTools } from "@/lib/mcp/registry";
 import { ALL_TOOLS } from "@/lib/mcp/tools";
 
 const PROPOSAL_TOOLS = new Set([
@@ -16,9 +17,22 @@ const DECIDING_TOOLS = new Set([
     "decide_almanac_changes",
     "decide_recording_changes",
 ]);
+const PROFILE_WRITES = [
+    "create_profile",
+    "update_profile",
+    "set_folder_profile",
+];
+const PROFILE_TOOLS = [
+    "list_profiles",
+    "get_profile",
+    "list_ai_providers",
+    ...PROFILE_WRITES,
+    "get_folder_profiles",
+];
 const WRITE_TOOLS = new Set([
     ...PROPOSAL_TOOLS,
     ...DECIDING_TOOLS,
+    ...PROFILE_WRITES,
     "update_task",
     "create_task",
     "follow_task",
@@ -77,7 +91,8 @@ describe("the MCP tool registry", () => {
             (tool) =>
                 WRITE_TOOLS.has(tool.name) &&
                 !PROPOSAL_TOOLS.has(tool.name) &&
-                !DECIDING_TOOLS.has(tool.name),
+                !DECIDING_TOOLS.has(tool.name) &&
+                !PROFILE_WRITES.includes(tool.name),
         ).map((tool) => [tool.name, tool] as const),
     )("%s writes only with tasks:write", (name, tool) => {
         expect(tool.anyOf).toEqual(["tasks:write"]);
@@ -149,6 +164,73 @@ describe("the MCP tool registry", () => {
                 }),
             ).toBe(false);
         }
+    });
+
+    it("keeps all processing profile tools behind the person-only profile permission", () => {
+        const profileTools = ALL_TOOLS.filter(({ name }) =>
+            PROFILE_TOOLS.includes(name),
+        );
+        expect(profileTools.map(({ name }) => name).sort()).toEqual(
+            [...PROFILE_TOOLS].sort(),
+        );
+        expect(
+            allowedTools(profileTools, {
+                ...everything,
+                roles: new Set(["recordings:organize"]),
+            }),
+        ).toEqual([]);
+        expect(
+            allowedTools(profileTools, {
+                kind: "service",
+                subject: "bot",
+                clientId: "bot",
+                roles: everything.roles,
+                orgUserId: "org",
+            }),
+        ).toEqual([]);
+        for (const tool of profileTools) {
+            expect(tool.anyOf).toEqual(["profiles:manage"]);
+            expect(tool.available?.(everything)).toBe(true);
+            expect(tool.annotations.destructiveHint).toBe(
+                ["update_profile", "set_folder_profile"].includes(tool.name),
+            );
+            if (PROFILE_WRITES.includes(tool.name)) {
+                const consent = tool.input(everything).explicit_user_consent;
+                if (!consent) throw new Error("Missing consent schema");
+                expect(z.safeParse(consent, undefined).success).toBe(false);
+                expect(z.safeParse(consent, false).success).toBe(false);
+                expect(z.safeParse(consent, true).success).toBe(true);
+            }
+        }
+    });
+
+    it("strictly validates nested profile patches and caps prompt sizes", () => {
+        const tool = ALL_TOOLS.find(({ name }) => name === "update_profile");
+        if (!tool) throw new Error("Missing update_profile");
+        const changes = tool.input(everything).changes;
+        if (!changes) throw new Error("Missing changes schema");
+        for (const value of [
+            { typo: {} },
+            { tasks: { provider: "provider-id" } },
+            { summary: { provider: { id: "provider-id", apiKey: "key" } } },
+            { summary: { multiPass: { token: "secret" } } },
+            { title: { prompt: { de: "Titel" } } },
+            { title: { fullPrompt: "p".repeat(17_000) } },
+        ]) {
+            expect(z.safeParse(changes, value).success).toBe(false);
+        }
+        expect(
+            z.safeParse(changes, {
+                title: { prompt: { en: "Title" } },
+                summary: { multiPass: { rounds: 2 }, provider: null },
+            }),
+        ).toMatchObject({
+            success: true,
+            data: {
+                title: { prompt: { en: "Title" } },
+                summary: { multiPass: { rounds: 2 }, provider: null },
+            },
+        });
     });
 
     it("offers an optional replacement note under the existing task write role", () => {

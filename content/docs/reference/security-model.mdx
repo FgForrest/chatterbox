@@ -154,7 +154,7 @@ the tokens, Chatterbox only checks them.
 - **Who.** A `sub` linked to a Chatterbox account through single sign-on is
   that user; a service account (`client_id` claim) acts as the
   Organization account. Accounts are never created from a token.
-- **What.** The eight client roles open areas using the app's access rules
+- **What.** Nine MCP permissions open areas using the app's access rules
   (`knowledge:curate` proposes changes to the person's own Almanac, or as
   a curator to the Organization's;
   `recordings:organize` shows titles, dates and folders of the person's own
@@ -179,6 +179,13 @@ the tokens, Chatterbox only checks them.
   there at once. Its owner can take it out again. To rule it out,
   withhold the two permissions from the client, or block `decide_almanac_changes`
   and `decide_recording_changes` in it.
+- **Processing profiles.** `profiles:manage` grants a person's client access
+  to usable profiles and visible provider labels. Writes stay within the
+  person's app permissions. Organization changes require current curation.
+  A write applies directly after the client attests to the person's explicit
+  consent. Profile updates keep the previous revision. Provider keys, tokens and
+  base URLs stay in app settings. A base URL determines where content is sent
+  and can itself contain credentials. See [Processing profiles](../self-hosting/mcp#processing-profiles).
 - **Where from.** `MCP_ALLOWED_CLIENTS` lists the clients (`azp`) that
   may call. Requests through the public entrance, marked by the reverse
   proxy with `MCP_PUBLIC_INGRESS_HEADER`, are served only for
@@ -237,8 +244,8 @@ pretending we cover them:
   realm administrators can sign in as anyone.
 - **Prompt injection.** Transcripts are what people said, and an AI
   client acting on its own may follow text in them. Chatterbox labels tool
-  results as data and lets a client change only a task's status or
-  assignee (`tasks:write`).
+  results as data. Each write requires its client permission and the
+  corresponding app access for the person.
 
 ## Compliance claims
 
