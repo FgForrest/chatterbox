@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
+import { nanoid } from "nanoid";
 import {
     afterAll,
     beforeAll,
@@ -100,7 +101,7 @@ import {
     searchAssignedMergeCandidates,
     searchMergeCandidates,
 } from "@/lib/tasks/proposals";
-import { TASK_CANDIDATE_LIMIT } from "@/lib/tasks/ranking";
+import { TASK_CANDIDATE_LIMIT, taskContentChunks } from "@/lib/tasks/ranking";
 import { mergeTaskIntoTask } from "@/lib/tasks/tasks";
 
 const testDatabaseUrl = getTestDatabaseUrl();
@@ -972,7 +973,7 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
         const key = {
             itemId: TARGET,
             userId: OWNER,
-            sourceId: "shared-content",
+            sourceId: nanoid(),
             revision: 1,
         };
         await db()
@@ -1532,7 +1533,7 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             .insert(recordingFolderAssignments)
             .values({ itemId, userId: OWNER, folderId: "private-a" });
         const transcript = {
-            id: "summary-transcript",
+            id: nanoid(),
             recordingId: itemId,
             userId: OWNER,
             provider: "test",
@@ -1623,6 +1624,50 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
             "related",
             "literal",
         ]);
+
+        const longText = `Inspect the mooring rope ${"slowly ".repeat(1_000)}`;
+        await db()
+            .update(transcriptions)
+            .set({
+                revision: 4,
+                text: encryptText(longText),
+                turns: encryptJsonField([
+                    {
+                        speaker: "Speaker 1",
+                        startMs: 0,
+                        endMs: 1_000,
+                        text: longText,
+                    },
+                ]),
+            })
+            .where(eq(transcriptions.id, transcript.id));
+        const chunks = taskContentChunks(longText);
+        expect(chunks.length).toBeGreaterThan(1);
+        const store = (indexes: number[]) =>
+            persistContentVectors(
+                {
+                    itemId,
+                    userId: OWNER,
+                    sourceId: transcript.id,
+                    revision: 4,
+                },
+                "candidate-model#r1",
+                chunks,
+                new Map(indexes.map((index) => [index, Float32Array.of(1, 0)])),
+            );
+        await store([0]);
+        const incomplete = await searchMergeCandidates(reviewer, itemId, query);
+        expect(incomplete.candidates.map(({ id }) => id)).toEqual([
+            "literal",
+            "related",
+        ]);
+        await store([...chunks.keys()]);
+        const complete = await searchMergeCandidates(reviewer, itemId, query);
+        expect(complete.candidates.map(({ id }) => id)).toEqual([
+            "related",
+            "literal",
+        ]);
+
         await db().delete(taskVectors).where(eq(taskVectors.taskId, "literal"));
         const partial = await searchMergeCandidates(reviewer, itemId, query);
         expect(partial.candidates.map(({ id }) => id)).toEqual([
@@ -1632,7 +1677,7 @@ describeWithDatabase("task candidates in an item's folder scope", () => {
 
         await db()
             .update(transcriptions)
-            .set({ revision: 4 })
+            .set({ revision: 5 })
             .where(eq(transcriptions.id, transcript.id));
         const revised = await searchMergeCandidates(reviewer, itemId, query);
         expect(revised.candidates.map(({ id }) => id)).toEqual([

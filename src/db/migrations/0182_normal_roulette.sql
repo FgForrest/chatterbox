@@ -1,0 +1,1 @@
+ALTER TABLE "task_content_vectors" ALTER COLUMN "content_source_id" SET DATA TYPE text;

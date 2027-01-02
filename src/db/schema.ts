@@ -3487,7 +3487,7 @@ export const taskContentVectors = pgTable(
         itemId: text("item_id")
             .notNull()
             .references(() => chatterItems.id, { onDelete: "cascade" }),
-        contentSourceId: varchar("content_source_id", { length: 20 }).notNull(),
+        contentSourceId: text("content_source_id").notNull(),
         contentRevision: integer("content_revision").notNull(),
         vectorGeneration: varchar("vector_generation", {
             length: 160,

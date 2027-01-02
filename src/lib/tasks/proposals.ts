@@ -1475,7 +1475,10 @@ async function searchOpenMergeTargets(
         ) ?? []),
         ...[...(speakers?.values() ?? [])].map(({ personId }) => personId),
     ];
-    const itemVectors = [...contentVectors.values()];
+    const itemVectors =
+        contentVectors.size === taskContentChunks(rankingText).length
+            ? [...contentVectors.values()]
+            : [];
     const rankedTiers = await Promise.all(
         tiers.map(async (tier, index) => {
             const vectors =
