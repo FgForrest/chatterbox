@@ -1,7 +1,7 @@
 ---
 title: Claude Code and Codex subscriptions serve summaries through a locked-down, locally built sidecar
 date: 2026-09-28
-updated: 2026-12-30 22:45
+updated: 2027-01-02 12:13
 status: accepted
 kind: infrastructure
 issues: []
@@ -122,8 +122,13 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
   `--disable` is used rather than `-c features.<name>=false` because it rejects an unknown feature
   name, while the `-c` form accepts one and does nothing.
 - **Learn's narrow exception:** a Learn request may enable exactly the app's read-only knowledge
-  tools over MCP; the URL comes only from the bridge's own `BRIDGE_LEARN_MCP_URL`, and the token
+  tools over MCP; the URL comes only from the bridge's own `BRIDGE_MCP_URL`, and the token
   lives in the child's environment only, redacted from errors and never logged.
+- **The bridge names no application.** Other applications use copies of `agent-bridge/`, so its code
+  and README stay general (`src/tests/ai/agent-bridge-generic.test.ts`) and Chatterbox's side is in
+  `content/docs/self-hosting/agent-bridge.mdx`. The earlier names `riffado_mcp` and
+  `BRIDGE_LEARN_MCP_URL` are still accepted; the app sends both field names, because an older bridge
+  ignores a field it does not know and would answer without tools.
 - **Pin a cheap model.** A bare `claude` or `codex` id lets the CLI pick, and Codex then resolves to
   the plan's most capable model, which spends the rolling quota on every recording. The presets pin
   a fast model instead.
@@ -197,6 +202,7 @@ its own isolation, or the licence of the Claude CLI allowing redistribution.
 - **2026-10-18**: follow-ups: every `gpt-` id routes to Codex (PR #151); CLI errors reported with a
   fitting status (PR #158).
 - **2026-10-22**: follow-up: newest Codex model priced (PR #231).
+- **2027-01-02**: follow-up: the bridge became a general wrapper with neutral names.
 - **2026-10-22**: reconstructed from session history, memories and PR descriptions.
 - **2026-12-30**: follow-up: pictures in a request reach the model, with the lockdown flags unchanged (PR #627).
 - **2027-01-01**: follow-ups: the request's system messages replace the CLIs' own coding prompts

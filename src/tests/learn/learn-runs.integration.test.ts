@@ -1438,7 +1438,8 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                 const body = createCompletion.mock.calls[0]?.[0] as {
                     model: string;
                     response_format: { type: string };
-                    riffado_mcp: { token: string; tools: string[] };
+                    mcp: { token: string; tools: string[] };
+                    riffado_mcp: unknown;
                 };
                 expect(body.model).toBe("claude-opus-5-5");
                 expect(
@@ -1447,14 +1448,16 @@ describeWithDatabase("Learn runs (PostgreSQL)", () => {
                         .sort(),
                 ).toEqual(preset);
                 expect(body.response_format.type).toBe("json_schema");
-                expect(body.riffado_mcp.tools).toEqual([
+                expect(body.mcp.tools).toEqual([
                     "find_entities",
                     "get_entity",
                     "find_facts",
                 ]);
-                expect(body.riffado_mcp.token).toMatch(
+                expect(body.mcp.token).toMatch(
                     new RegExp(`^lr1\\.${runId}\\.`),
                 );
+                // For a bridge that does not know `mcp` yet.
+                expect(body.riffado_mcp).toEqual(body.mcp);
             } finally {
                 (mockEnv as Record<string, unknown>).LEARN_MCP_URL = undefined;
                 (mockEnv as Record<string, unknown>).LEARN_BRIDGE_URL =

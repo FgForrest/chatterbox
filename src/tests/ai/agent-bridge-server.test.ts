@@ -120,9 +120,9 @@ process.stdin.on("end", () => {
     } else if (prompt.includes("ENVIRONMENT_CASE")) {
         const env = process.env;
         const isolated = env.BRIDGE_TOKEN === undefined &&
-            env.BRIDGE_LEARN_MCP_URL === undefined &&
+            env.BRIDGE_MCP_URL === undefined &&
             env.DATABASE_URL === undefined &&
-            env.RIFFADO_MCP_TOKEN === undefined &&
+            env.BRIDGE_MCP_TOKEN === undefined &&
             env.HOME === "/example/bridge-home" &&
             env.CODEX_HOME === "/example/bridge-home/.codex" &&
             env.CLAUDE_CONFIG_DIR === "/example/bridge-home/.claude" &&
@@ -142,7 +142,7 @@ process.stdin.on("end", () => {
                 status: 400,
                 error: {
                     type: "invalid_request_error",
-                    message: "The 'gpt-6.1-sol' model is not supported. Token " + process.env.RIFFADO_MCP_TOKEN,
+                    message: "The 'gpt-6.1-sol' model is not supported. Token " + process.env.BRIDGE_MCP_TOKEN,
                 },
             }),
         }));
@@ -165,7 +165,7 @@ process.stdin.on("end", () => {
             env: {
                 ...process.env,
                 BRIDGE_TOKEN: TOKEN,
-                BRIDGE_LEARN_MCP_URL: "http://app.test/api/mcp/learn",
+                BRIDGE_MCP_URL: "http://app.test/mcp",
                 BRIDGE_WORKDIR: directory,
                 CLAUDE_BIN: fakeCodex,
                 CODEX_BIN: fakeCodex,
@@ -176,7 +176,7 @@ process.stdin.on("end", () => {
                 ANTHROPIC_API_KEY: "example-anthropic-key",
                 OPENAI_API_KEY: "example-openai-key",
                 DATABASE_URL: "postgres://example.com/db",
-                RIFFADO_MCP_TOKEN: "example-stale-run-token",
+                BRIDGE_MCP_TOKEN: "example-stale-run-token",
                 PORT: String(port),
                 TMPDIR: temp,
             },
@@ -203,6 +203,56 @@ process.stdin.on("end", () => {
         if (directory) await rm(directory, { recursive: true, force: true });
     });
 
+    it("still reads the MCP URL's old variable name, and says so", async () => {
+        const port = await unusedPort();
+        const { BRIDGE_MCP_URL: _, ...env } = process.env;
+        const old = spawn(
+            process.execPath,
+            [resolve("agent-bridge/server.mjs")],
+            {
+                env: {
+                    ...env,
+                    BRIDGE_TOKEN: TOKEN,
+                    BRIDGE_LEARN_MCP_URL: "http://app.test/mcp",
+                    BRIDGE_WORKDIR: directory,
+                    CODEX_BIN: join(directory, "no-such-cli"),
+                    PORT: String(port),
+                    TMPDIR: temp,
+                },
+                stdio: ["pipe", "pipe", "pipe"],
+            },
+        );
+        try {
+            let out = "";
+            let warnings = "";
+            old.stdout.on("data", (chunk) => {
+                out += chunk;
+            });
+            old.stderr.on("data", (chunk) => {
+                warnings += chunk;
+            });
+            await waitForOutput(() => out, "listening on");
+            expect(warnings).toContain("Rename it to BRIDGE_MCP_URL");
+
+            const response = await fetch(
+                `http://127.0.0.1:${port}/v1/chat/completions`,
+                {
+                    method: "POST",
+                    headers: { Authorization: `Bearer ${TOKEN}` },
+                    body: JSON.stringify({
+                        model: "gpt-6.1-sol",
+                        messages: [{ role: "user", content: "Hello" }],
+                        mcp: { token: RUN_TOKEN, tools: ["find_entities"] },
+                    }),
+                },
+            );
+            // Past the 400 for a missing URL: only the absent CLI stops it.
+            expect(response.status).toBe(502);
+        } finally {
+            old.kill("SIGKILL");
+        }
+    });
+
     it("returns and logs Codex's own redacted invalid-request error", async () => {
         const prompt = "Transcript: private board meeting";
         const response = await fetch(`${baseUrl}/v1/chat/completions`, {
@@ -214,7 +264,7 @@ process.stdin.on("end", () => {
             body: JSON.stringify({
                 model: "gpt-6.1-sol",
                 messages: [{ role: "user", content: prompt }],
-                riffado_mcp: {
+                mcp: {
                     token: RUN_TOKEN,
                     tools: ["find_entities"],
                 },

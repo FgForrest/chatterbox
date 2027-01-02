@@ -52,6 +52,8 @@ Připomínky patří k položce a použijí se při každém dalším shrnutí, 
 
 Vlastník v zápatí vidí **Podle připomínek · 1** (počet použitých připomínek) a kliknutím znovu otevře dialog. Čtenáři vidí výsledný sdílený text, případný štítek **Upraveno ručně** s autorem a časem a **Opraveno podle připomínek**, bez soukromého textu připomínek a ovládání oprav. Běh jiného uživatele odstraní štítek připomínek u daného výsledku, ale uložené připomínky vlastníka zachová pro jeho příští běh.
 
+<span id="summary-instructions-and-multi-pass" />
+
 ### Instrukce shrnutí a Vícenásobné shrnování
 
 Klepna obsahuje instrukce shrnutí, například **Obecné shrnutí**, **Poznámky ze schůzky**, **Klíčové body** a **Úkoly**. Nyní jsou součástí profilů zpracování, nikoli výběru u shrnutí. V profilu můžete změnit zaměření, instrukce, jazyk nebo formát výstupu.

@@ -215,7 +215,9 @@ services:
       BRIDGE_MAX_CONCURRENCY: ${BRIDGE_MAX_CONCURRENCY:-1}
       # Learn with tools can take several minutes on a long recording.
       BRIDGE_TIMEOUT_MS: ${BRIDGE_TIMEOUT_MS:-900000}
-      # Learn's read-only knowledge tools on the app (see agent-bridge/README.md).
+      # Learn's read-only knowledge tools on the app. The second name is for
+      # a bridge image built before the first existed.
+      BRIDGE_MCP_URL: ${LEARN_MCP_URL:-}
       BRIDGE_LEARN_MCP_URL: ${LEARN_MCP_URL:-}
       CLAUDE_EXTRA_ARGS: ${CLAUDE_EXTRA_ARGS:-}
       CODEX_EXTRA_ARGS: ${CODEX_EXTRA_ARGS:-}

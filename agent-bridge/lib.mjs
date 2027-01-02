@@ -2,8 +2,8 @@
  * Pure request/response logic for the agent-bridge sidecar.
  *
  * Split from `server.mjs` so it can be imported and tested without
- * binding a port, spawning a CLI, or needing a subscription -- see
- * `src/tests/ai/agent-bridge.test.ts`. Nothing here touches I/O.
+ * binding a port, spawning a CLI, or needing a subscription. Nothing here
+ * touches I/O.
  */
 
 import { randomUUID } from "node:crypto";
@@ -242,9 +242,8 @@ export function contentToText(content, placePicture = () => "") {
  * System content is prepended as plain text. What the CLIs run on is split
  * first (`splitSystem`); this whole form is what error text is cleaned of.
  *
- * Riffado only ever sends one system + one user message, which is why
- * that case emits the user text verbatim -- adding a "user:" label would
- * put a token in front of the transcript that the prompt never asked for.
+ * A lone user message is emitted verbatim: a "user:" label would put a
+ * token in front of the text that the prompt never asked for.
  *
  * A picture leaves the text `placePicture` returns, by default Codex's own
  * label for the attached file.
@@ -299,15 +298,11 @@ function isJson(value) {
  * Pull a JSON payload out of an agent's reply.
  *
  * Both CLIs front a coding agent, not a completions endpoint, so a reply
- * sometimes arrives wrapped in prose ("Here's the summary:") or a fenced
- * block. Riffado strips fences only at the very start and end of the
- * string (`generate-summary.ts`), so a leading sentence defeats it and
- * the entire reply -- preamble included -- gets stored as the summary
- * with empty keyPoints and actionItems.
+ * sometimes arrives wrapped in prose ("Here's the result:") or a fenced
+ * block, which a caller that parses the whole reply as JSON cannot read.
  *
  * Strictly a narrowing step. Anything not recognisably JSON comes back
- * untouched, which is what keeps plain-text callers working:
- * `generateTitleFromTranscription` wants a bare title, not JSON.
+ * untouched, which is what keeps callers that want plain text working.
  */
 export function extractJson(text) {
     if (typeof text !== "string") return text;
@@ -335,12 +330,11 @@ export function extractJson(text) {
  * Claude Code flags that leave the agent with text in and text out, and
  * nothing on disk afterwards.
  *
- * The prompt is a user's transcript, so it is untrusted: a sentence
- * spoken in a meeting or in an uploaded recording can be an instruction.
- * With tools available, that instruction could have the agent read the
- * credentials volume and write what it found into the summary, which the
- * requesting user then reads. The bridge turns a prompt into text and
- * needs no tool for it.
+ * The prompt may quote text from anyone, so it is untrusted: a sentence in
+ * it can be an instruction. With tools available, that instruction could
+ * have the agent read the credentials volume and write what it found into
+ * the reply, which the requesting user then reads. The bridge turns a
+ * prompt into text and needs no tool for it.
  *
  * Verified against Claude Code 2.1.270 and 2.1.281 -- see the README.
  */
@@ -348,23 +342,23 @@ const CLAUDE_LOCKDOWN_ARGS = [
     // `--tools` covers built-in tools only: an MCP server in the volume's
     // user config was still offered to the model with it set. With no
     // `--mcp-config` next to it, this loads no MCP server at all; with
-    // one, only that one (Learn's).
+    // one, only that one (the request's `mcp`).
     "--strict-mcp-config",
     // No user, project or local settings file: a user `advisorModel`
     // keeps a server-side advisor that forwards the whole conversation to
     // another model, and neither `--disallowedTools` nor `--settings`
-    // removes it (Spike 0.1). OAuth still works without them.
+    // removes it. OAuth still works without them.
     "--setting-sources",
     "",
-    // Otherwise every request leaves its full transcript under
-    // `projects/`, in the credentials volume, outside Riffado's
-    // retention settings.
+    // Otherwise every request leaves its full prompt under `projects/`,
+    // in the credentials volume, out of reach of the calling
+    // application's retention rules.
     "--no-session-persistence",
     // Auto-memory keeps a MEMORY.md per working directory and loads it
     // into every session. Every request runs in the same /work, so that
-    // file would carry one user's transcript into another user's
-    // completion. claude.ai connectors are the subscription account's
-    // own MCP servers (Drive, Gmail, ...), fetched from the account
+    // file would carry one user's text into another user's completion.
+    // claude.ai connectors are the subscription account's own MCP
+    // servers (Drive, Gmail, ...), fetched from the account
     // rather than a config file; this is the setting documented to keep
     // them from loading.
     "--settings",
@@ -385,7 +379,7 @@ const CLAUDE_LOCKDOWN_ARGS = [
  */
 const CODEX_LOCKDOWN_ARGS = [
     // No rollout under `sessions/`, no thread history. Without it every
-    // request leaves its transcript in the credentials volume.
+    // request leaves its prompt in the credentials volume.
     "--ephemeral",
     // Skip `$CODEX_HOME/config.toml`, so nothing in the volume can add an
     // MCP server or turn a feature below back on. Auth still comes from
@@ -406,7 +400,7 @@ const CODEX_LOCKDOWN_ARGS = [
     "--disable",
     "plugins",
     // Sub-agents, browser and desktop control, image generation: nothing
-    // a summary needs, and each one reaches further than the prompt.
+    // a text reply needs, and each one reaches further than the prompt.
     "--disable",
     "multi_agent",
     "--disable",
@@ -432,8 +426,8 @@ const CODEX_LOCKDOWN_ARGS = [
 /**
  * Leaves out what Codex adds to every request about its sandbox, working
  * directory, collaboration modes and skills: none of it applies to a prompt
- * that only asks for text. The bundled skills go altogether: a transcript
- * that says `$openai-docs` would pull that skill's instructions in.
+ * that only asks for text. The bundled skills go altogether: a text that
+ * says `$openai-docs` would pull that skill's instructions in.
  */
 const CODEX_LEAN_ARGS = [
     "include_permissions_instructions",
@@ -443,8 +437,8 @@ const CODEX_LEAN_ARGS = [
     "skills.bundled.enabled",
 ].flatMap((key) => ["-c", `${key}=false`]);
 
-/** The MCP server name Learn's tools are offered under. */
-const MCP_SERVER = "riffado";
+/** The MCP server name the request's tools are offered under. */
+const MCP_SERVER = "tools";
 
 /**
  * The listed ids that would look like a hosted model. They are refused: with
@@ -475,33 +469,41 @@ export function privateProviderArgs(baseUrl, contextTokens) {
 }
 
 /**
- * Said again after the transcript: a small model that read the instruction
- * only before a long one answered without looking anything up.
+ * Said again after the input: a small model that read the instruction only
+ * before a long text answered without calling a tool.
  */
-export const LOOKUP_REMINDER =
-    "END OF INPUT. Do not answer yet: first look up the names and terms above with the tools you were given, several calls at a time. Use only ids the tools or the input gave you.";
+export const TOOL_REMINDER =
+    "END OF INPUT. Do not answer yet: first make the tool calls the instructions ask for, several at a time. Never make up an id or another value a tool should give you.";
 
 /**
- * The environment variable a Learn request's run token reaches the CLI
- * through: never argv, never a file (both CLIs expand it themselves).
+ * The environment variable a request's MCP token reaches the CLI through:
+ * never argv, never a file (both CLIs expand it themselves).
  */
-export const MCP_TOKEN_ENV = "RIFFADO_MCP_TOKEN";
+export const MCP_TOKEN_ENV = "BRIDGE_MCP_TOKEN";
 
-const TOOL_NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
-const TOKEN_PATTERN = /^[A-Za-z0-9._~-]{1,512}$/;
+/**
+ * Names the `mcp` field and `BRIDGE_MCP_URL` had before. Still accepted, so
+ * that a caller and a bridge can be upgraded in either order.
+ */
+export const LEGACY_MCP_FIELD = "riffado_mcp";
+export const LEGACY_MCP_URL_ENV = "BRIDGE_LEARN_MCP_URL";
+
+const TOOL_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9._~+/-]+=*$/;
+const MAX_TOKEN_CHARS = 4096;
 const MAX_TOOLS = 16;
 const MAX_SCHEMA_BYTES = 64 * 1024;
 
 /**
- * What a request asks beyond a plain completion (Learn, Task 3.6):
+ * What a request asks beyond a plain completion:
  * - `response_format: {type: "json_schema", json_schema: {schema}}`: the
  *   answer's JSON Schema;
- * - `riffado_mcp: {token, tools}`: call Riffado's read-only knowledge
- *   tools with this run's token. The tools' URL is this bridge's own
- *   setting (`learnMcpUrl`, from `BRIDGE_LEARN_MCP_URL`), never the
+ * - `mcp: {token, tools}`: let the model call these tools of the one MCP
+ *   server the operator allows, with this token. The server's URL is this
+ *   bridge's own setting (`mcpUrl`, from `BRIDGE_MCP_URL`), never the
  *   request's, so a request cannot point the CLI anywhere else.
  */
-export function parseLearnRequest(payload, learnMcpUrl) {
+export function parseExtensions(payload, mcpUrl) {
     let schema = null;
     const format = payload?.response_format;
     if (format?.type === "json_schema") {
@@ -524,18 +526,22 @@ export function parseLearnRequest(payload, learnMcpUrl) {
         schema = rest;
     }
     let mcp = null;
-    const extension = payload?.riffado_mcp;
+    const extension = payload?.mcp ?? payload?.[LEGACY_MCP_FIELD];
     if (extension !== undefined) {
-        if (!learnMcpUrl) {
+        if (!mcpUrl) {
             throw new BridgeError(
                 400,
-                "this bridge has no BRIDGE_LEARN_MCP_URL, so it cannot offer Riffado's tools",
+                "this bridge has no BRIDGE_MCP_URL, so it cannot offer tools",
             );
         }
         const token = extension?.token;
         const tools = extension?.tools;
-        if (typeof token !== "string" || !TOKEN_PATTERN.test(token)) {
-            throw new BridgeError(400, "`riffado_mcp.token` is not a run token");
+        if (
+            typeof token !== "string" ||
+            token.length > MAX_TOKEN_CHARS ||
+            !TOKEN_PATTERN.test(token)
+        ) {
+            throw new BridgeError(400, "`mcp.token` is not a bearer token");
         }
         if (
             !Array.isArray(tools) ||
@@ -547,10 +553,10 @@ export function parseLearnRequest(payload, learnMcpUrl) {
         ) {
             throw new BridgeError(
                 400,
-                "`riffado_mcp.tools` must name 1-16 tools",
+                "`mcp.tools` must name 1-16 tools",
             );
         }
-        mcp = { url: learnMcpUrl, token, tools: [...new Set(tools)] };
+        mcp = { url: mcpUrl, token, tools: [...new Set(tools)] };
     }
     return { schema, mcp };
 }
@@ -572,7 +578,7 @@ export function schemaForCodex(schema) {
 }
 
 /**
- * Claude's `--mcp-config` for Learn: one HTTP server whose bearer token
+ * Claude's `--mcp-config`: the one HTTP server, whose bearer token
  * the CLI expands from its own environment, so the file holds no secret.
  */
 export function claudeMcpConfig(url) {
@@ -599,10 +605,8 @@ export function redact(text, secrets) {
 /**
  * Build the argv for a backend. The prompt is NOT included: it goes in on
  * stdin, because Linux caps a single argv element at MAX_ARG_STRLEN
- * (128 KiB) and rejects anything longer with E2BIG. Riffado buckets
- * transcripts at 50k+ chars as "very_long", so a long meeting crosses
- * that line and would fail to spawn at all. It also keeps the transcript
- * out of `ps` output.
+ * (128 KiB) and rejects anything longer with E2BIG, so a long prompt
+ * would fail to spawn at all. It also keeps the prompt out of `ps` output.
  *
  * Both backends run without tools and without session persistence (see
  * CLAUDE_LOCKDOWN_ARGS and CODEX_LOCKDOWN_ARGS). `extraArgs` come after
@@ -618,7 +622,7 @@ export function redact(text, secrets) {
  *   schema?: { json?: string; path?: string } | null;
  *   pictures?: string[];
  *   systemPath?: string;
- * }} [options] Learn's tools and answer schema (see `parseLearnRequest`), and
+ * }} [options] The request's tools and answer schema (see `parseExtensions`), and
  *   the files of the attached pictures. Claude gets those on stdin instead
  *   (`claudePictureInput`), so only their presence matters to it. `systemPath`
  *   is a file whose text replaces the CLI's own system prompt.
@@ -643,7 +647,7 @@ export function buildArgs(
         // `--print`, never `--bare`: --bare disables OAuth and demands
         // ANTHROPIC_API_KEY, which is the one thing this bridge exists to
         // avoid.
-        // Empties the built-in tool set, or narrows it to Learn's MCP
+        // Empties the built-in tool set, or narrows it to the request's MCP
         // tools by exact name. `--allowedTools` only pre-approves (print
         // mode refuses what is not); `--tools` is what removes the rest.
         // Both are variadic, so what follows them must be a flag.
@@ -704,7 +708,7 @@ export function buildArgs(
             // `--image` is variadic, so each has its own and a flag follows.
             // `view_image` above stays off: the model cannot open a file.
             ...pictures.flatMap((path) => ["--image", path]),
-            // Learn's tools: one server, its token from the environment.
+            // The request's tools: one server, its token from the environment.
             // `--ignore-user-config` above keeps any other server out.
             ...(mcp
                 ? [
@@ -733,14 +737,14 @@ const MIN_QUOTED_PROMPT_LINE = 12;
  * Build the operator-facing tail of a failed CLI's stderr.
  *
  * Codex echoes the prompt to stderr before failing, so a naive tail puts
- * the user's transcript into the HTTP error body and from there into
- * Riffado's logs. Observed on the first real deployment: a 502 for an
- * unsupported model led with the last line of the summary prompt.
+ * the user's text into the HTTP error body and from there into the
+ * caller's logs. Observed on the first real deployment: a 502 for an
+ * unsupported model led with the last line of the prompt.
  *
  * Any line appearing verbatim in the prompt is dropped, and so is any line
  * that quotes a prompt line of MIN_QUOTED_PROMPT_LINE characters or more.
- * Shorter prompt lines are not looked for inside a diagnostic: a summary
- * prompt carries lines such as `{` and `}`, which would drop every JSON
+ * Shorter prompt lines are not looked for inside a diagnostic: a prompt
+ * can carry lines such as `{` and `}`, which would drop every JSON
  * error. Diagnostics the CLI generates itself -- warnings, API errors --
  * are not substrings of the prompt, so they survive, which is what makes
  * the error useful.
@@ -1038,6 +1042,10 @@ function removedMedia(line) {
 /**
  * Parse the envelope from the Claude CLI's JSON output. Asked for
  * a JSON Schema (`structured`), the answer is its `structured_output`.
+ *
+ * @param {string} stdout
+ * @param {string} [bin]
+ * @param {{structured?: boolean, prompt?: string, secrets?: string[]}} [options]
  */
 export function parseClaudeEnvelope(
     stdout,
@@ -1066,7 +1074,7 @@ export function parseClaudeEnvelope(
             `${bin} reported an error${
                 extracted?.message
                     ? `: ${extracted.message}`
-                    : ` (subtype: ${envelope.subtype ?? "unknown"})`
+                    : ` (subtype: ${redact(String(envelope.subtype ?? "unknown"), secrets)})`
             }`,
             {
                 retryAfter: extracted?.retryAfter ?? null,

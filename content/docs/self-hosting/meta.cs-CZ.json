@@ -9,6 +9,7 @@
         "mail",
         "mcp",
         "claude",
+        "agent-bridge",
         "storage-s3",
         "google-drive",
         "email-smtp",
