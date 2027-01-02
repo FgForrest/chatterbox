@@ -91,9 +91,9 @@ V administraci realmu **Clients → Create client**:
    Je to zdvořilost, ne kontrola: Keycloak se už znovu nezeptá a
    neukazuje, který účet Claude přístup dostane.
 
-V režimu `AUTHZ_MODE=idp` použijte pro `profiles:manage` klientský rozsah OIDC
-namísto mapování role. Připojte ho jako výchozí rozsah klientům Claude, kteří
-mají mít [nástroje pro profily](./mcp#processing-profiles).
+Krok 6 popisuje `AUTHZ_MODE=local`. V režimu `AUTHZ_MODE=idp` se role
+nepoužívají pro žádné oprávnění: pro každé, které smí Claude nést, připojte
+stejnojmenný klientský rozsah OIDC podle [nastavení Keycloaku](./mcp#keycloak-setup).
 
 <span id="claude-code-for-claude-code" />
 

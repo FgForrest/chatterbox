@@ -83,9 +83,9 @@ In the realm's admin console, **Clients → Create client**:
    courtesy, not a control: Keycloak does not ask again and does not show
    which Claude account receives the access.
 
-With `AUTHZ_MODE=idp`, use an OIDC client scope instead of a role mapping
-for `profiles:manage`. Attach it as a default scope to the Claude clients
-that should have [the profile tools](./mcp#processing-profiles).
+Step 6 describes `AUTHZ_MODE=local`. With `AUTHZ_MODE=idp`, no permission
+uses a role: attach an OIDC client scope of the same name for each one Claude
+may carry, as described in [Keycloak setup](./mcp#keycloak-setup).
 
 ### `claude-code`, for Claude Code
 
