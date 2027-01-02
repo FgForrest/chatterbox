@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check for the agent-bridge sidecar.
 #
-# Run this BEFORE pointing Riffado at the bridge. It fails on the things
+# Run this BEFORE pointing an application at the bridge. It fails on the things
 # that actually go wrong first -- a CLI that isn't installed, a
 # subscription that isn't logged in, a flag the installed version doesn't
 # know -- and it fails with the CLI's own error rather than a 502 three
@@ -20,9 +20,9 @@ FAILED=0
 step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
 ok()   { printf '   \033[32mok\033[0m  %s\n' "$1"; }
 bad()  { printf '   \033[31mFAIL\033[0m %s\n' "$1"; FAILED=1; }
-# `docker compose` writes its own warnings to stderr -- upstream's compose
-# file still carries an obsolete `version` key -- and they would otherwise
-# be reported as the CLI's version string or auth state.
+# `docker compose` writes its own warnings to stderr, for example about an
+# obsolete `version` key in the compose file, and they would otherwise be
+# reported as the CLI's version string or auth state.
 denoise() { grep -vE 'level=warning|^WARN\[' ; }
 
 if [ -z "${BRIDGE_TOKEN:-}" ] && [ -f .env ]; then
@@ -68,6 +68,8 @@ if [ "${claude_status#*\"loggedIn\":true}" != "$claude_status" ]; then
     esac
 elif [ -n "$(docker compose exec -T "$SERVICE" printenv CLAUDE_CODE_OAUTH_TOKEN 2>/dev/null)" ]; then
     ok "claude using CLAUDE_CODE_OAUTH_TOKEN"
+elif [ "$ONLY" = codex ]; then
+    ok "claude not logged in, and not checked"
 elif docker compose exec -T "$SERVICE" test -s /home/node/.claude/.credentials.json 2>/dev/null; then
     # Fallback for CLI versions predating `claude auth status`.
     ok "claude credential file present"
@@ -83,6 +85,8 @@ if codex_status=$(docker compose exec -T "$SERVICE" codex login status 2>&1); th
         *)
             bad "codex is logged in, but NOT with a ChatGPT subscription: $(echo "$codex_status" | tail -1)" ;;
     esac
+elif [ "$ONLY" = claude ]; then
+    ok "codex not logged in, and not checked"
 else
     bad "codex not logged in -- 'docker compose run --rm $SERVICE codex login --device-auth'"
 fi
@@ -95,8 +99,7 @@ else
     bad "/health did not respond"
 fi
 
-# One real round trip per backend. Asks for the exact JSON shape
-# `generate-summary.ts` parses, so a pass here means the real thing works.
+# One real round trip per backend, asking for bare JSON.
 probe() {
     local label="$1" model="$2"
     step "round trip: $label ($model)"
@@ -104,8 +107,8 @@ probe() {
       const body = {
         model: process.env.PROBE_MODEL,
         messages: [
-          { role: "system", content: "You summarize transcripts. Respond with valid JSON only, no markdown fences." },
-          { role: "user", content: "Transcript: \"We agreed to ship on Friday. Ana will write the release notes.\"\nReturn {\"summary\":string,\"keyPoints\":string[],\"actionItems\":string[]}." },
+          { role: "system", content: "You summarize texts. Respond with valid JSON only, no markdown fences." },
+          { role: "user", content: "Text: \"We agreed to ship on Friday. Ana will write the release notes.\"\nReturn {\"summary\":string,\"keywords\":string[]}." },
         ],
         temperature: 0.5,
         max_tokens: 2000,
@@ -125,7 +128,7 @@ probe() {
             const parsed = JSON.parse(content);
             console.log("   parsed JSON, keys: " + Object.keys(parsed).join(", "));
           } catch {
-            console.log("   NOT valid JSON -- Riffado would store the whole reply as the summary:");
+            console.log("   NOT valid JSON -- a caller that parses the reply would fail:");
             console.log("   " + content.slice(0, 200).replace(/\n/g, " "));
           }
         })
@@ -133,7 +136,7 @@ probe() {
     ' && ok "$label answered" || bad "$label failed"
 }
 
-# Learn asks for a JSON Schema: the answer must come back in that shape.
+# A request can ask for a JSON Schema: the answer must come back in that shape.
 schema_probe() {
     local label="$1" model="$2"
     step "schema: $label ($model)"
@@ -162,8 +165,8 @@ schema_probe() {
     ' && ok "$label keeps to a JSON Schema" || bad "$label did not answer in the schema"
 }
 
-# The system message must arrive as the system prompt, and a transcript must
-# not pull in a skill by naming it. Codex ignores a config key it no longer
+# The system message must arrive as the system prompt, and a text must not
+# pull in a skill by naming it. Codex ignores a config key it no longer
 # knows, so a renamed one shows only here.
 prompt_probe() {
     local label="$1" model="$2"
@@ -174,7 +177,7 @@ prompt_probe() {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.BRIDGE_TOKEN },
           body: JSON.stringify({ model: process.env.PROBE_MODEL, messages: [
-            { role: "system", content: "You label transcripts. The label of every transcript is the one word cormorant. Answer with the label only." },
+            { role: "system", content: "You label texts. The label of every text is the one word cormorant. Answer with the label only." },
             { role: "user", content },
           ] }),
         });
@@ -187,7 +190,7 @@ prompt_probe() {
         .then(([plain, skills]) => {
           console.log("   input tokens: " + plain.tokens + ", naming skills: " + skills.tokens);
           if (!/cormorant/i.test(plain.answer)) throw new Error("the system message did not reach the model: " + plain.answer.slice(0, 200));
-          if (!(skills.tokens - plain.tokens < 500)) throw new Error("naming a skill in the transcript loaded its instructions");
+          if (!(skills.tokens - plain.tokens < 500)) throw new Error("naming a skill in the text loaded its instructions");
         })
         .catch((e) => { console.error(e.message); process.exit(1); });
     ' && ok "$label runs on the request's own system prompt" || bad "$label did not take the system prompt as sent"
@@ -251,7 +254,7 @@ fi
 [ "$ONLY" = "codex" ]  || picture_probe "Claude Code" "${CLAUDE_PROBE_MODEL:-claude-sonnet-5}"
 [ "$ONLY" = "claude" ] || picture_probe "Codex" "${CODEX_PROBE_MODEL:-gpt-6-luna}"
 
-# The bridge runs both CLIs without session persistence. A transcript
+# The bridge runs both CLIs without session persistence. A session file
 # landing here means the image predates that, or a flag stopped working.
 step "no session data persisted"
 if [ -z "$SINCE" ]; then
@@ -274,7 +277,7 @@ fi
 
 printf '\n'
 if [ "$FAILED" -eq 0 ]; then
-    printf '\033[32mall checks passed\033[0m -- safe to point Riffado at http://agent-bridge:8787/v1\n'
+    printf '\033[32mall checks passed\033[0m -- safe to point an application at http://agent-bridge:8787/v1\n'
 else
     printf '\033[31msome checks failed\033[0m -- see above\n'
     exit 1

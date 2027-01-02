@@ -17,7 +17,7 @@ import {
     parseClaudeEnvelope,
     parseCliError,
     parseCodexUsage,
-    parseLearnRequest,
+    parseExtensions,
     protectedDiagnostic,
     redact,
     resolveBackend,
@@ -1080,12 +1080,11 @@ describe("agent-bridge", () => {
     });
 
     /**
-     * Learn (Task 3.6): one request may call Riffado's read-only knowledge
-     * tools over MCP and answer in a JSON Schema. The tools' URL is the
-     * bridge's own setting; the request brings only the run's token and
-     * the tool names.
+     * One request may call the tools of one MCP server and answer in a JSON
+     * Schema. The tools' URL is the bridge's own setting; the request brings
+     * only a token and the tool names.
      */
-    describe("Learn requests", () => {
+    describe("tools and JSON Schema", () => {
         const URL = "http://app:3000/api/mcp/learn";
         const schema = {
             type: "object",
@@ -1096,13 +1095,13 @@ describe("agent-bridge", () => {
 
         it("reads the schema and the MCP extension, with the URL from the bridge's env", () => {
             expect(
-                parseLearnRequest(
+                parseExtensions(
                     {
                         response_format: {
                             type: "json_schema",
                             json_schema: { name: "learn", schema },
                         },
-                        riffado_mcp: {
+                        mcp: {
                             token: "lr1.run-1.1.sig_-",
                             tools: ["find_entities", "get_entity"],
                         },
@@ -1119,7 +1118,7 @@ describe("agent-bridge", () => {
             });
             // A draft declaration Claude's validator refuses is dropped.
             expect(
-                parseLearnRequest(
+                parseExtensions(
                     {
                         response_format: {
                             type: "json_schema",
@@ -1135,31 +1134,62 @@ describe("agent-bridge", () => {
                     URL,
                 ).schema,
             ).toEqual(schema);
-            expect(parseLearnRequest({}, URL)).toEqual({
+            expect(parseExtensions({}, URL)).toEqual({
                 schema: null,
                 mcp: null,
             });
+        });
+
+        it("takes other servers' base64 tokens and tool names", () => {
+            const mcp = {
+                token: "aGVsbG8+d29/bGQ=",
+                tools: ["search-records", "getUser"],
+            };
+            expect(parseExtensions({ mcp }, URL).mcp).toEqual({
+                url: URL,
+                ...mcp,
+            });
+        });
+
+        it("redacts the token from an error the CLI reports without a message", () => {
+            expect(() =>
+                parseClaudeEnvelope(
+                    JSON.stringify({ is_error: true, subtype: "boom s3cret" }),
+                    "claude",
+                    { secrets: ["s3cret"] },
+                ),
+            ).toThrow("boom [redacted]");
+        });
+
+        it("still reads the field's old name, and prefers the new one", () => {
+            const named = (tool: string) => ({ token: "t", tools: [tool] });
+            expect(
+                parseExtensions({ riffado_mcp: named("old") }, URL).mcp?.tools,
+            ).toEqual(["old"]);
+            expect(
+                parseExtensions(
+                    { mcp: named("new"), riffado_mcp: named("old") },
+                    URL,
+                ).mcp?.tools,
+            ).toEqual(["new"]);
         });
 
         it("refuses tools where this bridge has no URL for them, and odd tokens or names", () => {
             const mcp = { token: "t", tools: ["find_entities"] };
             const refused = (payload: unknown, url = URL) => {
                 try {
-                    parseLearnRequest(payload, url);
+                    parseExtensions(payload, url);
                 } catch (error) {
                     return (error as BridgeError).status;
                 }
                 return null;
             };
-            expect(refused({ riffado_mcp: mcp }, "")).toBe(400);
-            expect(refused({ riffado_mcp: { ...mcp, token: "a b" } })).toBe(
-                400,
-            );
-            expect(refused({ riffado_mcp: { ...mcp, token: "" } })).toBe(400);
-            expect(refused({ riffado_mcp: { ...mcp, tools: ["Bash"] } })).toBe(
-                400,
-            );
-            expect(refused({ riffado_mcp: { ...mcp, tools: [] } })).toBe(400);
+            expect(refused({ mcp }, "")).toBe(400);
+            expect(refused({ mcp: { ...mcp, token: "a b" } })).toBe(400);
+            expect(refused({ mcp: { ...mcp, token: "" } })).toBe(400);
+            expect(refused({ mcp: { ...mcp, tools: ["a,b"] } })).toBe(400);
+            expect(refused({ mcp: { ...mcp, tools: ["Bash(ls)"] } })).toBe(400);
+            expect(refused({ mcp: { ...mcp, tools: [] } })).toBe(400);
             expect(
                 refused({
                     response_format: {
@@ -1179,8 +1209,8 @@ describe("agent-bridge", () => {
                 schema: { json: JSON.stringify(schema) },
             });
             const names = [
-                "mcp__riffado__find_entities",
-                "mcp__riffado__get_entity",
+                "mcp__tools__find_entities",
+                "mcp__tools__get_entity",
             ];
             const at = args.indexOf("--tools");
             expect(args.slice(at + 1, at + 3)).toEqual(names);
@@ -1202,7 +1232,7 @@ describe("agent-bridge", () => {
             const config = JSON.parse(claudeMcpConfig(URL));
             expect(config).toEqual({
                 mcpServers: {
-                    riffado: {
+                    tools: {
                         type: "http",
                         url: URL,
                         headers: {
@@ -1217,9 +1247,9 @@ describe("agent-bridge", () => {
             });
             expect(valuesOf(codex, "-c")).toEqual(
                 expect.arrayContaining([
-                    `mcp_servers.riffado.url=${JSON.stringify(URL)}`,
-                    `mcp_servers.riffado.bearer_token_env_var="${MCP_TOKEN_ENV}"`,
-                    'mcp_servers.riffado.enabled_tools=["find_entities"]',
+                    `mcp_servers.tools.url=${JSON.stringify(URL)}`,
+                    `mcp_servers.tools.bearer_token_env_var="${MCP_TOKEN_ENV}"`,
+                    'mcp_servers.tools.enabled_tools=["find_entities"]',
                 ]),
             );
             expect(valuesOf(codex, "--output-schema")).toEqual([

@@ -187,6 +187,22 @@ docker compose --profile agent-bridge up -d --build agent-bridge
 ./agent-bridge/smoke.sh
 ```
 
+### General names in the agent bridge
+
+Releases after 2027.1 rename what the agent bridge calls its tools interface. If you
+use the bridge, rebuild it from this release, before or after the app; the old names keep
+working. In a compose file of your own, rename `BRIDGE_LEARN_MCP_URL` of the
+`agent-bridge` service to `BRIDGE_MCP_URL`, but only once the rebuilt bridge runs: an older
+one does not know the new name. Until then the bridge logs a reminder when it starts. An
+`*_EXTRA_ARGS` value that names a tool `mcp__riffado__…` must say `mcp__tools__…`. The bridge now installs Claude Code 2.1.358 and
+Codex 0.180.0 unless you pin other versions. Chatterbox's side of the setup has
+[its own page](./agent-bridge.mdx).
+
+```bash
+docker compose --profile agent-bridge up -d --build agent-bridge
+./agent-bridge/smoke.sh
+```
+
 ### Almanac proposals over MCP
 
 Releases after 2026.46 change who an AI client connected over

@@ -3,24 +3,17 @@
  * agent-bridge -- an OpenAI-compatible `chat/completions` endpoint backed
  * by the Claude Code and Codex CLIs.
  *
- * Riffado's summarization surface is generic: both
- * `generateSummaryForRecording` and `generateTitleFromTranscription` do
- * nothing more than `new OpenAI({ baseURL })` +
- * `chat.completions.create`. So anything answering
- * `POST {baseUrl}/chat/completions` is a usable enhancement provider.
- * This process is that, with two coding agents behind it, so a Claude or
- * ChatGPT *subscription* can produce summaries instead of a metered API
- * key.
+ * Any application that can talk to an OpenAI-compatible base URL can use
+ * it, so a Claude or ChatGPT *subscription* can answer its requests
+ * instead of a metered API key. It knows nothing about its callers.
  *
  * Deliberately zero-dependency. This container holds long-lived OAuth
  * credentials for two paid subscriptions, which makes it the worst place
  * in the stack to add an npm dependency tree -- the CLIs it drives are
  * already its entire trusted surface. Everything here is node: builtins.
  *
- * Never logs prompt or response bodies. The prompt is a user's decrypted
- * transcript, and `generate-summary.ts` goes out of its way to report
- * only a coarse length bucket; this must not undo that. Sizes and
- * durations only.
+ * Never logs prompt or response bodies: a prompt can hold anyone's private
+ * text. Sizes and durations only.
  *
  * Pure request/response logic lives in `lib.mjs` so it can be tested
  * without a port, a subprocess, or a subscription.
@@ -43,12 +36,12 @@ import {
     CODEX_TOOL_NAMESPACE,
     collectPictures,
     hostedLookingIds,
-    LOOKUP_REMINDER,
+    LEGACY_MCP_URL_ENV,
     MCP_TOKEN_ENV,
     parseClaudeEnvelope,
     parseCliError,
     parseCodexUsage,
-    parseLearnRequest,
+    parseExtensions,
     parseModelIds,
     privateProviderArgs,
     protectedDiagnostic,
@@ -57,6 +50,7 @@ import {
     sanitizeForLog,
     splitArgs,
     splitSystem,
+    TOOL_REMINDER,
     withoutLoopbackProxy,
 } from "./lib.mjs";
 import { openResponsesAdapter } from "./responses-adapter.mjs";
@@ -71,11 +65,15 @@ const WORKDIR = process.env.BRIDGE_WORKDIR || "/work";
 const CLAUDE_BIN = process.env.CLAUDE_BIN || "claude";
 const CODEX_BIN = process.env.CODEX_BIN || "codex";
 /**
- * The one URL of Riffado's read-only knowledge tools (MCP) a Learn request
- * may have the CLI call, e.g. `http://app:3000/api/mcp/learn`. Unset, no
- * request can use tools. Requests never supply a URL.
+ * The one MCP server whose tools a request may have the CLI call, e.g.
+ * `http://app:3000/mcp`. Unset, no request can use tools. Requests never
+ * supply a URL.
  */
-const LEARN_MCP_URL = (process.env.BRIDGE_LEARN_MCP_URL || "").trim();
+const MCP_URL = (
+    process.env.BRIDGE_MCP_URL ||
+    process.env[LEGACY_MCP_URL_ENV] ||
+    ""
+).trim();
 
 /**
  * Models of the operator's own OpenAI-compatible server, run through Codex.
@@ -136,6 +134,13 @@ if (!Number.isInteger(PRIVATE_CONTEXT_TOKENS) || PRIVATE_CONTEXT_TOKENS <= 0) {
     process.exit(1);
 }
 
+if (MCP_URL && !process.env.BRIDGE_MCP_URL) {
+    console.warn(
+        `agent-bridge: ${LEGACY_MCP_URL_ENV} is deprecated and still read. ` +
+            "Rename it to BRIDGE_MCP_URL.",
+    );
+}
+
 const misnamedModels = hostedLookingIds(PRIVATE_MODELS);
 if (misnamedModels.length > 0) {
     console.error(
@@ -151,30 +156,30 @@ if (misnamedModels.length > 0) {
 // ---------------------------------------------------------------------
 
 /**
- * What a Learn request adds: a `0600` file for the MCP config (Claude) or
- * the schema (Codex), in a private temp dir removed afterwards, and the
- * run token in the child's environment only.
+ * What the request's extensions add: a `0600` file for the MCP config
+ * (Claude) or the schema (Codex), in a private temp dir removed afterwards,
+ * and the MCP token in the child's environment only.
  */
-async function learnOptions(backend, dir, learn) {
+async function extensionOptions(backend, dir, { mcp, schema }) {
     const options = { mcp: null, schema: null };
-    const env = learn.mcp ? { [MCP_TOKEN_ENV]: learn.mcp.token } : {};
-    if (learn.mcp) {
+    const env = mcp ? { [MCP_TOKEN_ENV]: mcp.token } : {};
+    if (mcp) {
         if (backend === "claude") {
             const configPath = join(dir, "mcp.json");
-            await writeFile(configPath, claudeMcpConfig(learn.mcp.url), {
+            await writeFile(configPath, claudeMcpConfig(mcp.url), {
                 mode: 0o600,
             });
-            options.mcp = { tools: learn.mcp.tools, configPath };
+            options.mcp = { tools: mcp.tools, configPath };
         } else {
-            options.mcp = { url: learn.mcp.url, tools: learn.mcp.tools };
+            options.mcp = { url: mcp.url, tools: mcp.tools };
         }
     }
-    if (learn.schema) {
+    if (schema) {
         if (backend === "claude") {
-            options.schema = { json: JSON.stringify(learn.schema) };
+            options.schema = { json: JSON.stringify(schema) };
         } else {
             const path = join(dir, "schema.json");
-            await writeFile(path, JSON.stringify(schemaForCodex(learn.schema)), {
+            await writeFile(path, JSON.stringify(schemaForCodex(schema)), {
                 mode: 0o600,
             });
             options.schema = { path };
@@ -195,9 +200,9 @@ async function promptInput(dir, allMessages) {
     return { messages, systemPath };
 }
 
-async function runClaude(model, { messages, prompt, learn, pictures }, signal) {
+async function runClaude(model, { messages, prompt, extensions, pictures }, signal) {
     return withRequestDir(async (dir) => {
-        const { options, env } = await learnOptions("claude", dir, learn);
+        const { options, env } = await extensionOptions("claude", dir, extensions);
         const input = await promptInput(dir, messages);
         const { stdout } = await execCli(
             CLAUDE_BIN,
@@ -208,16 +213,16 @@ async function runClaude(model, { messages, prompt, learn, pictures }, signal) {
             }),
             prompt,
             env,
-            learn.mcp ? [learn.mcp.token] : [],
+            extensions.mcp ? [extensions.mcp.token] : [],
             signal,
             pictures.length > 0
                 ? claudePictureInput(input.messages, pictures)
                 : buildPrompt(input.messages),
         );
         return parseClaudeEnvelope(stdout, CLAUDE_BIN, {
-            structured: Boolean(learn.schema),
+            structured: Boolean(extensions.schema),
             prompt,
-            secrets: learn.mcp ? [learn.mcp.token] : [],
+            secrets: extensions.mcp ? [extensions.mcp.token] : [],
         });
     });
 }
@@ -259,10 +264,10 @@ async function pictureFiles(dir, pictures) {
     return paths;
 }
 
-async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
+async function runCodex(model, { messages, prompt, extensions, pictures }, signal) {
     return withRequestDir(async (dir) => {
         const outPath = join(dir, "last-message.txt");
-        const { options, env } = await learnOptions("codex", dir, learn);
+        const { options, env } = await extensionOptions("codex", dir, extensions);
         const input = await promptInput(dir, messages);
         const picturePaths = await pictureFiles(dir, pictures);
         const run = (modelArgs, stdinText, extraEnv = {}) =>
@@ -281,13 +286,13 @@ async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
                 ),
                 prompt,
                 { ...env, ...extraEnv },
-                learn.mcp ? [learn.mcp.token] : [],
+                extensions.mcp ? [extensions.mcp.token] : [],
                 signal,
                 stdinText,
             );
         const stdinText = buildPrompt(input.messages);
         const { stdout } = PRIVATE_MODELS.includes(model)
-            ? await runOnPrivateServer(run, stdinText, learn)
+            ? await runOnPrivateServer(run, stdinText, extensions)
             : await run([], stdinText);
 
         const text = (await readFile(outPath, "utf8")).trim();
@@ -302,16 +307,16 @@ async function runCodex(model, { messages, prompt, learn, pictures }, signal) {
 }
 
 /** One Codex run against the operator's server, through its own adapter. */
-async function runOnPrivateServer(run, stdinText, learn) {
+async function runOnPrivateServer(run, stdinText, extensions) {
     const adapter = await openResponsesAdapter({
         upstream: PRIVATE_SERVER,
         namespace: CODEX_TOOL_NAMESPACE,
-        tools: learn.mcp?.tools,
+        tools: extensions.mcp?.tools,
     });
     try {
         return await run(
             privateProviderArgs(adapter.baseUrl, PRIVATE_CONTEXT_TOKENS),
-            learn.mcp ? `${stdinText}\n\n${LOOKUP_REMINDER}` : stdinText,
+            extensions.mcp ? `${stdinText}\n\n${TOOL_REMINDER}` : stdinText,
             withoutLoopbackProxy(process.env),
         );
     } finally {
@@ -336,8 +341,8 @@ function execCli(
     stdinText = prompt,
 ) {
     return new Promise((resolve, reject) => {
-        // The caller went away: nobody reads the answer, and a Learn run's
-        // token would keep spending its lookups for nothing.
+        // The caller went away: nobody reads the answer, and the CLI would
+        // keep calling tools for nothing.
         if (signal?.aborted) {
             reject(new BridgeError(499, "the client closed the request"));
             return;
@@ -454,8 +459,8 @@ function execCli(
 /**
  * Each request spawns a CLI, which spawns a model session. Running those
  * in parallel burns the subscription's rolling window faster than it
- * accomplishes anything, so the default is a queue of one -- Riffado's
- * auto-summarize path can fire several recordings at once after a sync.
+ * accomplishes anything, so the default is a queue of one, however many
+ * requests a caller sends at once.
  */
 let active = 0;
 const waiting = [];
@@ -561,7 +566,7 @@ async function handleChatCompletions(req, res) {
                 `ids starting with "claude" to the Claude Code CLI and ` +
                 `ids starting with "codex" or "gpt-" (any GPT model id, ` +
                 `for example "gpt-6.2-sol") ` +
-                `to the Codex CLI. Set a Default Model on the provider in Chatterbox.`,
+                `to the Codex CLI.`,
         );
     }
 
@@ -575,10 +580,10 @@ async function handleChatCompletions(req, res) {
         throw new BridgeError(400, "`messages` contained no usable content");
     }
 
-    // `temperature` and `max_tokens` arrive from Riffado and are dropped:
+    // `temperature` and `max_tokens` are accepted and dropped:
     // neither CLI exposes them. Worth stating rather than pretending --
     // replies come out at the agent's own defaults.
-    const learn = parseLearnRequest(payload, LEARN_MCP_URL);
+    const extensions = parseExtensions(payload, MCP_URL);
 
     // A caller that gives up (its own timeout) takes its CLI with it.
     const abandon = new AbortController();
@@ -587,7 +592,7 @@ async function handleChatCompletions(req, res) {
     });
 
     const startedAt = Date.now();
-    const request = { messages: payload.messages, prompt, learn, pictures };
+    const request = { messages: payload.messages, prompt, extensions, pictures };
     const { content, usage } = await withSlot(
         () => RUNNERS[backend](model, request, abandon.signal),
         abandon.signal,
@@ -603,8 +608,8 @@ async function handleChatCompletions(req, res) {
         `[agent-bridge] ${backend} model=${sanitizeForLog(model)} ` +
             `prompt_bytes=${Buffer.byteLength(prompt)} ` +
             `reply_bytes=${Buffer.byteLength(content)} ms=${elapsedMs}` +
-            (learn.mcp ? ` tools=${learn.mcp.tools.length}` : "") +
-            (learn.schema ? " schema=1" : "") +
+            (extensions.mcp ? ` tools=${extensions.mcp.tools.length}` : "") +
+            (extensions.schema ? " schema=1" : "") +
             (pictures.length > 0 ? ` pictures=${pictures.length}` : ""),
     );
 
@@ -616,7 +621,7 @@ const server = createServer(async (req, res) => {
         const url = new URL(req.url, "http://localhost");
 
         // Unauthenticated on purpose: it is the compose healthcheck, and
-        // it reveals nothing beyond liveness. `images` tells Chatterbox that
+        // it reveals nothing beyond liveness. `images` tells a caller that
         // this build passes pictures on; older ones dropped them silently.
         if (req.method === "GET" && url.pathname === "/health") {
             sendJson(res, 200, {

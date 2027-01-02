@@ -102,7 +102,7 @@ echo "BRIDGE_TOKEN=$(openssl rand -hex 32)" >> .env
 docker compose --profile agent-bridge up -d --build agent-bridge
 ```
 
-Přihlaste můstek jednou ke službě Claude nebo Codex (viz `agent-bridge/README.md` v repozitáři). Poté v Klepně přidejte poskytovatele **Claude Code** nebo **Codex** a jako API klíč vložte token z můstku. Můstek nemá připravený obraz a neotevírá žádný port. Ve výchozím stavu zpracovává vždy jen jeden požadavek; pokud využíváte vícenásobné shrnování, zvyšte `BRIDGE_MAX_CONCURRENCY` na potřebný počet kol. Doporučujeme ponechat poskytovatele s API klíčem jako zálohu.
+Přihlaste můstek jednou ke službě Claude nebo Codex. Poté v Klepně přidejte poskytovatele **Claude Code** nebo **Codex** a jako API klíč vložte token z můstku. Můstek nemá připravený obraz a neotevírá žádný port. Ve výchozím stavu zpracovává vždy jen jeden požadavek; pokud využíváte vícenásobné shrnování, zvyšte `BRIDGE_MAX_CONCURRENCY` na potřebný počet kol. Doporučujeme ponechat poskytovatele s API klíčem jako zálohu. Všechny kroky včetně modelu na vašem serveru popisuje stránka [Předplatná Claude Code a Codex](../self-hosting/agent-bridge.mdx).
 
 <span id="claude-and-claude-code" />
 

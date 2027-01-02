@@ -23,6 +23,11 @@ const docsAllowlist = [
         value: /RIFFADO_VERSION/,
     },
     {
+        reason: "the agent bridge's earlier tool names, in the upgrade note",
+        files: [/^self-hosting\/upgrading(\.cs-CZ)?\.mdx$/],
+        value: /`mcp__riffado__…`/,
+    },
+    {
         reason: "existing end-to-end test identifiers",
         files: [/^self-hosting\/sso(\.cs-CZ)?\.mdx$/],
         value: /riffado-e2e|RIFFADO_E2E_APP_URL/,
