@@ -336,6 +336,19 @@ describe.skipIf(!databaseUrl)("processing profiles over MCP", () => {
         await failure("list_profiles", {}, "Unknown tool");
     });
 
+    it("says when the instance has no Organization profiles", async () => {
+        mockEnv.SELF_HOST_MODE = "local";
+        try {
+            await failure(
+                "create_profile",
+                { ...CREATE, scope: "organization" },
+                "not available on this instance",
+            );
+        } finally {
+            mockEnv.SELF_HOST_MODE = "shared";
+        }
+    });
+
     it("rejects malformed ids before looking them up without returning the values", async () => {
         const { id } = await create();
         using select = vi.spyOn(database.db, "select");

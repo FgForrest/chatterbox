@@ -56,6 +56,8 @@ const ALLOWED: Record<string, string> = {
         "Authorized restrict/lift lifecycle and preview distinguish other open placements.",
     "lib/profiles/placement-binding.ts":
         "Withheld placements cannot select Organization processing profiles.",
+    "lib/profiles/folder-defaults.ts":
+        "Folder-by-id access is checked before exposing default profile metadata.",
     "lib/profiles/resolve-for-placement.ts":
         "Folder defaults are authorized and restricted folders never select placement profiles.",
     "lib/pipeline/arrival-context.ts":
@@ -122,8 +124,6 @@ const ALLOWED: Record<string, string> = {
         "Personal mailbox display selects only the namespace owner's tree.",
     "lib/demo/user-guide/seed.ts":
         "Disposable demonstration data selects folders owned by its invented demo user.",
-    "app/api/folders/[id]/default-profiles/route.ts":
-        "Folder-by-id access is checked before exposing default profile metadata.",
     "app/api/recordings/[id]/route.ts":
         "Owner deletion resolves the Organization tree for cleanup after withdrawal.",
     "app/api/recordings/[id]/folders/route.ts":

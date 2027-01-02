@@ -454,10 +454,12 @@ const createProfileTool = defineTool({
                 args;
             const ownerUserId =
                 scope === "personal" ? actor.actorId : await getOrgUserId();
-            if (
-                !ownerUserId ||
-                !(await mayEditProfile(actor, { ownerUserId, scope }))
-            ) {
+            if (!ownerUserId) {
+                throw new McpToolError(
+                    "Organization profiles are not available on this instance",
+                );
+            }
+            if (!(await mayEditProfile(actor, { ownerUserId, scope }))) {
                 throw new McpToolError(
                     "Creating an Organization profile requires a current curator",
                     "denied",
