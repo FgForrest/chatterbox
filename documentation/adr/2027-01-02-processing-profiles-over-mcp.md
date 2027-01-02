@@ -5,7 +5,7 @@ updated: 2027-01-02 14:04
 status: accepted
 kind: feature
 issues: []
-prs: []
+prs: [645]
 areas: [src/lib/mcp/tools/profiles.ts, src/lib/mcp/data/providers.ts, src/lib/profiles/folder-defaults.ts, src/lib/authz/catalog.ts]
 supersedes: []
 superseded-by: []
