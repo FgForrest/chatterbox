@@ -40,7 +40,7 @@ import {
 } from "@/lib/learn/run-fallback";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
-/** One chat completion to the bridge, with the Learn extension. */
+/** One chat completion to the bridge, with the Learn extension. A length cutoff rejects with `LearnOutputTruncated`. */
 export interface LearnBridgeChat {
     complete(request: {
         system: string;

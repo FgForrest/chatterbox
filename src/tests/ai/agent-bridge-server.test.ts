@@ -100,6 +100,7 @@ process.stdin.on("end", () => {
             system: path ? readFileSync(path, "utf8") : null,
             mode: path ? (statSync(path).mode & 0o777).toString(8) : null,
             inArgv: args.some((arg) => arg.includes("Write minutes")),
+            sawLimit: args.some((arg) => arg.includes("86753")),
         });
         const out = args.indexOf("--output-last-message");
         if (out !== -1) writeFileSync(args[out + 1], seen);
@@ -396,6 +397,7 @@ process.stdin.on("end", () => {
     const systemRequest = async (
         model: string,
         messages: { role: string; content: string }[],
+        limits: Record<string, number> = {},
     ) => {
         const response = await fetch(`${baseUrl}/v1/chat/completions`, {
             method: "POST",
@@ -403,11 +405,23 @@ process.stdin.on("end", () => {
                 Authorization: `Bearer ${TOKEN}`,
                 "Content-Type": "application/json",
             },
-            body: JSON.stringify({ model, messages }),
+            body: JSON.stringify({ model, messages, ...limits }),
         });
         expect(response.status).toBe(200);
         return JSON.parse((await response.json()).choices[0].message.content);
     };
+
+    it.each([
+        "claude-sonnet-5",
+        "gpt-6.1-sol",
+    ])("ignores both limit fields for hosted model %s", async (model) => {
+        const seen = await systemRequest(
+            model,
+            [{ role: "user", content: "SYSTEM_CASE" }],
+            { max_tokens: 86753, max_completion_tokens: 86753 },
+        );
+        expect(seen).toMatchObject({ stdin: "SYSTEM_CASE", sawLimit: false });
+    });
 
     it.each([
         "claude-sonnet-5",

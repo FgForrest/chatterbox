@@ -84,6 +84,8 @@ const { dbProxy, dbRef, mockEnv } = vi.hoisted(() => {
             DATABASE_URL: "postgres://unused",
             AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 20,
             KNOWLEDGE_MEMORY_MB: 64,
+            LEARN_BRIDGE_URL: "http://bridge.example.test/v1",
+            LEARN_MCP_URL: "http://app.example.test/mcp",
         },
     };
 });
@@ -117,6 +119,7 @@ import {
 } from "@/lib/encryption/fields";
 import { AppError, ErrorCode } from "@/lib/errors";
 import { ensureRootFolders } from "@/lib/folders/folders";
+import { isRetryableError } from "@/lib/jobs/retryable";
 import { listCorrections, revertCorrection } from "@/lib/knowledge/corrections";
 import { createEntity } from "@/lib/knowledge/entities";
 import { knowledgeStore } from "@/lib/knowledge/knowledge-loader";
@@ -679,6 +682,65 @@ describeWithDatabase("The correction pass (PostgreSQL)", () => {
         const prompt = JSON.stringify(createCompletion.mock.calls[0]?.[0]);
         expect(prompt).toContain("Orion");
         expect(prompt).toContain("sklat");
+    });
+
+    it("fails a cut-off bridge correction on the first attempt and releases the hold", async () => {
+        await db()
+            .update(apiCredentials)
+            .set({
+                provider: "Codex",
+                baseUrl: mockEnv.LEARN_BRIDGE_URL,
+                defaultModel: "my-model",
+            })
+            .where(eq(apiCredentials.userId, OWNER));
+        await finish();
+        expect(await held()).not.toBeNull();
+        const job = await claimCorrection();
+        const { passId } = correctionPassJobHandler.parsePayload(job.payload);
+        createCompletion.mockResolvedValue({
+            choices: [
+                {
+                    finish_reason: "length",
+                    message: { content: '{"fixes":[]}' },
+                },
+            ],
+        });
+
+        const error = await runClaimedCorrection(job).catch(
+            (error: unknown) => error,
+        );
+        expect(error).toMatchObject({ code: ErrorCode.AI_PROVIDER_API_ERROR });
+        expect(createCompletion).toHaveBeenCalledTimes(1);
+        expect(createCompletion.mock.calls[0]?.[0]).toMatchObject({
+            max_tokens: 4_000,
+            response_format: { type: "json_schema" },
+        });
+        await expect(
+            failJobAttempt({
+                jobId: job.id,
+                claimToken: job.claimToken,
+                message: "Output limit reached",
+                code: ErrorCode.AI_PROVIDER_API_ERROR,
+                retryable: isRetryableError(error),
+                delayMs: 0,
+            }),
+        ).resolves.toMatchObject({ status: "failed" });
+        expect(await passJob()).toMatchObject({
+            status: "failed",
+            attempts: 1,
+        });
+        const [pass] = await db()
+            .select()
+            .from(transcriptCorrectionPasses)
+            .where(
+                and(
+                    eq(transcriptCorrectionPasses.id, passId),
+                    eq(transcriptCorrectionPasses.userId, OWNER),
+                ),
+            );
+        expect(pass?.status).toBe("failed");
+        expect(await held()).toBeNull();
+        expect(await listCorrections(OWNER, transcriptId)).toEqual([]);
     });
 
     it("does not write again what was undone, a name or plain words", async () => {

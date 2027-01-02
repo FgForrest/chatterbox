@@ -6,7 +6,11 @@ import {
     runCorrectionPass,
     wholeWordSpans,
 } from "@/lib/learn/correction-pass";
-import { LearnOutputUnusable } from "@/lib/learn/errors";
+import {
+    isFinalLearnError,
+    LearnOutputTruncated,
+    LearnOutputUnusable,
+} from "@/lib/learn/errors";
 import { renderTurnsForLlm, renderTurnsForPeople } from "@/lib/learn/render";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
 
@@ -236,6 +240,26 @@ describe("runCorrectionPass", () => {
         });
         expect(request.user).toContain('"name":"Orion"');
         expect(request.user).toContain("[T0 00:00] speaker_0: Projekt Oryon");
+        expect(request.maxTokens).toBe(4_000);
+    });
+
+    it("ends a cut-off bridge answer without asking for a repair", async () => {
+        const error = new LearnOutputTruncated();
+        const complete = vi.fn().mockRejectedValue(error);
+        await expect(
+            runCorrectionPass({
+                path: "bridge",
+                bridge: { complete },
+                chat: { complete: vi.fn() },
+                token: "t",
+                turns: [turn("x")],
+                language: null,
+                almanac: [],
+                corrected: [],
+            }),
+        ).rejects.toBe(error);
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(isFinalLearnError(error)).toBe(true);
     });
 
     it("repairs a bridge answer once, then gives up", async () => {
@@ -257,37 +281,41 @@ describe("runCorrectionPass", () => {
         ).rejects.toBeInstanceOf(LearnOutputUnusable);
         expect(complete).toHaveBeenCalledTimes(2);
         expect(complete.mock.calls[1]?.[0].mcp).toBeNull();
+        expect(complete.mock.calls[1]?.[0].maxTokens).toBe(4_000);
     });
 
     it("reads a window at a time on the fallback, keeping each window's own fixes", async () => {
         const long = "slovo ".repeat(4_000).trim();
         const turns = [turn(long, 0), turn(long, 1), turn("Oryon", 2)];
-        const complete = vi.fn(async (messages: { content: string }[]) => {
-            const user = messages[1]?.content ?? "";
-            // A window answers for a turn outside it too: dropped.
-            return JSON.stringify({
-                fixes: [
-                    {
-                        turn: 2,
-                        heard: "Oryon",
-                        replacement: "Orion",
-                        context: "",
-                        target: null,
-                    },
-                    ...(user.includes("[T0 ")
-                        ? []
-                        : [
-                              {
-                                  turn: 0,
-                                  heard: "slovo",
-                                  replacement: "slova",
-                                  context: "",
-                                  target: null,
-                              },
-                          ]),
-                ],
-            });
-        });
+        const complete = vi.fn(
+            async (messages: { content: string }[], maxTokens: number) => {
+                expect(maxTokens).toBe(16_000);
+                const user = messages[1]?.content ?? "";
+                // A window answers for a turn outside it too: dropped.
+                return JSON.stringify({
+                    fixes: [
+                        {
+                            turn: 2,
+                            heard: "Oryon",
+                            replacement: "Orion",
+                            context: "",
+                            target: null,
+                        },
+                        ...(user.includes("[T0 ")
+                            ? []
+                            : [
+                                  {
+                                      turn: 0,
+                                      heard: "slovo",
+                                      replacement: "slova",
+                                      context: "",
+                                      target: null,
+                                  },
+                              ]),
+                    ],
+                });
+            },
+        );
         const result = await runCorrectionPass({
             path: "fallback",
             bridge: { complete: vi.fn() },

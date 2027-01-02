@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { LearnOutputUnusable } from "@/lib/learn/errors";
+import { LearnOutputTruncated, LearnOutputUnusable } from "@/lib/learn/errors";
 import { learnOutputJsonSchema } from "@/lib/learn/output";
 import { type LearnBridgeChat, runBridgePass } from "@/lib/learn/run-bridge";
 import type { TranscriptTurn } from "@/lib/transcription/turns";
@@ -138,5 +138,39 @@ describe("runBridgePass", () => {
         await expect(runBridgePass(input(broken.chat))).rejects.toBeInstanceOf(
             LearnOutputUnusable,
         );
+    });
+
+    it("ends a cut-off answer before requesting any repairs", async () => {
+        const error = new LearnOutputTruncated();
+        const complete = vi.fn().mockRejectedValue(error);
+        await expect(runBridgePass(input({ complete }))).rejects.toBe(error);
+        expect(complete).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the findings when a review-prose repair is cut off", async () => {
+        const reason =
+            "The speaker label has no confirmed person or evidence in the transcript.";
+        const complete = vi
+            .fn()
+            .mockResolvedValueOnce(
+                JSON.stringify({
+                    ...empty,
+                    speakers: [
+                        {
+                            label: "speaker_1",
+                            personId: null,
+                            evidence: [],
+                            reason,
+                        },
+                    ],
+                }),
+            )
+            .mockRejectedValueOnce(new LearnOutputTruncated());
+        const result = await runBridgePass({
+            ...input({ complete }),
+            reviewLocale: "cs-CZ",
+        });
+        expect(result.output.speakers).toMatchObject([{ reason }]);
+        expect(complete).toHaveBeenCalledTimes(2);
     });
 });

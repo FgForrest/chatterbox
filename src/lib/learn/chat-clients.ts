@@ -17,6 +17,7 @@ import type { AiOperation } from "@/lib/ai/usage-cost";
 import { providerBaseUrl } from "@/lib/ai/validate-base-url";
 import { retryWithBackoff } from "@/lib/jobs/backoff";
 import { isRetryableError } from "@/lib/jobs/retryable";
+import { LearnOutputTruncated } from "@/lib/learn/errors";
 import type { LearnBridgeChat } from "@/lib/learn/run-bridge";
 import type { LearnChat } from "@/lib/learn/run-fallback";
 import { resolveStepProvider } from "@/lib/profiles/providers";
@@ -133,7 +134,11 @@ export async function learnChatClients(input: {
                         ),
                     signal,
                 );
-                return response.choices[0]?.message?.content?.trim() || "";
+                const choice = response.choices[0];
+                if (choice?.finish_reason === "length") {
+                    throw new LearnOutputTruncated();
+                }
+                return choice?.message?.content?.trim() || "";
             },
         },
         chat: {

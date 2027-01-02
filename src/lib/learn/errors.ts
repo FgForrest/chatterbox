@@ -20,10 +20,19 @@ export class LearnOutputUnusable extends Error {
     }
 }
 
+/** A bridge reply that reached its output token limit. */
+export class LearnOutputTruncated extends Error {
+    constructor() {
+        super("The model reached its output token limit");
+        this.name = "LearnOutputTruncated";
+    }
+}
+
 /** Whether a Learn failure is final (the queue must not retry it). */
 export function isFinalLearnError(error: unknown): boolean {
     return (
         error instanceof LearnToolBudgetExhausted ||
-        error instanceof LearnOutputUnusable
+        error instanceof LearnOutputUnusable ||
+        error instanceof LearnOutputTruncated
     );
 }

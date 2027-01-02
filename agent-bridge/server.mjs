@@ -264,13 +264,13 @@ async function pictureFiles(dir, pictures) {
     return paths;
 }
 
-async function runCodex(model, { messages, prompt, extensions, pictures }, signal) {
+async function runCodex(model, { messages, prompt, extensions, pictures, maxOutputTokens }, signal) {
     return withRequestDir(async (dir) => {
         const outPath = join(dir, "last-message.txt");
         const { options, env } = await extensionOptions("codex", dir, extensions);
         const input = await promptInput(dir, messages);
         const picturePaths = await pictureFiles(dir, pictures);
-        const run = (modelArgs, stdinText, extraEnv = {}) =>
+        const run = (modelArgs, stdinText, extraEnv = {}, readCutoff) =>
             execCli(
                 CODEX_BIN,
                 buildArgs(
@@ -289,12 +289,14 @@ async function runCodex(model, { messages, prompt, extensions, pictures }, signa
                 extensions.mcp ? [extensions.mcp.token] : [],
                 signal,
                 stdinText,
+                readCutoff,
             );
         const stdinText = buildPrompt(input.messages);
-        const { stdout } = PRIVATE_MODELS.includes(model)
-            ? await runOnPrivateServer(run, stdinText, extensions)
+        const { stdout, cutoff } = PRIVATE_MODELS.includes(model)
+            ? await runOnPrivateServer(run, stdinText, extensions, maxOutputTokens)
             : await run([], stdinText);
 
+        if (cutoff) return cutoff;
         const text = (await readFile(outPath, "utf8")).trim();
         if (!text) {
             throw new BridgeError(
@@ -307,17 +309,19 @@ async function runCodex(model, { messages, prompt, extensions, pictures }, signa
 }
 
 /** One Codex run against the operator's server, through its own adapter. */
-async function runOnPrivateServer(run, stdinText, extensions) {
+async function runOnPrivateServer(run, stdinText, extensions, maxOutputTokens) {
     const adapter = await openResponsesAdapter({
         upstream: PRIVATE_SERVER,
         namespace: CODEX_TOOL_NAMESPACE,
         tools: extensions.mcp?.tools,
+        maxOutputTokens,
     });
     try {
         return await run(
             privateProviderArgs(adapter.baseUrl, PRIVATE_CONTEXT_TOKENS),
             extensions.mcp ? `${stdinText}\n\n${TOOL_REMINDER}` : stdinText,
             withoutLoopbackProxy(process.env),
+            () => adapter.cutoff,
         );
     } finally {
         adapter.close();
@@ -339,6 +343,7 @@ function execCli(
     secrets = [],
     signal = undefined,
     stdinText = prompt,
+    readCutoff = undefined,
 ) {
     return new Promise((resolve, reject) => {
         // The caller went away: nobody reads the answer, and the CLI would
@@ -420,6 +425,11 @@ function execCli(
             if (timedOut) return;
             if (abandoned) {
                 reject(new BridgeError(499, "the client closed the request"));
+                return;
+            }
+            const cutoff = readCutoff?.();
+            if (cutoff) {
+                resolve({ cutoff });
                 return;
             }
             if (code !== 0) {
@@ -580,9 +590,10 @@ async function handleChatCompletions(req, res) {
         throw new BridgeError(400, "`messages` contained no usable content");
     }
 
-    // `temperature` and `max_tokens` are accepted and dropped:
-    // neither CLI exposes them. Worth stating rather than pretending --
-    // replies come out at the agent's own defaults.
+    // Both CLIs ignore temperature. Only the private adapter uses a token limit.
+    const limit = payload.max_completion_tokens ?? payload.max_tokens;
+    const maxOutputTokens =
+        Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
     const extensions = parseExtensions(payload, MCP_URL);
 
     // A caller that gives up (its own timeout) takes its CLI with it.
@@ -592,11 +603,14 @@ async function handleChatCompletions(req, res) {
     });
 
     const startedAt = Date.now();
-    const request = { messages: payload.messages, prompt, extensions, pictures };
-    const { content, usage } = await withSlot(
+    const request = { messages: payload.messages, prompt, extensions, pictures, maxOutputTokens };
+    const { content, usage, finishReason } = await withSlot(
         () => RUNNERS[backend](model, request, abandon.signal),
         abandon.signal,
     );
+    if (abandon.signal.aborted) {
+        throw new BridgeError(499, "the client closed the request");
+    }
     const elapsedMs = Date.now() - startedAt;
 
     // `model` came off the request body. `resolveBackend` already
@@ -610,10 +624,11 @@ async function handleChatCompletions(req, res) {
             `reply_bytes=${Buffer.byteLength(content)} ms=${elapsedMs}` +
             (extensions.mcp ? ` tools=${extensions.mcp.tools.length}` : "") +
             (extensions.schema ? " schema=1" : "") +
-            (pictures.length > 0 ? ` pictures=${pictures.length}` : ""),
+            (pictures.length > 0 ? ` pictures=${pictures.length}` : "") +
+            (finishReason === "length" ? " cut=1" : ""),
     );
 
-    sendJson(res, 200, chatCompletion(model, content, randomUUID(), Date.now(), usage));
+    sendJson(res, 200, chatCompletion(model, content, randomUUID(), Date.now(), usage, finishReason));
 }
 
 const server = createServer(async (req, res) => {
