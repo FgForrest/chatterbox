@@ -55,9 +55,9 @@ const ALLOWED: Record<string, string> = {
     "lib/folders/restricted-folders.ts":
         "Authorized restrict/lift lifecycle and preview distinguish other open placements.",
     "lib/profiles/placement-binding.ts":
-        "Withheld placements cannot select Organization processing profiles.",
+        "Profile binding considers withheld placements through the owner's live audience access.",
     "lib/profiles/resolve-for-placement.ts":
-        "Folder defaults are authorized and restricted folders never select placement profiles.",
+        "Restricted folder defaults require current audience membership or curator authority.",
     "lib/pipeline/arrival-context.ts":
         "Stable folder ownership and explicit agenda filing select arrival tree locking before insertion.",
     "lib/pipeline/share-intent.ts":

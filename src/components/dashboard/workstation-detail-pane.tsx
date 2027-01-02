@@ -61,6 +61,7 @@ interface Props {
         attributionSource?: string,
         retranscribe?: boolean,
         language?: string,
+        profileId?: string,
     ) => void;
     /** Called after a browser-side transcription completes (refresh data). */
     onTranscribeComplete?: () => void;
@@ -451,10 +452,15 @@ function WorkstationDetailContent({
                                         onChanged={onArtifactsChanged}
                                         onFolderCreated={onFolderCreated}
                                         canCurate={canCurate}
-                                        onTranscribe={(retranscribe) =>
+                                        onTranscribe={(
+                                            retranscribe,
+                                            profileId,
+                                        ) =>
                                             onTranscribe(
                                                 undefined,
                                                 retranscribe,
+                                                undefined,
+                                                profileId,
                                             )
                                         }
                                         onLearn={openLearnReview}

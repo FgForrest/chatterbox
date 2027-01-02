@@ -1,6 +1,11 @@
-import { type EnqueueJobResult, enqueueJob } from "@/db/queries/async-jobs";
+import {
+    type EnqueueJobResult,
+    enqueueJob,
+    pipelineJobTransaction,
+} from "@/db/queries/async-jobs";
 import { nudge } from "@/lib/jobs/nudge";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
+import { mayEnqueueAutomaticStepInTx } from "@/lib/profiles/automatic";
 import { recordingLanguage } from "@/lib/recordings/language";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
 import type { TranscriptSource } from "@/lib/transcription/persist";
@@ -15,6 +20,7 @@ export interface TranscriptionJobPayload {
     recordingId: string;
     trigger: "manual" | "sync" | "upload" | "pipeline";
     providerId?: string;
+    profileRevisionId?: string;
     model?: string;
     attributionSource?: TranscriptSource;
     language?: string;
@@ -48,6 +54,19 @@ export function parseTranscriptionJobPayload(
         throw new InvalidJobPayloadError(
             TRANSCRIPTION_JOB_KIND,
             "providerId must be a string when present",
+        );
+    }
+    if (
+        raw.profileRevisionId !== undefined &&
+        (typeof raw.profileRevisionId !== "string" ||
+            !raw.profileRevisionId ||
+            raw.providerId !== undefined ||
+            raw.trigger !== "manual" ||
+            raw.view === "org")
+    ) {
+        throw new InvalidJobPayloadError(
+            TRANSCRIPTION_JOB_KIND,
+            "profileRevisionId requires private manual transcription without a provider override",
         );
     }
     if (raw.model !== undefined && typeof raw.model !== "string") {
@@ -99,6 +118,9 @@ export function parseTranscriptionJobPayload(
         recordingId: raw.recordingId,
         trigger: raw.trigger,
         providerId: raw.providerId,
+        ...(raw.profileRevisionId
+            ? { profileRevisionId: raw.profileRevisionId }
+            : {}),
         model: raw.model,
         ...(typeof raw.language === "string" ? { language: raw.language } : {}),
         attributionSource,
@@ -107,19 +129,33 @@ export function parseTranscriptionJobPayload(
     };
 }
 
-/** Queue transcription, or return the active job for this recording. */
-export async function enqueueTranscriptionJob(input: {
+interface EnqueueTranscriptionInput {
     userId: string;
     recordingId: string;
     trigger: "manual" | "sync" | "upload" | "pipeline";
     providerId?: string;
+    profileRevisionId?: string;
     model?: string;
     attributionSource?: TranscriptSource;
     language?: string;
     force?: boolean;
     view?: RecordingView;
-}): Promise<EnqueueJobResult> {
-    const enqueued = await enqueueJob({
+}
+
+/** Queue transcription, or return the active job for this recording. */
+export function enqueueTranscriptionJob(
+    input: EnqueueTranscriptionInput & { trigger: "manual" },
+    executor?: Parameters<typeof enqueueJob>[1],
+): Promise<EnqueueJobResult>;
+export function enqueueTranscriptionJob(
+    input: EnqueueTranscriptionInput,
+    executor?: Parameters<typeof enqueueJob>[1],
+): Promise<EnqueueJobResult | null>;
+export async function enqueueTranscriptionJob(
+    input: EnqueueTranscriptionInput,
+    executor?: Parameters<typeof enqueueJob>[1],
+): Promise<EnqueueJobResult | null> {
+    const request = {
         userId: input.userId,
         kind: TRANSCRIPTION_JOB_KIND,
         subjectId: recordingJobSubject(
@@ -135,6 +171,9 @@ export async function enqueueTranscriptionJob(input: {
             recordingId: input.recordingId,
             trigger: input.trigger,
             ...(input.providerId ? { providerId: input.providerId } : {}),
+            ...(input.profileRevisionId
+                ? { profileRevisionId: input.profileRevisionId }
+                : {}),
             ...(input.model ? { model: input.model } : {}),
             ...(input.language ? { language: input.language } : {}),
             ...(input.attributionSource
@@ -143,7 +182,27 @@ export async function enqueueTranscriptionJob(input: {
             force: input.force ?? false,
             ...(input.view === "org" ? { view: "org" } : {}),
         },
-    });
-    if (enqueued.created) nudge();
+    };
+    const queueAutomatic = async (tx: NonNullable<typeof executor>) => {
+        if (
+            !(await mayEnqueueAutomaticStepInTx(
+                tx,
+                { itemId: input.recordingId, userId: input.userId },
+                "transcribe",
+                input.view,
+            ))
+        )
+            return null;
+        return enqueueJob(request, tx);
+    };
+    const enqueued =
+        input.trigger !== "manual"
+            ? await (executor
+                  ? queueAutomatic(executor)
+                  : pipelineJobTransaction(queueAutomatic))
+            : executor
+              ? await enqueueJob(request, executor)
+              : await enqueueJob(request);
+    if (enqueued?.created && !executor) nudge();
     return enqueued;
 }

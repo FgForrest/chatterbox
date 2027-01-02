@@ -9,6 +9,7 @@ import {
     usageAttemptFetch,
 } from "@/lib/ai/usage-attempt";
 import { providerBaseUrl } from "@/lib/ai/validate-base-url";
+import { stepIsAutomatic } from "@/lib/profiles/automatic";
 import { resolveTitlePrompt } from "@/lib/profiles/prompts";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
@@ -52,6 +53,11 @@ export async function generateTitleFromTranscription(
         automatic ? "title" : undefined,
         automatic ? jobId : undefined,
     );
+    if (
+        automatic &&
+        (profile.manualOnly || !stepIsAutomatic(profile.settings, "title"))
+    )
+        return null;
     const settings = profile.settings as ProfileSettings;
     let contentLanguage = detectedLanguage;
     if (contentLanguage === undefined) {

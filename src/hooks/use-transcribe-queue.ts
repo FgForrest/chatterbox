@@ -113,6 +113,7 @@ export function useTranscribeQueue({ onTranscribeComplete }: Options) {
             view: RecordingView = "private",
             retranscribe = false,
             language?: string,
+            profileId?: string,
         ) => {
             const key = recordingJobSubject(id, view);
             if (!beginTracking(key)) return;
@@ -125,6 +126,7 @@ export function useTranscribeQueue({ onTranscribeComplete }: Options) {
                         body: JSON.stringify({
                             attributionSource,
                             ...(language ? { language } : {}),
+                            ...(profileId ? { profileId } : {}),
                             ...(retranscribe ? { retranscribe: true } : {}),
                         }),
                     },

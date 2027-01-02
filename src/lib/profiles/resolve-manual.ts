@@ -9,7 +9,7 @@ import {
     resolveItemProfile,
 } from "./resolve";
 
-/** Resolve a manual run, falling back to the owner's live default if needed. */
+/** Resolve a manual run, preserving an explicit folder assignment on access failure. */
 export async function resolveManualItemProfile(
     itemId: string,
     view: RecordingView,
@@ -19,7 +19,11 @@ export async function resolveManualItemProfile(
     try {
         return await resolveItemProfile(itemId, view, ownerUserId, actorUserId);
     } catch (error) {
-        if (!(error instanceof AssignedProfileUnavailableError)) throw error;
+        if (
+            !(error instanceof AssignedProfileUnavailableError) ||
+            error.folderChosen
+        )
+            throw error;
         const [item] = await db
             .select({ kind: chatterItems.kind })
             .from(chatterItems)

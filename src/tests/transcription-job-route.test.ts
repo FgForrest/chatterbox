@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
     enqueueTranscriptionJob: vi.fn(),
     getActiveJob: vi.fn(),
     limit: vi.fn(),
+    readProcessing: vi.fn(),
+    resolveSelectedProfile: vi.fn(),
     select: vi.fn(),
     access: { exists: true },
     transcriptRows: [] as Array<{ id: string }>,
@@ -38,7 +40,11 @@ vi.mock("@/lib/sharing/access", async () => {
                     404,
                 );
             }
-            return { ownerUserId: userId, contentUserId: userId };
+            return {
+                ownerUserId: userId,
+                contentUserId: userId,
+                orgUserId: null,
+            };
         }),
     };
 });
@@ -49,6 +55,13 @@ vi.mock("@/db", () => ({
 vi.mock("@/db/queries/async-jobs", () => ({
     getActiveJob: mocks.getActiveJob,
 }));
+vi.mock("@/db/queries/profile-revision-guard", () => ({
+    withProfileRevisionGuard: (
+        _input: unknown,
+        enqueue: (executor: unknown) => unknown,
+    ) => enqueue({ select: mocks.select }),
+}));
+vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 vi.mock("@/lib/authz/curator", () => ({
     actsForOrganization: vi.fn().mockResolvedValue(false),
     userCuratesOrganizationNow: vi.fn().mockResolvedValue(false),
@@ -67,6 +80,12 @@ vi.mock("@/lib/auth-server", async () => {
 vi.mock("@/lib/transcription/transcription-job", () => ({
     enqueueTranscriptionJob: mocks.enqueueTranscriptionJob,
     TRANSCRIPTION_JOB_KIND: "transcription",
+}));
+vi.mock("@/lib/pipeline/state", () => ({
+    readProcessing: mocks.readProcessing,
+}));
+vi.mock("@/lib/profiles/resolve", () => ({
+    resolveSelectedProfile: mocks.resolveSelectedProfile,
 }));
 
 import { GET, POST } from "@/app/api/recordings/[id]/transcribe/route";
@@ -92,15 +111,21 @@ function request(method = "GET", body?: Record<string, unknown>) {
 describe("recording transcription jobs route", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mocks.select.mockReturnValue({
-            from: vi.fn().mockReturnValue({
-                where: vi.fn().mockReturnValue({ limit: mocks.limit }),
-            }),
-        });
+        const query = {
+            innerJoin: () => query,
+            where: () => query,
+            limit: mocks.limit,
+        };
+        mocks.select.mockReturnValue({ from: () => query });
         mocks.limit.mockImplementation(async () => mocks.transcriptRows);
         mocks.access.exists = true;
         mocks.transcriptRows = [];
         mocks.getActiveJob.mockResolvedValue(null);
+        mocks.readProcessing.mockResolvedValue(null);
+        mocks.resolveSelectedProfile.mockResolvedValue({
+            profile: { channel: "audio" },
+            revisionId: "internal-revision",
+        });
         mocks.enqueueTranscriptionJob.mockResolvedValue({
             job: { id: "job-1", status: "pending" },
             created: true,
@@ -149,6 +174,66 @@ describe("recording transcription jobs route", () => {
             status: "processing",
             created: false,
         });
+        expect(mocks.enqueueTranscriptionJob).not.toHaveBeenCalled();
+    });
+
+    it("freezes the selected audio profile for Transcribe now", async () => {
+        const response = await POST(
+            request("POST", { profileId: "internal" }),
+            context,
+        );
+        expect(response.status).toBe(202);
+        expect(mocks.resolveSelectedProfile).toHaveBeenCalledWith(
+            expect.objectContaining({
+                profileId: "internal",
+                actorUserId: "user-1",
+            }),
+        );
+        expect(mocks.enqueueTranscriptionJob).toHaveBeenCalledWith(
+            expect.objectContaining({ profileRevisionId: "internal-revision" }),
+            expect.anything(),
+        );
+    });
+
+    it("refuses to reuse a job queued with a different provider selection", async () => {
+        mocks.getActiveJob.mockResolvedValue({
+            id: "job-auto",
+            userId: "user-1",
+            status: "pending",
+            payload: { trigger: "pipeline" },
+        });
+        const response = await POST(
+            request("POST", { profileId: "internal" }),
+            context,
+        );
+        expect(response.status).toBe(409);
+        expect(mocks.enqueueTranscriptionJob).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        "filed",
+        "provider",
+        "mail",
+        "unavailable",
+    ])("refuses a profile selection for %s", async (reason) => {
+        if (reason === "filed")
+            mocks.readProcessing.mockResolvedValue({
+                phases: { categorize: { state: "done" } },
+            });
+        if (reason === "mail")
+            mocks.resolveSelectedProfile.mockResolvedValue({
+                profile: { channel: "mail" },
+            });
+        if (reason === "unavailable")
+            mocks.resolveSelectedProfile.mockResolvedValue(null);
+        const response = await POST(
+            request("POST", {
+                profileId: "internal",
+                ...(reason === "provider" ? { providerId: "another" } : {}),
+            }),
+            context,
+        );
+        expect(response.status).toBe(400);
         expect(mocks.enqueueTranscriptionJob).not.toHaveBeenCalled();
     });
 

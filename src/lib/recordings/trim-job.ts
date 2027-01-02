@@ -42,6 +42,7 @@ import {
     StepFailedError,
 } from "@/lib/pipeline/outcome";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
+import { stepIsAutomatic } from "@/lib/profiles/automatic";
 import { resolveStepProvider } from "@/lib/profiles/providers";
 import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { consumeRateLimitBucket } from "@/lib/rate-limit";
@@ -86,18 +87,6 @@ export async function queueTrim(
     recordingId: string,
     input: ContentRevisionInput,
 ): Promise<void> {
-    const profile = await resolveItemProfile(
-        recordingId,
-        "private",
-        userId,
-        userId,
-        "trim",
-    );
-    if (
-        !("trim" in profile.settings.steps) ||
-        !profile.settings.steps.trim.automatic
-    )
-        return;
     await pipelineJobTransaction(async (tx) => {
         const snapshot = await readTrimSnapshot(tx, userId, recordingId);
         if (!snapshot) return;
@@ -114,10 +103,16 @@ export async function queueTrim(
             .for("update")
             .limit(1);
         if (!processing || effectiveManualOnly(processing)) return;
-        const selectedRevision =
-            processing.phases.categorize?.placementProfile?.profileRevisionId ??
-            processing.profileRevisionId;
-        if (selectedRevision && selectedRevision !== profile.revisionId) return;
+        const profile = await resolveItemProfile(
+            recordingId,
+            "private",
+            userId,
+            userId,
+            undefined,
+            undefined,
+            tx,
+        );
+        if (!stepIsAutomatic(profile.settings, "trim")) return;
         const previous = processing.phases.trim;
         if (
             (trimHolds(previous) && previous?.state !== "outdated") ||

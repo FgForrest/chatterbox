@@ -307,7 +307,7 @@ interface ItemWorkflowProps extends FolderActions {
     canWithdraw?: boolean;
     view?: "private" | "org";
     onChanged?: () => void;
-    onTranscribe?: (retranscribe?: boolean) => void;
+    onTranscribe?: (retranscribe?: boolean, profileId?: string) => void;
     onLearn?: () => void;
     onSummary?: () => void;
     onReviewLearn?: () => void;
@@ -1004,7 +1004,9 @@ export function ItemWorkflow({
                             mode={filingMode}
                             reason={profileReason}
                             onFolderCreated={onFolderCreated}
-                            onTranscribe={() => onTranscribe?.(false)}
+                            onTranscribe={(profileId) =>
+                                onTranscribe?.(false, profileId)
+                            }
                             onSubmit={submitCategorize}
                             onStale={() => {
                                 loadPanel(true);

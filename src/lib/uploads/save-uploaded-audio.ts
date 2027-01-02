@@ -177,6 +177,9 @@ export async function saveUploadedAudio(
                         ),
                         profile: profileResolution?.profile ?? null,
                         manualOnly: profileResolution?.manualOnly ?? false,
+                        ...(profileResolution?.source
+                            ? { profileSource: profileResolution.source }
+                            : {}),
                     }),
             },
         );

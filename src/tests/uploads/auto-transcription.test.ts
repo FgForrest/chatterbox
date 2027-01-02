@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     select: vi.fn(),
     transcribeRecording: vi.fn(),
     allowManualArtifactGeneration: vi.fn(),
+    tx: {},
 }));
 
 vi.mock("@/db", () => ({
@@ -16,6 +17,11 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/db/queries/async-jobs", () => ({
     enqueueJob: mocks.enqueueJob,
+    pipelineJobTransaction: (run: (tx: object) => Promise<unknown>) =>
+        run(mocks.tx),
+}));
+vi.mock("@/lib/profiles/automatic", () => ({
+    mayEnqueueAutomaticStepInTx: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: mocks.nudge }));
 vi.mock("@/lib/transcription/transcribe-recording", () => ({
@@ -74,6 +80,7 @@ describe("automatic upload transcription", () => {
 
         expect(mocks.enqueueJob).toHaveBeenCalledWith(
             expect.objectContaining({ subjectId: "recording-1" }),
+            mocks.tx,
         );
         expect(mocks.nudge).toHaveBeenCalledTimes(1);
     });

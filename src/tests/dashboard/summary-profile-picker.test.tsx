@@ -5,8 +5,10 @@ import {
     cleanup,
     fireEvent,
     render,
+    renderHook,
     screen,
     waitFor,
+    within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ItemProcessingPresentation } from "@/lib/pipeline/presentation";
@@ -65,6 +67,7 @@ vi.mock("@/hooks/use-learn-follow-ups", () => ({
 
 import { TranscriptionPanel } from "@/components/dashboard/transcription-panel";
 import * as SelectComponents from "@/components/ui/select";
+import { useTranscriptionSummary } from "@/hooks/use-transcription-summary";
 
 function processing(
     overrides: Partial<ItemProcessingPresentation> = {},
@@ -152,13 +155,18 @@ function renderSummary(processingState: ItemProcessingPresentation) {
 describe("per-run summary profile picker", () => {
     let requests: Array<{ url: string; method: string; body: unknown }>;
     let itemProfileId: string | null;
+    let itemProfileSource: "folder" | "manual" | undefined;
     let profiles: Array<Record<string, unknown>>;
+    let summaryProfileId: string | null;
 
     beforeEach(() => {
         requests = [];
+        summaryProfileId = null;
         followUps.held = false;
         followUps.correcting = false;
         itemProfileId = "interview-profile";
+        itemProfileSource = undefined;
+        localStorage.removeItem("summary-profile:audio:interview-profile");
         profiles = [
             {
                 id: "default-profile",
@@ -219,10 +227,12 @@ describe("per-run summary profile picker", () => {
                 }
                 if (url.includes("/summary")) {
                     return Response.json({
-                        summary: null,
+                        summary: summaryProfileId ? "Previous summary" : null,
+                        profileId: summaryProfileId,
                         source: "riffado",
                         availableSources: [],
                         itemProfileId,
+                        itemProfileSource,
                     });
                 }
                 return Response.json({ speakers: [] });
@@ -358,6 +368,204 @@ describe("per-run summary profile picker", () => {
                 })
             ).getAttribute("data-state"),
         ).toBe("checked");
+    });
+
+    it.each([
+        "folder",
+        "manual",
+        undefined,
+    ] as const)("uses the right profile with a remembered override and a %s assignment", async (source) => {
+        itemProfileSource = source;
+        localStorage.setItem(
+            "summary-profile:audio:interview-profile",
+            "default-profile",
+        );
+        renderSummary(processing());
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Change summary profile",
+            }),
+        );
+        expect(
+            (
+                await screen.findByRole("option", {
+                    name: source ? "Interviews" : "Everyday recordings",
+                })
+            ).getAttribute("data-state"),
+        ).toBe("checked");
+        fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+        fireEvent.click(
+            screen.getAllByRole("button", { name: "Summarize" })[0],
+        );
+        await waitFor(() =>
+            expect(
+                requests.find(
+                    (request) =>
+                        request.url.includes("/summary") &&
+                        request.method === "POST",
+                )?.body,
+            ).toEqual(
+                source
+                    ? {}
+                    : { profileId: "default-profile", rememberedProfile: true },
+            ),
+        );
+    });
+
+    it.each([
+        "folder",
+        "manual",
+    ] as const)("marks a remembered recipe as implicit while the %s assignment refreshes", async (source) => {
+        localStorage.setItem(
+            "summary-profile:audio:interview-profile",
+            "default-profile",
+        );
+        const refresh = Promise.withResolvers<Response>();
+        const refreshing = Promise.withResolvers<void>();
+        const baseFetch = vi.mocked(fetch).getMockImplementation();
+        if (!baseFetch) throw new Error("Missing fetch implementation");
+        vi.mocked(fetch).mockImplementation((input, init) => {
+            if (
+                itemProfileSource &&
+                String(input).includes("/summary?") &&
+                !init?.method
+            ) {
+                refreshing.resolve();
+                return refresh.promise;
+            }
+            return baseFetch(input, init);
+        });
+        const { result, rerender } = renderHook(
+            ({ version }) =>
+                useTranscriptionSummary({
+                    recordingId: "recording-1",
+                    version,
+                    transcriptionText: "Interview transcript",
+                }),
+            { initialProps: { version: "1" } },
+        );
+        await waitFor(() =>
+            expect(result.current.summaryProfileId).toBe("default-profile"),
+        );
+        itemProfileSource = source;
+        rerender({ version: "2" });
+        await refreshing.promise;
+        try {
+            await act(() => result.current.handleSummarize());
+            expect(
+                requests.find(({ method }) => method === "POST")?.body,
+            ).toEqual({
+                profileId: "default-profile",
+                rememberedProfile: true,
+            });
+        } finally {
+            refresh.resolve(
+                Response.json({ itemProfileId, itemProfileSource }),
+            );
+        }
+    });
+
+    it("preselects the folder profile when the previous summary used an override", async () => {
+        itemProfileSource = "folder";
+        summaryProfileId = "default-profile";
+        localStorage.setItem(
+            "summary-profile:audio:interview-profile",
+            summaryProfileId,
+        );
+        renderSummary(processing());
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Change summary profile",
+            }),
+        );
+        expect(
+            (
+                await screen.findByRole("option", { name: "Interviews" })
+            ).getAttribute("data-state"),
+        ).toBe("checked");
+        fireEvent.click(
+            screen.getByRole("option", { name: "Everyday recordings" }),
+        );
+        await waitFor(() =>
+            expect(
+                requests
+                    .filter(
+                        (request) =>
+                            request.url.includes("/summary") &&
+                            request.method === "POST",
+                    )
+                    .map(({ body }) => body),
+            ).toEqual([{ profileId: "default-profile" }]),
+        );
+        await waitFor(() =>
+            expect(
+                screen
+                    .getAllByRole("button", { name: "Re-summarize" })[0]
+                    .hasAttribute("disabled"),
+            ).toBe(false),
+        );
+        fireEvent.click(
+            screen.getAllByRole("button", { name: "Re-summarize" })[0],
+        );
+        await waitFor(() =>
+            expect(
+                requests
+                    .filter(
+                        (request) =>
+                            request.url.includes("/summary") &&
+                            request.method === "POST",
+                    )
+                    .map(({ body }) => body),
+            ).toEqual([{ profileId: "default-profile" }, {}]),
+        );
+    });
+
+    it("uses the assigned profile after cancelling a picker override for an edited summary", async () => {
+        itemProfileSource = "folder";
+        summaryProfileId = "interview-profile";
+        const baseFetch = vi.mocked(fetch).getMockImplementation();
+        if (!baseFetch) throw new Error("Missing fetch implementation");
+        vi.mocked(fetch).mockImplementation(async (input, init) => {
+            const response = await baseFetch(input, init);
+            if (!String(input).includes("/summary?")) return response;
+            return Response.json({
+                ...(await response.json()),
+                editedAt: "2026-10-15T00:00:00.000Z",
+                summaryId: "edited-summary",
+                revision: 1,
+            });
+        });
+        renderSummary(processing());
+        fireEvent.click(
+            await screen.findByRole("button", {
+                name: "Change summary profile",
+            }),
+        );
+        fireEvent.click(
+            await screen.findByRole("option", { name: "Everyday recordings" }),
+        );
+        fireEvent.click(
+            within(await screen.findByRole("dialog")).getByRole("button", {
+                name: "Cancel",
+            }),
+        );
+        fireEvent.click(
+            screen.getAllByRole("button", { name: "Re-summarize" })[0],
+        );
+        fireEvent.click(
+            within(await screen.findByRole("dialog")).getByRole("button", {
+                name: "Re-summarize",
+            }),
+        );
+        await waitFor(() =>
+            expect(
+                requests.find(({ method }) => method === "POST")?.body,
+            ).toEqual({
+                replaceEdited: true,
+                summaryId: "edited-summary",
+                revision: 1,
+            }),
+        );
     });
 
     it("does not generate for the same profile or twice for duplicate picker events with the real hook", async () => {

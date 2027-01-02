@@ -23,6 +23,8 @@ import {
     processingProfiles,
     recordingFolderAssignments,
     recordingFolders,
+    recordings,
+    transcriptions,
 } from "@/db/schema";
 import { requireApiSession } from "@/lib/auth-server";
 import { userCuratesOrganizationNow } from "@/lib/authz/curator";
@@ -49,11 +51,74 @@ import { loadFolderWriteProcessing } from "@/lib/pipeline/presentation";
 import { recordIntendedPlacementInTx } from "@/lib/pipeline/share-intent";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
+import type { PhaseRecord } from "@/lib/pipeline/types";
+import { bindPlacementProfileInTx } from "@/lib/profiles/placement-binding";
 import { resolveSelectedProfile } from "@/lib/profiles/resolve";
 import { resolveChannelDefaultProfile } from "@/lib/profiles/resolve-for-placement";
 import type { ProfileRecord } from "@/lib/profiles/store";
 
 type IdContext = { params: Promise<{ id: string }> };
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function matchesEarlyTranscript(
+    tx: Tx,
+    ownerUserId: string,
+    itemId: string,
+    transcript: PhaseRecord | undefined,
+    profile: ProfileRecord,
+    revisionId: string | null,
+): Promise<boolean> {
+    if (
+        transcript?.state !== "done" ||
+        (transcript.inputs &&
+            transcript.inputs.contentSourceId !== "riffado") ||
+        !revisionId ||
+        profile.currentRevisionId !== revisionId ||
+        !("transcribe" in profile.settings.steps)
+    )
+        return false;
+    const step = profile.settings.steps.transcribe;
+    if (!step.provider) return false;
+    const [stored] = await tx
+        .select({
+            inputs: transcriptions.inputs,
+            audioMd5: recordings.fileMd5,
+        })
+        .from(transcriptions)
+        .innerJoin(
+            recordings,
+            and(
+                eq(recordings.id, transcriptions.recordingId),
+                eq(recordings.userId, ownerUserId),
+            ),
+        )
+        .where(
+            and(
+                eq(transcriptions.recordingId, itemId),
+                eq(transcriptions.userId, ownerUserId),
+                transcript.inputs
+                    ? and(
+                          eq(transcriptions.id, transcript.inputs.contentId),
+                          eq(
+                              transcriptions.revision,
+                              transcript.inputs.contentRevision,
+                          ),
+                      )
+                    : undefined,
+                eq(transcriptions.source, "riffado"),
+                eq(transcriptions.profileRevisionId, revisionId),
+            ),
+        )
+        .limit(1);
+    return Boolean(
+        stored?.inputs &&
+            stored.inputs.contentId === itemId &&
+            stored.inputs.contentRevision === stored.audioMd5 &&
+            stored.inputs.language === (step.language || null) &&
+            stored.inputs.profileProviderId === step.provider.credentialId,
+    );
+}
 
 const categorizeSchema = z
     .object({
@@ -292,6 +357,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
             "filed" | "withheld" | "intended" | "unchanged"
         >();
         const organizationRootPlacementIds: string[] = [];
+        let removedWithheldPlacement = false;
         if (orgUserId) {
             const sharedPlacements = await tx
                 .select({
@@ -383,6 +449,7 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
                 ({ folderId, withheld }) =>
                     withheld && !intendedFolderIds.includes(folderId),
             );
+            removedWithheldPlacement = removed.length > 0;
             for (const { folderId } of removed) {
                 await notifyRestrictedAudienceInTx(tx, folderId);
                 await tx
@@ -572,6 +639,23 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
                   now.toISOString(),
               )
             : current?.phases;
+        if (
+            profileChanged &&
+            phases &&
+            !current.profileId &&
+            current.phases.categorize?.state !== "done" &&
+            selectedProfile &&
+            (await matchesEarlyTranscript(
+                tx,
+                ownerUserId,
+                itemId,
+                current.phases.transcribe,
+                selectedProfile,
+                profileRevisionId,
+            ))
+        ) {
+            phases.transcribe = current.phases.transcribe;
+        }
         await tx
             .update(itemProcessing)
             .set({
@@ -602,6 +686,13 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
                         ? "manual"
                         : (current?.phases.categorize?.profileChoice ??
                           "placement"),
+                profileSource:
+                    parsed.data.profileId || parsed.data.manualOnly
+                        ? undefined
+                        : selectedProfile &&
+                            placementResolution.status === "resolved"
+                          ? placementResolution.source
+                          : current?.phases.categorize?.profileSource,
                 ...(parsed.data.profileId || parsed.data.manualOnly
                     ? { placementProfile: undefined, heldProfiles: undefined }
                     : {
@@ -614,6 +705,14 @@ export const POST = apiHandler<IdContext>(async (request, context) => {
                 at: now.toISOString(),
             },
         );
+        if (orgUserId && removedWithheldPlacement && !selectedProfile)
+            await bindPlacementProfileInTx(tx, {
+                itemId,
+                ownerUserId,
+                orgUserId,
+                canReadRestricted: canCurate,
+                withdrawal: true,
+            });
         return {
             advance,
             organizationIntentChanged,

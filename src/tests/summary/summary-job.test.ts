@@ -30,6 +30,9 @@ vi.mock("@/db/queries/profile-revision-guard", () => ({
     ) => queue(),
 }));
 vi.mock("@/lib/org/config", () => ({ getOrgUserId: async () => null }));
+vi.mock("@/lib/profiles/automatic", () => ({
+    mayEnqueueAutomaticStepInTx: vi.fn().mockResolvedValue(true),
+}));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
 
 import { enqueueJob } from "@/db/queries/async-jobs";

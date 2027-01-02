@@ -162,6 +162,7 @@ export function SummaryWidget({
         summaryProgress,
         summaryElapsedMs,
         summaryProfileId = "",
+        useAssignedProfile,
         setSummaryProfileId,
         summaryProfileOptions = [],
         summaryProfilesLoading = false,
@@ -387,6 +388,9 @@ export function SummaryWidget({
     }, [isSummarizing, recheckSummary]);
     const taskState = useRecordingTasks(itemId, summariesMade);
 
+    const pickerProfileId = useAssignedProfile
+        ? summaryProfileId
+        : (summaryData?.profileId ?? summaryProfileId);
     const selectedProfileName = summaryProfileOptions.find(
         (profile) => profile.id === summaryProfileId,
     )?.name;
@@ -764,18 +768,10 @@ export function SummaryWidget({
                                     onOpenChange={(next) => {
                                         if (!next) setProfileEditing(false);
                                     }}
-                                    value={
-                                        summaryData?.profileId ??
-                                        summaryProfileId
-                                    }
+                                    value={pickerProfileId}
                                     onValueChange={(next) => {
                                         setProfileEditing(false);
-                                        if (
-                                            next ===
-                                            (summaryData?.profileId ??
-                                                summaryProfileId)
-                                        )
-                                            return;
+                                        if (next === pickerProfileId) return;
                                         setSummaryProfileId(next);
                                         if (hasSummary) requestSummary(next);
                                     }}

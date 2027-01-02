@@ -1970,7 +1970,7 @@ async function deferUnprofiledRecordingInTx(
         folderIds: [folderId],
         view: "org",
         executor: tx,
-        isCurator: false,
+        isCurator: input.canReadRestricted ?? false,
         organizationUserId: orgUserId,
         ignoreItemAssignment: true,
         seedProfiles: false,
@@ -2016,6 +2016,7 @@ async function deferUnprofiledRecordingInTx(
         state: "done",
         reason: "categorized",
         profileChoice: "placement",
+        profileSource: resolution.source,
         generation: advance.requestedGeneration,
         at: new Date().toISOString(),
     });
@@ -2073,7 +2074,7 @@ export async function requireOrganizationPlacementFolder(
     return folder;
 }
 
-async function fileItemInOrganizationFolderInTx(
+async function placeItemInOrganizationFolderInTx(
     tx: Tx,
     input: {
         ownerUserId: string;
@@ -2085,6 +2086,7 @@ async function fileItemInOrganizationFolderInTx(
         taskTargets?: TaskTargetChanges;
         /** As for {@link addRecordingToFolder}. */
         guard?: (tx: Tx) => Promise<void>;
+        preserveFolderChoice?: boolean;
     },
 ): Promise<
     | { placement: "refused"; problems: ShareGateProblem[] }
@@ -2237,7 +2239,6 @@ async function fileItemInOrganizationFolderInTx(
             view: "private",
             reason: "placement",
         });
-        await bindPlacementProfileInTx(tx, input);
         return {
             placement: pruned.has(folder.id)
                 ? "unchanged"
@@ -2277,7 +2278,6 @@ async function fileItemInOrganizationFolderInTx(
         reason: "placement",
     });
     if (wasShared) {
-        await bindPlacementProfileInTx(tx, input);
         return { placement: pruned.has(folder.id) ? "unchanged" : "filed" };
     }
 
@@ -2302,8 +2302,17 @@ async function fileItemInOrganizationFolderInTx(
         ...knowledge.scopes,
         ...assignees,
     ]);
-    await bindPlacementProfileInTx(tx, input);
     return { placement: pruned.has(folder.id) ? "unchanged" : "shared" };
+}
+
+async function fileItemInOrganizationFolderInTx(
+    tx: Tx,
+    input: Parameters<typeof placeItemInOrganizationFolderInTx>[1],
+) {
+    const result = await placeItemInOrganizationFolderInTx(tx, input);
+    if (result.placement !== "refused" && result.placement !== "intended")
+        await bindPlacementProfileInTx(tx, input);
+    return result;
 }
 
 /**
@@ -2621,6 +2630,13 @@ export async function removeRecordingFromFolder(input: {
                         ),
                     );
                 await dropReleasedAudienceInTx(tx, currentTarget.folder.id);
+                await bindPlacementProfileInTx(tx, {
+                    itemId: input.recordingId,
+                    ownerUserId: input.userId,
+                    orgUserId: target.ownerId,
+                    canReadRestricted: canCurate,
+                    withdrawal: true,
+                });
                 await requestAdvanceInTx(tx, {
                     itemId: input.recordingId,
                     userId: input.userId,
@@ -2683,6 +2699,7 @@ export async function removeRecordingFromFolder(input: {
                     target.ownerId,
                     input.recordingId,
                     input.userId,
+                    { actorCanCurate: canCurate },
                 ),
             );
             const [owner] = await tx
@@ -2696,6 +2713,8 @@ export async function removeRecordingFromFolder(input: {
                         itemId: input.recordingId,
                         ownerUserId: owner.userId,
                         orgUserId: target.ownerId,
+                        canReadRestricted:
+                            owner.userId === input.userId && canCurate,
                     });
                 }
                 await requestAdvanceInTx(tx, {
@@ -2729,6 +2748,7 @@ export async function unshareRecording(
     const orgUserId = await getOrgUserId();
     if (!orgUserId) return false;
     await requireMayWithdraw(userId, recordingId, orgUserId);
+    const canCurate = await userCuratesOrganizationNow(userId);
     const withdrew = await retryOnDeadlock(() =>
         db.transaction(async (tx) => {
             await lockOrgTree(tx);
@@ -2748,7 +2768,13 @@ export async function unshareRecording(
             }
             await bumpScopeInTx(
                 tx,
-                await withdrawRecordingInTx(tx, orgUserId, recordingId, userId),
+                await withdrawRecordingInTx(
+                    tx,
+                    orgUserId,
+                    recordingId,
+                    userId,
+                    canCurate,
+                ),
             );
             const [owner] = await tx
                 .select({ userId: chatterItems.userId })
@@ -2784,6 +2810,7 @@ export async function withdrawRecordingInTx(
     orgUserId: string,
     recordingId: string,
     actorUserId: string,
+    actorCanCurate = false,
 ): Promise<Set<string>> {
     const orgFolderIds = (
         await tx
@@ -2802,7 +2829,9 @@ export async function withdrawRecordingInTx(
                 ),
             );
     }
-    return endSharingIfUnfiled(tx, orgUserId, recordingId, actorUserId);
+    return endSharingIfUnfiled(tx, orgUserId, recordingId, actorUserId, {
+        actorCanCurate,
+    });
 }
 
 /**
@@ -2897,6 +2926,11 @@ export async function endSharingIfUnfiled(
     orgUserId: string,
     recordingId: string,
     actorUserId: string,
+    options: {
+        actorCanCurate?: boolean;
+        preserveFolderChoice?: boolean;
+        deferProfileBinding?: boolean;
+    } = {},
 ): Promise<Set<string>> {
     const remaining = await tx
         .select({ folderId: recordingFolderAssignments.folderId })
@@ -2953,11 +2987,16 @@ export async function endSharingIfUnfiled(
             ),
         );
 
-    await bindPlacementProfileInTx(tx, {
-        itemId: recordingId,
-        ownerUserId: owner.userId,
-        orgUserId,
-    });
+    if (!options.deferProfileBinding)
+        await bindPlacementProfileInTx(tx, {
+            itemId: recordingId,
+            ownerUserId: owner.userId,
+            orgUserId,
+            canReadRestricted:
+                owner.userId === actorUserId && options.actorCanCurate,
+            preserveFolderChoice: options.preserveFolderChoice,
+            withdrawal: !options.preserveFolderChoice,
+        });
     await withdrawItemTaskHomesInTx(tx, {
         itemId: recordingId,
         ownerUserId: owner.userId,
@@ -3108,7 +3147,7 @@ export async function moveRecordingBetweenFolders(input: {
                 | "withheld"
                 | "unchanged" = "filed";
             if (to.scope === "org" && (boundary || from.scope !== to.scope)) {
-                const result = await fileItemInOrganizationFolderInTx(tx, {
+                const result = await placeItemInOrganizationFolderInTx(tx, {
                     ownerUserId: input.userId,
                     itemId: input.recordingId,
                     folderId: to.folder.id,
@@ -3195,6 +3234,7 @@ export async function moveRecordingBetweenFolders(input: {
                         organizationId,
                         input.recordingId,
                         input.userId,
+                        { deferProfileBinding: true },
                     ),
                 );
             }
@@ -3209,12 +3249,20 @@ export async function moveRecordingBetweenFolders(input: {
                 to.ownerId,
                 input.recordingId,
             );
-            if (to.scope === "org" && wasShared)
+            if (organizationId && placement !== "intended") {
                 await bindPlacementProfileInTx(tx, {
                     itemId: input.recordingId,
                     ownerUserId: source.userId,
-                    orgUserId: to.ownerId,
+                    orgUserId: organizationId,
+                    canReadRestricted:
+                        source.userId === input.userId && canCurate,
+                    destinationFolderId:
+                        to.scope === "org" && !pruned.has(to.folder.id)
+                            ? to.folder.id
+                            : undefined,
+                    withdrawal: from.scope === "org" && to.scope !== "org",
                 });
+            }
             await requestAdvanceInTx(tx, {
                 itemId: input.recordingId,
                 userId: source.userId,

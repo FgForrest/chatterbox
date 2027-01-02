@@ -18,7 +18,7 @@ import { db } from "@/db";
 import { type EnqueueJobResult, enqueueJob } from "@/db/queries/async-jobs";
 import { withProfileRevisionGuard } from "@/db/queries/profile-revision-guard";
 import { lockTrimRecording } from "@/db/queries/trim-state";
-import { chatterItems } from "@/db/schema";
+import { chatterItems, itemProcessing } from "@/db/schema";
 import { JobDeferredError } from "@/lib/jobs/deferred";
 import { nudge } from "@/lib/jobs/nudge";
 import { InvalidJobPayloadError } from "@/lib/jobs/types";
@@ -28,6 +28,7 @@ import {
 } from "@/lib/learn/correction-liveness";
 import { getOrgUserId } from "@/lib/org/config";
 import type { ContentRevisionInput } from "@/lib/pipeline/types";
+import { mayEnqueueAutomaticStepInTx } from "@/lib/profiles/automatic";
 import { type RecordingView, recordingJobSubject } from "@/lib/sharing/view";
 import { mayAutomaticallyReplaceSummary } from "@/lib/summary/replacement";
 import { readPreferredTranscriptInput } from "@/lib/transcription/read-source";
@@ -179,6 +180,7 @@ export interface EnqueueSummaryInput {
     recordingId: string;
     presetId?: string;
     profileRevisionId?: string;
+    rememberedProfile?: boolean;
     trigger: "manual" | "auto";
     view?: RecordingView;
     /** Not before this many ms from now (a rate limit's window). */
@@ -217,8 +219,9 @@ export async function enqueueSummaryJob(
             ? await getOrgUserId()
             : null;
     const queue = async (executor?: Parameters<typeof enqueueJob>[1]) => {
+        const owner = input.ownerUserId ?? input.userId;
+        const target = { itemId: input.recordingId, userId: owner };
         if (input.trigger === "auto" && executor) {
-            const owner = input.ownerUserId ?? input.userId;
             const recording = await lockTrimRecording(
                 executor,
                 owner,
@@ -272,6 +275,39 @@ export async function enqueueSummaryJob(
                 ))
             )
                 return null;
+            if (
+                !(await mayEnqueueAutomaticStepInTx(
+                    executor,
+                    target,
+                    "summary",
+                    input.view,
+                    input.userId,
+                ))
+            )
+                return null;
+        }
+        let profileRevisionId = input.profileRevisionId;
+        if (input.rememberedProfile && executor) {
+            const rows = await executor
+                .select({ phases: itemProcessing.phases })
+                .from(itemProcessing)
+                .where(
+                    and(
+                        eq(itemProcessing.itemId, input.recordingId),
+                        eq(itemProcessing.userId, owner),
+                        input.view === "org"
+                            ? undefined
+                            : eq(itemProcessing.view, "private"),
+                    ),
+                );
+            if (
+                rows.some(
+                    ({ phases: { categorize } }) =>
+                        categorize?.profileSource === "folder" ||
+                        categorize?.profileChoice === "manual",
+                )
+            )
+                profileRevisionId = undefined;
         }
         const request = {
             ...(input.delayMs ? { delayMs: input.delayMs } : {}),
@@ -326,9 +362,7 @@ export async function enqueueSummaryJob(
                     ? { expectedSummaryRevision: input.expectedSummaryRevision }
                     : {}),
                 ...(input.presetId ? { presetId: input.presetId } : {}),
-                ...(input.profileRevisionId
-                    ? { profileRevisionId: input.profileRevisionId }
-                    : {}),
+                ...(profileRevisionId ? { profileRevisionId } : {}),
                 trigger: input.trigger,
                 ...(input.view === "org" ? { view: "org" } : {}),
                 ...(input.rateLimited ? { rateLimited: true } : {}),
