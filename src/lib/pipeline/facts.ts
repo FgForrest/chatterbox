@@ -530,6 +530,8 @@ export async function gatherFacts(
                             ...synthesized.categorize,
                             profileChoice:
                                 storedPhases.categorize?.profileChoice,
+                            profileSource:
+                                storedPhases.categorize?.profileSource,
                             placementProfile:
                                 storedPhases.categorize?.placementProfile,
                             heldProfiles: storedPhases.categorize?.heldProfiles,
@@ -861,6 +863,7 @@ export async function gatherFacts(
                           profileRevisionId:
                               resolution.profile.currentRevisionId,
                           manualOnly: resolution.manualOnly,
+                          source: resolution.source,
                       },
                   }
                 : {}),

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { NextRequest } from "next/server";
 import postgres from "postgres";
@@ -12,6 +12,7 @@ import {
     vi,
 } from "vitest";
 import { POST as categorize } from "@/app/api/recordings/[id]/categorize/route";
+import { GET as getSummary } from "@/app/api/recordings/[id]/summary/route";
 import { completeJob } from "@/db/queries/async-jobs";
 import { listProviderRecoveryRowsInTx } from "@/db/queries/pipeline";
 import { bindPipelineJobInTx } from "@/db/queries/pipeline-jobs";
@@ -34,6 +35,7 @@ import {
     recordingFolders,
     recordings,
     recordingTasks,
+    restrictedFolderMembers,
     taskMentions,
     transcriptions,
     transcriptSpeakers,
@@ -46,16 +48,23 @@ import { encryptJsonField, encryptText } from "@/lib/encryption/fields";
 import {
     addRecordingToFolder,
     moveRecordingBetweenFolders,
+    removeRecordingFromFolder,
     unshareRecording,
 } from "@/lib/folders/folders";
+import { changeFolderRestriction } from "@/lib/folders/restricted-folders";
 import { changeTranscriptSpeaker } from "@/lib/knowledge/speaker-changes";
 import { startAutomaticLearn } from "@/lib/learn/auto-learn";
+import { startLearnRun } from "@/lib/learn/learn-job";
 import {
     isSummaryStale,
     refreshSummaryAfterCorrections,
     summaryRefreshDue,
 } from "@/lib/learn/summary-refresh";
 import { ensureOrgAccount } from "@/lib/org/account";
+import {
+    requestArrivalInTx,
+    resolveArrivalProfile,
+} from "@/lib/pipeline/arrival";
 import { gatherFacts } from "@/lib/pipeline/facts";
 import { pipelineMayQueue } from "@/lib/pipeline/pending";
 import { planAdvance } from "@/lib/pipeline/plan";
@@ -76,6 +85,8 @@ import { resolveItemProfile } from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import { defaultProfileSettings } from "@/lib/profiles/settings";
 import { storeGeneratedTitle } from "@/lib/recordings/generated-title";
+import { queueTrim, TRIM_JOB_KIND } from "@/lib/recordings/trim-job";
+import { resolveRecordingAccess } from "@/lib/sharing/access";
 import { taskFingerprint } from "@/lib/tasks/proposals";
 import { upsertEnhancement } from "@/lib/transcription/persist";
 import { requestAdvance } from "@/tests/helpers/pipeline";
@@ -653,6 +664,566 @@ const content = {
             );
         });
 
+        it("keeps a folder-chosen Organization revision and manual-only policy through sharing", async () => {
+            await db().delete(folderDefaultProfiles);
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, ORG_PROFILE));
+            const chosen = phases();
+            if (!chosen.categorize) throw new Error("Missing categorize phase");
+            Object.assign(chosen.categorize, { profileSource: "folder" });
+            await db()
+                .update(itemProcessing)
+                .set({
+                    profileId: OTHER_PROFILE,
+                    profileRevisionId: `${OTHER_PROFILE}-rev`,
+                    manualOnly: true,
+                    phases: chosen,
+                })
+                .where(eq(itemProcessing.itemId, ITEM));
+            await db()
+                .insert(processingProfileRevisions)
+                .values({
+                    id: "newer-revision",
+                    profileId: OTHER_PROFILE,
+                    settings: encryptText(
+                        JSON.stringify(defaultProfileSettings("audio")),
+                    ),
+                });
+            await db()
+                .update(processingProfiles)
+                .set({ currentRevisionId: "newer-revision" })
+                .where(eq(processingProfiles.id, OTHER_PROFILE));
+            await share();
+            expect(await resolved("summary")).toMatchObject({
+                revisionId: `${OTHER_PROFILE}-rev`,
+                manualOnly: true,
+            });
+            const current = await readProcessing(ITEM, "private", OWNER);
+            expect(current?.phases.categorize).toMatchObject({
+                profileSource: "folder",
+            });
+            expect(current?.phases.transcribe).toEqual(chosen.transcribe);
+            const summary = await getSummary(
+                new NextRequest(
+                    `https://example.com/api/recordings/${ITEM}/summary`,
+                ),
+                { params: Promise.resolve({ id: ITEM }) },
+            );
+            await expect(summary.json()).resolves.toMatchObject({
+                itemProfileId: OTHER_PROFILE,
+                itemProfileSource: "folder",
+            });
+        });
+
+        it("keeps the frozen folder choice when an edited default's folder is restricted and lifted", async () => {
+            await share();
+            await db().insert(folderDefaultProfiles).values({
+                folderId: "org-child",
+                channel: "audio",
+                profileId: OTHER_PROFILE,
+            });
+            await changeFolderRestriction(orgUserId, "org-child", "restrict");
+            expect((await resolved("summary")).revisionId).toBe(
+                `${ORG_PROFILE}-rev`,
+            );
+            await changeFolderRestriction(orgUserId, "org-child", "lift");
+            expect((await resolved("summary")).revisionId).toBe(
+                `${ORG_PROFILE}-rev`,
+            );
+        });
+
+        it("keeps the restricted folder's inherited revision when restricting and lifting", async () => {
+            await share();
+            await changeFolderRestriction(orgUserId, "org-child", "restrict");
+            expect(await resolved("summary")).toMatchObject({
+                revisionId: `${ORG_PROFILE}-rev`,
+            });
+            expect(
+                await db()
+                    .select({ withheld: recordingFolderAssignments.withheld })
+                    .from(recordingFolderAssignments)
+                    .where(eq(recordingFolderAssignments.itemId, ITEM)),
+            ).toEqual([{ withheld: true }]);
+            await changeFolderRestriction(orgUserId, "org-child", "lift");
+            expect(await resolved("summary")).toMatchObject({
+                revisionId: `${ORG_PROFILE}-rev`,
+            });
+        });
+
+        it("uses the restricted destination for a move from an open folder", async () => {
+            await share();
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    id: "queued-summary",
+                    userId: OWNER,
+                    subjectId: ITEM,
+                    kind: "summary",
+                    payload: { recordingId: ITEM, trigger: "auto" },
+                });
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "org-child",
+                toFolderId: "org-other",
+            });
+            expect(await resolved("summary", "queued-summary")).toMatchObject({
+                revisionId: `${OTHER_PROFILE}-rev`,
+            });
+        });
+
+        it("keeps the explicit Organization recipe through a move to an inheriting restricted folder", async () => {
+            await share();
+            await db()
+                .delete(folderDefaultProfiles)
+                .where(eq(folderDefaultProfiles.folderId, "org-other"));
+            await db()
+                .update(recordingFolders)
+                .set({
+                    parentId: (
+                        await db()
+                            .select({ parentId: recordingFolders.parentId })
+                            .from(recordingFolders)
+                            .where(eq(recordingFolders.id, "org-parent"))
+                    )[0]?.parentId,
+                })
+                .where(eq(recordingFolders.id, "org-other"));
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, OTHER_PROFILE));
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "org-child",
+                toFolderId: "org-other",
+            });
+            expect((await resolved("summary")).revisionId).toBe(
+                `${ORG_PROFILE}-rev`,
+            );
+            await changeFolderRestriction(orgUserId, "org-other", "lift");
+            expect((await resolved("summary")).revisionId).toBe(
+                `${ORG_PROFILE}-rev`,
+            );
+        });
+
+        it("settles queued automatic work under a restricted Nothing automatic choice", async () => {
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, ORG_PROFILE));
+            await db().insert(folderDefaultProfiles).values({
+                folderId: "org-child",
+                channel: "audio",
+                manualOnly: true,
+                profileId: null,
+            });
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    id: "queued-summary",
+                    userId: OWNER,
+                    subjectId: ITEM,
+                    kind: "summary",
+                    payload: { recordingId: ITEM, trigger: "auto" },
+                });
+            await changeFolderRestriction(orgUserId, "org-child", "restrict", [
+                OWNER,
+            ]);
+            await share();
+            expect(await resolved("summary")).toMatchObject({
+                revisionId: `${ORG_PROFILE}-rev`,
+                manualOnly: true,
+            });
+            const [job] = await db()
+                .select()
+                .from(asyncJobs)
+                .where(eq(asyncJobs.id, "queued-summary"));
+            expect(job?.result?.outcome).toEqual({
+                kind: "skipped",
+                reason: "manual_only",
+            });
+        });
+
+        it("binds a restricted-to-restricted move to the destination and its queued work", async () => {
+            await changeFolderRestriction(orgUserId, "org-child", "restrict", [
+                OWNER,
+            ]);
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            await share();
+            expect((await resolved("summary")).revisionId).toBe(
+                `${ORG_PROFILE}-rev`,
+            );
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    id: "move-summary",
+                    userId: OWNER,
+                    subjectId: ITEM,
+                    kind: "summary",
+                    payload: { recordingId: ITEM, trigger: "auto" },
+                });
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "org-child",
+                toFolderId: "org-other",
+            });
+            expect((await resolved("summary", "move-summary")).revisionId).toBe(
+                `${OTHER_PROFILE}-rev`,
+            );
+        });
+
+        it("does not cancel a queued summary when moving away from a private Nothing automatic folder", async () => {
+            await db()
+                .insert(recordingFolders)
+                .values({
+                    id: "private-folder",
+                    userId: OWNER,
+                    parentId: "private-root",
+                    kind: "custom",
+                    name: encryptText("Personal"),
+                    nameHash: "personal",
+                });
+            await db().insert(folderDefaultProfiles).values({
+                folderId: "private-folder",
+                channel: "audio",
+                manualOnly: true,
+            });
+            await db().insert(recordingFolderAssignments).values({
+                itemId: ITEM,
+                userId: OWNER,
+                folderId: "private-folder",
+            });
+            await db()
+                .update(itemProcessing)
+                .set({ manualOnly: true })
+                .where(eq(itemProcessing.itemId, ITEM));
+            await db()
+                .delete(folderDefaultProfiles)
+                .where(eq(folderDefaultProfiles.folderId, "org-parent"));
+            await db()
+                .delete(folderDefaultProfiles)
+                .where(eq(folderDefaultProfiles.folderId, "org-other"));
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, ORG_PROFILE));
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            await db()
+                .insert(asyncJobs)
+                .values({
+                    id: "move-summary",
+                    userId: OWNER,
+                    subjectId: ITEM,
+                    kind: "summary",
+                    payload: { recordingId: ITEM, trigger: "auto" },
+                });
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "private-folder",
+                toFolderId: "org-other",
+            });
+            const [job] = await db()
+                .select()
+                .from(asyncJobs)
+                .where(eq(asyncJobs.id, "move-summary"));
+            expect(job?.status).toBe("pending");
+            expect(await resolved("summary", "move-summary")).toMatchObject({
+                revisionId: `${ORG_PROFILE}-rev`,
+                manualOnly: false,
+            });
+        });
+
+        it("keeps the profile when the Organization removes the open placement and cannot resolve the owner's withheld one", async () => {
+            await share();
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            await share("org-other");
+            const before = await resolved("summary");
+            await db()
+                .delete(restrictedFolderMembers)
+                .where(
+                    and(
+                        eq(restrictedFolderMembers.folderId, "org-other"),
+                        eq(restrictedFolderMembers.userId, OWNER),
+                    ),
+                );
+            await removeRecordingFromFolder({
+                userId: orgUserId,
+                recordingId: ITEM,
+                folderId: "org-child",
+                withdraw: true,
+            });
+            expect((await resolved("summary")).revisionId).toBe(
+                before.revisionId,
+            );
+        });
+
+        it.each([
+            "auto",
+            "manual",
+        ] as const)("settles queued %s Learn according to Nothing automatic", async (trigger) => {
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, ORG_PROFILE));
+            await db()
+                .update(processingProfileRevisions)
+                .set({
+                    settings: encryptText(
+                        JSON.stringify({
+                            ...defaultProfileSettings("audio"),
+                            steps: {
+                                ...defaultProfileSettings("audio").steps,
+                                learn: {
+                                    ...defaultProfileSettings("audio").steps
+                                        .learn,
+                                    automatic: true,
+                                },
+                            },
+                        }),
+                    ),
+                })
+                .where(eq(processingProfileRevisions.id, `${PERSONAL}-rev`));
+            if (trigger === "auto") {
+                expect(
+                    await startAutomaticLearn({
+                        userId: OWNER,
+                        itemId: ITEM,
+                        source: "riffado",
+                        timed: true,
+                    }),
+                ).toMatchObject({ status: "started" });
+            } else {
+                const access = await resolveRecordingAccess(OWNER, ITEM);
+                if (!access) throw new Error("Missing recording");
+                await startLearnRun({
+                    access: {
+                        ...access,
+                        view: "private",
+                        contentUserId: OWNER,
+                    },
+                    actorUserId: OWNER,
+                    source: "riffado",
+                    trigger,
+                });
+            }
+            await db().insert(folderDefaultProfiles).values({
+                folderId: "org-child",
+                channel: "audio",
+                manualOnly: true,
+            });
+            await changeFolderRestriction(orgUserId, "org-child", "restrict", [
+                OWNER,
+            ]);
+            await share();
+            const [run] = await db()
+                .select()
+                .from(learnRuns)
+                .where(eq(learnRuns.itemId, ITEM));
+            const [job] = await db()
+                .select()
+                .from(asyncJobs)
+                .where(eq(asyncJobs.id, run?.jobId ?? ""));
+            expect(job?.status).toBe(trigger === "auto" ? "failed" : "pending");
+            expect(run?.status).toBe(trigger === "auto" ? "failed" : "queued");
+            if (trigger === "auto") {
+                const [item] = await db()
+                    .select()
+                    .from(chatterItems)
+                    .where(eq(chatterItems.id, ITEM));
+                expect(item?.summaryDueAt).toBeNull();
+            }
+        });
+
+        it("keeps the hand-picked Organization profile for another actor", async () => {
+            await share();
+            const chosen = phases();
+            if (chosen.categorize) chosen.categorize.profileChoice = "manual";
+            await db()
+                .update(itemProcessing)
+                .set({
+                    phases: chosen,
+                    profileId: OTHER_PROFILE,
+                    profileRevisionId: `${OTHER_PROFILE}-rev`,
+                })
+                .where(eq(itemProcessing.itemId, ITEM));
+            await db()
+                .update(processingProfiles)
+                .set({ isDefault: true })
+                .where(eq(processingProfiles.id, ORG_PROFILE));
+            expect((await resolved("summary")).revisionId).toBe(
+                `${OTHER_PROFILE}-rev`,
+            );
+            expect(
+                (
+                    await resolveItemProfile(
+                        ITEM,
+                        "org",
+                        OWNER,
+                        CURATOR,
+                        "summary",
+                    )
+                ).revisionId,
+            ).toBe(`${OTHER_PROFILE}-rev`);
+        });
+
+        it.each([
+            ["cs", true, "internal-provider", "internal-provider", "done"],
+            ["cs", false, "internal-provider", "internal-provider", "done"],
+            ["en", true, "internal-provider", "internal-provider", "outdated"],
+            ["cs", true, null, undefined, "outdated"],
+            ["cs", true, "internal-provider", undefined, "outdated"],
+        ] as const)("files an early transcript in %s (phase inputs %s, pin %s, transcribed by %s) as %s", async (language, phaseInputs, pinned, transcribedBy, state) => {
+            const transcribe = phases().transcribe;
+            if (!transcribe) throw new Error("Missing transcribe phase");
+            const settings = defaultProfileSettings("audio");
+            settings.steps.transcribe.language = "cs";
+            settings.steps.transcribe.provider = pinned
+                ? { credentialId: pinned, scope: "organization" }
+                : null;
+            await db()
+                .update(processingProfileRevisions)
+                .set({
+                    settings: encryptText(JSON.stringify(settings)),
+                })
+                .where(
+                    eq(processingProfileRevisions.id, `${OTHER_PROFILE}-rev`),
+                );
+            await db()
+                .update(itemProcessing)
+                .set({
+                    profileId: null,
+                    profileRevisionId: null,
+                    phases: {
+                        transcribe: {
+                            ...transcribe,
+                            inputs: phaseInputs ? transcribe.inputs : undefined,
+                            profileRevisionId: `${OTHER_PROFILE}-rev`,
+                        },
+                    },
+                })
+                .where(eq(itemProcessing.itemId, ITEM));
+            await db()
+                .update(transcriptions)
+                .set({
+                    profileRevisionId: `${OTHER_PROFILE}-rev`,
+                    inputs: {
+                        contentId: ITEM,
+                        contentRevision: "0".repeat(32),
+                        language,
+                        ...(transcribedBy
+                            ? { profileProviderId: transcribedBy }
+                            : {}),
+                    },
+                })
+                .where(eq(transcriptions.id, TRANSCRIPT));
+            const response = await categorize(
+                new NextRequest(
+                    `https://example.com/api/recordings/${ITEM}/categorize`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ folderIds: ["org-other"] }),
+                    },
+                ),
+                { params: Promise.resolve({ id: ITEM }) },
+            );
+            expect(response.status).toBe(200);
+            const current = await readProcessing(ITEM, "private", OWNER);
+            expect(current?.profileRevisionId).toBe(`${OTHER_PROFILE}-rev`);
+            expect(current?.phases.transcribe?.state).toBe(state);
+            expect(
+                (await loadPrivateItemProcessing(OWNER, ITEM))?.processAgain,
+            ).toBe(state === "outdated");
+        });
+
+        it.each([
+            "remove",
+            "categorize",
+        ] as const)("rebinds a withheld arrival after explicit removal of its last placement via %s", async (method) => {
+            await changeFolderRestriction(orgUserId, "org-other", "restrict", [
+                OWNER,
+            ]);
+            const profile = await resolveArrivalProfile({
+                ownerUserId: OWNER,
+                itemId: ITEM,
+                folderIds: ["org-other"],
+                channel: "audio",
+            });
+            await db().transaction((tx) =>
+                requestArrivalInTx(tx, {
+                    userId: OWNER,
+                    itemId: ITEM,
+                    canCurate: false,
+                    folder: {
+                        folderId: "org-other",
+                        scope: "org",
+                        ownerId: orgUserId,
+                    },
+                    profile: profile?.profile,
+                    profileSource: profile?.source,
+                }),
+            );
+            expect(await resolved("summary")).toMatchObject({
+                revisionId: `${OTHER_PROFILE}-rev`,
+            });
+            expect(
+                (await readProcessing(ITEM, "private", OWNER))?.phases
+                    .categorize?.profileSource,
+            ).toBe("folder");
+            if (method === "remove") {
+                await removeRecordingFromFolder({
+                    userId: OWNER,
+                    recordingId: ITEM,
+                    folderId: "org-other",
+                });
+            } else {
+                await db()
+                    .insert(recordingFolders)
+                    .values({
+                        id: "archive-folder",
+                        userId: OWNER,
+                        parentId: "private-root",
+                        kind: "custom",
+                        name: encryptText("Archive"),
+                        nameHash: "archive",
+                    });
+                const response = await categorize(
+                    new NextRequest(
+                        `https://example.com/api/recordings/${ITEM}/categorize`,
+                        {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({
+                                folderIds: ["archive-folder"],
+                            }),
+                        },
+                    ),
+                    { params: Promise.resolve({ id: ITEM }) },
+                );
+                expect(response.status).toBe(200);
+            }
+            expect((await resolved("summary")).revisionId).toBe(
+                `${PERSONAL}-rev`,
+            );
+        });
+
         it.each([
             "curator",
             "organization",
@@ -714,7 +1285,8 @@ const content = {
             ).toBe("pending");
         });
 
-        it("preserves a queued summary's original profile until its job settles", async () => {
+        it("rebinds a queued summary on a move between open folders", async () => {
+            await share();
             await db()
                 .insert(asyncJobs)
                 .values({
@@ -724,17 +1296,83 @@ const content = {
                     kind: "summary",
                     payload: { recordingId: ITEM, trigger: "auto" },
                 });
-            await share();
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "org-child",
+                toFolderId: "org-other",
+            });
             expect(
                 (await resolved("summary", "queued-summary")).revisionId,
-            ).toBe(`${PERSONAL}-rev`);
+            ).toBe(`${OTHER_PROFILE}-rev`);
             await db()
                 .update(asyncJobs)
                 .set({ status: "completed" })
                 .where(eq(asyncJobs.id, "queued-summary"));
             expect(
                 (await resolved("summary", "queued-summary")).revisionId,
-            ).toBe(`${ORG_PROFILE}-rev`);
+            ).toBe(`${OTHER_PROFILE}-rev`);
+        });
+
+        it.each([
+            "trim",
+            "learn",
+        ] as const)("rebinds queued %s with a stored revision after a move between open folders", async (step) => {
+            const settings = defaultProfileSettings("audio");
+            settings.steps.trim.automatic = step === "trim";
+            settings.steps.learn.automatic = step === "learn";
+            await db()
+                .update(processingProfileRevisions)
+                .set({
+                    settings: encryptText(JSON.stringify(settings)),
+                })
+                .where(
+                    inArray(processingProfileRevisions.id, [
+                        `${ORG_PROFILE}-rev`,
+                        `${OTHER_PROFILE}-rev`,
+                    ]),
+                );
+            await share();
+            if (step === "trim") {
+                await queueTrim(OWNER, ITEM, content);
+            } else {
+                expect(
+                    await startAutomaticLearn({
+                        userId: OWNER,
+                        itemId: ITEM,
+                        source: "riffado",
+                        timed: true,
+                    }),
+                ).toMatchObject({ status: "started" });
+            }
+            await moveRecordingBetweenFolders({
+                userId: OWNER,
+                recordingId: ITEM,
+                fromFolderId: "org-child",
+                toFolderId: "org-other",
+            });
+            if (step === "trim") {
+                const [job] = await db()
+                    .select()
+                    .from(asyncJobs)
+                    .where(
+                        and(
+                            eq(asyncJobs.subjectId, ITEM),
+                            eq(asyncJobs.kind, TRIM_JOB_KIND),
+                        ),
+                    );
+                expect(job?.payload.profileRevisionId).toBe(
+                    `${OTHER_PROFILE}-rev`,
+                );
+                expect(job?.status).toBe("pending");
+            } else {
+                const [run] = await db()
+                    .select()
+                    .from(learnRuns)
+                    .where(eq(learnRuns.itemId, ITEM));
+                expect(run?.profileRevisionId).toBe(`${OTHER_PROFILE}-rev`);
+                expect(run?.status).toBe("queued");
+            }
         });
 
         it.each([
@@ -1280,7 +1918,7 @@ const content = {
             ).toBe(false);
         });
 
-        it("manual runs use the effective placement while an automatic summary holds the old revision", async () => {
+        it("manual runs use the effective placement while a running automatic summary holds the old revision", async () => {
             await db()
                 .insert(asyncJobs)
                 .values({
@@ -1288,6 +1926,7 @@ const content = {
                     userId: OWNER,
                     subjectId: ITEM,
                     kind: "summary",
+                    status: "processing",
                     payload: { trigger: "auto" },
                 });
             await share();

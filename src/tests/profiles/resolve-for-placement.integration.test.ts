@@ -15,6 +15,7 @@ import {
     processingProfileRevisions,
     processingProfiles,
     recordingFolders,
+    restrictedFolderMembers,
     users,
 } from "@/db/schema";
 import { encryptText } from "@/lib/encryption/fields";
@@ -226,6 +227,26 @@ describeWithDatabase("profile resolution for placements", () => {
         await database?.dispose();
     }, 30_000);
 
+    it("resolves the sole usable profile under Nothing automatic without an account default", async () => {
+        await addProfile({ id: "sole" });
+        await setFolderManualOnly("first");
+        await expect(
+            resolveProfileForPlacements({
+                ownerUserId: OWNER,
+                itemId: ITEM,
+                channel: "audio",
+                folderIds: ["first"],
+                view: "private",
+                seedProfiles: false,
+            }),
+        ).resolves.toMatchObject({
+            status: "resolved",
+            profile: { id: "sole" },
+            source: "folder",
+            manualOnly: true,
+        });
+    });
+
     it("uses a folder's own default", async () => {
         await addProfile({ id: "own" });
         await setFolderDefault("first", "own");
@@ -246,6 +267,49 @@ describeWithDatabase("profile resolution for placements", () => {
             profile: { id: "own" },
             manualOnly: false,
         });
+    });
+
+    it("uses a restricted Organization folder's inherited profile only for its audience", async () => {
+        await addProfile({ id: "owner-default", isDefault: true });
+        await addProfile({
+            id: "internal",
+            ownerUserId: ORG,
+            scope: "organization",
+        });
+        await addFolder({
+            id: "restricted",
+            ownerUserId: ORG,
+            parentId: "org-folder",
+        });
+        await setFolderDefault("org-folder", "internal");
+        await db()
+            .update(recordingFolders)
+            .set({ restrictedAt: new Date() })
+            .where(eq(recordingFolders.id, "restricted"));
+        const input = {
+            ownerUserId: OWNER,
+            itemId: ITEM,
+            channel: "audio" as const,
+            folderIds: ["restricted"],
+            view: "private" as const,
+        };
+        await expect(resolveProfileForPlacements(input)).resolves.toMatchObject(
+            {
+                profile: { id: "owner-default" },
+                source: "default",
+            },
+        );
+        await db().insert(restrictedFolderMembers).values({
+            folderId: "restricted",
+            userId: OWNER,
+            role: "member",
+        });
+        await expect(resolveProfileForPlacements(input)).resolves.toMatchObject(
+            {
+                profile: { id: "internal" },
+                source: "folder",
+            },
+        );
     });
 
     it("inherits the nearest usable ancestor default but not a root default", async () => {

@@ -596,6 +596,7 @@ export async function processRestrictedFolderItem(
                     orgUserId,
                     work.itemId,
                     work.ownerUserId,
+                    { preserveFolderChoice: true },
                 ),
             );
             if (work.operation === "lift") {
@@ -605,6 +606,7 @@ export async function processRestrictedFolderItem(
                     folderId: work.folderId,
                     orgUserId,
                     taskTargets,
+                    preserveFolderChoice: true,
                 });
                 if (!problems.length)
                     await tx

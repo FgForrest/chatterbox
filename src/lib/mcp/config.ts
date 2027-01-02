@@ -47,6 +47,8 @@ export interface IssuerMetadata {
     jwksUri: string;
     /** The realm's token endpoint, when the document names one. */
     tokenEndpoint?: string;
+    /** Scopes advertised by the issuer, when present. */
+    scopesSupported?: string[];
 }
 
 let discovery: { url: string; promise: Promise<IssuerMetadata> } | null = null;
@@ -69,6 +71,7 @@ async function discover(url: string): Promise<IssuerMetadata> {
         issuer?: unknown;
         jwks_uri?: unknown;
         token_endpoint?: unknown;
+        scopes_supported?: unknown;
     };
     if (
         typeof body.issuer !== "string" ||
@@ -81,6 +84,13 @@ async function discover(url: string): Promise<IssuerMetadata> {
     return {
         issuer: body.issuer,
         jwksUri: body.jwks_uri,
+        ...(Array.isArray(body.scopes_supported)
+            ? {
+                  scopesSupported: body.scopes_supported.filter(
+                      (scope): scope is string => typeof scope === "string",
+                  ),
+              }
+            : {}),
         ...(typeof body.token_endpoint === "string" &&
         isHttpUrl(body.token_endpoint)
             ? { tokenEndpoint: body.token_endpoint }

@@ -5,6 +5,9 @@ const { transcribe } = vi.hoisted(() => ({
 }));
 vi.mock("@/db/queries/async-jobs", () => ({ enqueueJob: vi.fn() }));
 vi.mock("@/lib/jobs/nudge", () => ({ nudge: vi.fn() }));
+vi.mock("@/lib/profiles/automatic", () => ({
+    mayEnqueueAutomaticStepInTx: vi.fn(),
+}));
 vi.mock("@/lib/recordings/erase", () => ({
     allowManualArtifactGeneration: vi.fn().mockResolvedValue(true),
 }));

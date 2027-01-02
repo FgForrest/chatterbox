@@ -1392,6 +1392,7 @@ export function Workstation({
             attributionSource?: string,
             retranscribe = false,
             language?: string,
+            profileId?: string,
         ) => {
             if (!currentRecording || currentRecording.view === "received")
                 return;
@@ -1401,6 +1402,7 @@ export function Workstation({
                 currentRecording.view,
                 retranscribe,
                 language,
+                profileId,
             );
         },
         [currentRecording, transcribeById],

@@ -5,6 +5,7 @@ import { lockPipelineTargetsInTx } from "@/db/queries/pipeline-jobs";
 import { lockProfileMutation } from "@/db/queries/profile-mutations";
 import {
     itemProcessing,
+    mailPendingShares,
     processingProfiles,
     recordingFolderAssignments,
     recordings,
@@ -19,7 +20,7 @@ import { attachArrivingRecordingInTx } from "@/lib/meetings/attachment";
 import { recordIntendedPlacementInTx } from "@/lib/pipeline/share-intent";
 import { updatePhaseInTx } from "@/lib/pipeline/state";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
-import type { PipelineView } from "@/lib/pipeline/types";
+import type { PhaseRecord, PipelineView } from "@/lib/pipeline/types";
 import { resolveProfileForPlacements } from "@/lib/profiles/resolve-for-placement";
 import type { ProfileRecord } from "@/lib/profiles/store";
 
@@ -31,6 +32,7 @@ export type ArrivalFolder = Awaited<
 export interface ArrivalProfileResolution {
     profile: ProfileRecord;
     manualOnly: boolean;
+    source: NonNullable<PhaseRecord["profileSource"]>;
 }
 
 /** Resolve an unambiguous arrival placement to the profile frozen on the item. */
@@ -49,6 +51,7 @@ export async function resolveArrivalProfile(input: {
         ? {
               profile: resolution.profile,
               manualOnly: resolution.manualOnly,
+              source: resolution.source,
           }
         : null;
 }
@@ -71,6 +74,7 @@ export async function requestArrivalInTx(
         view?: PipelineView;
         profile?: ProfileRecord | null;
         manualOnly?: boolean;
+        profileSource?: PhaseRecord["profileSource"];
         folder?: ArrivalFolder | null;
         agendaId?: string;
         allowUnavailableFolder?: boolean;
@@ -85,6 +89,7 @@ export async function requestArrivalInTx(
     let folder = input.folder;
     let profile = input.profile;
     let manualOnly = input.manualOnly ?? false;
+    let profileSource = input.profileSource;
     if (folder && view === "private") {
         try {
             await lockCategorizableFolderInTx(
@@ -140,11 +145,33 @@ export async function requestArrivalInTx(
             )
             .limit(1);
         if (withheld) {
+            const [placements, intents] = await Promise.all([
+                tx
+                    .select({ folderId: recordingFolderAssignments.folderId })
+                    .from(recordingFolderAssignments)
+                    .where(
+                        and(
+                            eq(recordingFolderAssignments.userId, input.userId),
+                            eq(recordingFolderAssignments.itemId, input.itemId),
+                        ),
+                    ),
+                tx
+                    .select({ folderId: mailPendingShares.folderId })
+                    .from(mailPendingShares)
+                    .where(
+                        and(
+                            eq(mailPendingShares.userId, input.userId),
+                            eq(mailPendingShares.itemId, input.itemId),
+                        ),
+                    ),
+            ]);
             const resolution = await resolveProfileForPlacements({
                 ownerUserId: input.userId,
                 itemId: input.itemId,
                 channel: profile.channel,
-                folderIds: [],
+                folderIds: [...placements, ...intents].map(
+                    ({ folderId }) => folderId,
+                ),
                 view: "private",
                 executor: tx,
                 isCurator: input.canCurate,
@@ -155,6 +182,10 @@ export async function requestArrivalInTx(
                 resolution.status === "resolved" ? resolution.profile : null;
             manualOnly =
                 resolution.status === "resolved" && resolution.manualOnly;
+            profileSource =
+                resolution.status === "resolved"
+                    ? resolution.source
+                    : undefined;
         }
     }
     if (view === "private") {
@@ -264,6 +295,7 @@ export async function requestArrivalInTx(
         state: "done",
         reason: "categorized",
         profileChoice: "placement",
+        profileSource,
         generation: advance.requestedGeneration,
         at: new Date().toISOString(),
     });

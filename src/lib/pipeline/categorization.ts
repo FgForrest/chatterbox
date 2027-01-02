@@ -71,6 +71,8 @@ export async function resolveCategorizationSelection(input: {
     const writableFolders = await assertCategorizableFolders(
         input.ownerUserId,
         requestedFolderIds.filter((id) => !retainedFolderIds.includes(id)),
+        db,
+        viewer.isCurator,
     );
     const folders = [
         ...writableFolders,
@@ -86,6 +88,7 @@ export async function resolveCategorizationSelection(input: {
         channel: item.kind,
         folderIds: writableFolders.map((folder) => folder.folderId),
         view: "private",
+        isCurator: viewer.isCurator,
         seedProfiles: input.seedProfiles,
     });
     return {

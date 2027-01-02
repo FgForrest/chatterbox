@@ -46,6 +46,7 @@ import {
     recordingFolderAssignments,
     recordingFolders,
     recordingTasks,
+    restrictedFolderMembers,
     users,
 } from "@/db/schema";
 import { decryptText, encryptText } from "@/lib/encryption/fields";
@@ -596,6 +597,55 @@ suite("meeting planning server (PostgreSQL)", () => {
                     credentialId: "org-cloud-provider",
                 },
             },
+        });
+    });
+
+    it("uses the restricted folder's agenda pin without exposing it outside the audience", async () => {
+        const settings = defaultProfileSettings("audio");
+        settings.steps.agenda.provider = {
+            scope: "organization",
+            credentialId: "internal-agenda-provider",
+        };
+        await db.insert(processingProfiles).values({
+            id: "restricted-profile",
+            ownerUserId: "org",
+            scope: "organization",
+            channel: "audio",
+            name: encryptText("Restricted recipe"),
+            currentRevisionId: "restricted-revision",
+        });
+        await db.insert(processingProfileRevisions).values({
+            id: "restricted-revision",
+            profileId: "restricted-profile",
+            settings: encryptText(JSON.stringify(settings)),
+        });
+        await db.insert(folderDefaultProfiles).values({
+            folderId: "org-folder",
+            channel: "audio",
+            profileId: "restricted-profile",
+        });
+        const meeting = await create("org-folder");
+        await db
+            .update(recordingFolders)
+            .set({ restrictedAt: new Date() })
+            .where(eq(recordingFolders.id, "org-folder"));
+        await db
+            .update(recordingFolderAssignments)
+            .set({ withheld: true })
+            .where(eq(recordingFolderAssignments.folderId, "org-folder"));
+        await db.insert(restrictedFolderMembers).values({
+            folderId: "org-folder",
+            userId: "owner",
+        });
+        await expect(
+            agendaSuggestionsProvider("owner", meeting.id),
+        ).resolves.toMatchObject({
+            pin: { credentialId: "internal-agenda-provider" },
+        });
+        await expect(
+            agendaSuggestionsProvider("stranger", meeting.id),
+        ).rejects.toMatchObject({
+            statusCode: 404,
         });
     });
 

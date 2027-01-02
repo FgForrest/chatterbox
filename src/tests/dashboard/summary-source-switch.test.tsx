@@ -178,7 +178,7 @@ describe("summary source switching", () => {
                     "Content-Type": "application/json",
                     Accept: "text/event-stream, application/json",
                 },
-                body: JSON.stringify({ profileId }),
+                body: JSON.stringify({ profileId, rememberedProfile: true }),
             },
         );
     });

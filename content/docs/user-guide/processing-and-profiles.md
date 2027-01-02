@@ -13,6 +13,8 @@ Open the item. Its first workflow step is an inline **Categorize recording** or 
 
 The card shows the profile's description and says what will run by itself, for example transcription, Learn, summary, title and topics. With **Nothing automatic**, it says **Nothing runs automatically. You start each step yourself.** Click **Categorize recording** or **Categorize email** to save. Audio also offers **Transcribe now** when you need the transcript before categorizing.
 
+**Transcribe now** uses the transcription provider pinned in the item’s assigned profile. Before a profile is assigned, it uses the one selected on the card. With **Nothing automatic** or no available selection on the card before filing, it uses your default profile. A profile without a transcription pin uses your usual transcription provider. If a pinned provider is unavailable, the run fails. This action uses your account’s transcription language. First filing keeps the completed transcript when the audio, profile revision, pinned provider and effective language match.
+
 You can also drag an item onto a folder in the folder tree. Items addressed or uploaded directly to a folder skip this wait. This includes mail sent to a folder address and Meeting Recorder sessions or uploads created with a folder selected.
 
 After categorizing, the row under the title shows the folder chips, **Add to folder**, any intended Organization folders, and the profile chip on the right. Open the profile chip to change the profile or choose **Nothing automatic**.
@@ -37,7 +39,7 @@ A profile also holds the choices for that work: provider and model, transcriptio
 
 ![Editing the Recordings processing profile](images/profile-editor.png)
 
-At the top of the list, choose separate defaults for recordings and mail. Each can follow the current Organization default, use a specific Organization profile, or use one of your profiles. You can create, duplicate, delete, archive, and restore personal profiles. Deleting an unused profile removes it permanently; if processing history or a queued run refers to it, Chatterbox removes it from the lists but keeps it under **Archived** so that work can finish and history remains intact. A manual summary can use any available profile for the same kind of item. Its profile picker starts with the item's profile, then your effective default, and remembers your last manual choice for that profile in this browser.
+At the top of the list, choose separate defaults for recordings and mail. Each can follow the current Organization default, use a specific Organization profile, or use one of your profiles. You can create, duplicate, delete, archive, and restore personal profiles. Deleting an unused profile removes it permanently; if processing history or a queued run refers to it, Chatterbox removes it from the lists but keeps it under **Archived** so that work can finish and history remains intact. A manual summary can use any available profile for the same kind of item. If a folder chose the item’s profile or you picked it yourself, the summary picker starts with that profile. A different choice applies to one run. Otherwise the picker remembers your last choice for that profile in this browser.
 
 **Organization profiles** are shared recipes. Members can use them on private items and duplicate them into a personal profile. **Your default** marks the profile you currently use; **Organization default** marks the Organization's choice. When you follow the Organization default, both labels appear on that profile. Curators can create and edit the Organization versions.
 
@@ -61,11 +63,17 @@ Open **Folder settings** from a folder’s name or **⋯**, then use **Change** 
 
 - **Inherit** uses the nearest ancestor with a choice. If none has one, Chatterbox uses your default profile for that item type.
 - Choosing a profile assigns that recipe to items filed there.
-- **Nothing automatic** assigns the normal default profile but leaves every automatic step off. You can still run steps by hand.
+- **Nothing automatic** keeps the steps manual. It uses the usual default profile, or the only usable profile when there is no default.
 
 If you delete a personal profile selected as a folder default, that folder returns to **Inherit**.
 
-When an item's folders suggest different defaults, the inline Categorize card asks you to choose the profile. Organization folders use Organization profiles.
+When an item's folders suggest different defaults, the inline Categorize card asks you to choose the profile. In a restricted Organization folder, the folder’s own or inherited choice also applies when you can read the folder. The item stays on your private view while it is withheld. Restricted folders use Organization profiles. **Nothing automatic** uses the Organization default or the only usable Organization profile and turns off automatic steps.
+
+When you share or move an item into an Organization folder, that folder’s own or inherited choice applies to future steps. If the destination has no choice, the item keeps any Organization profile and automation policy that a previous folder selected. A personal folder profile gives way to the Organization’s profile. A profile you picked by hand stays with the item. If it is an Organization profile, it also applies when a curator starts a run on the shared item.
+
+Changing a folder’s default applies to future filings. Restricting or lifting a folder keeps an existing folder-chosen profile. If an item still has a restricted placement you can no longer access, its existing profile stays assigned. Removing the last withheld placement resolves the profile from the remaining folders and your defaults.
+
+When the assignment changes, queued automatic steps use the new profile revision if it still runs them automatically. **Nothing automatic** cancels every queued automatic step. Cancelling queued Learn releases the summary from waiting for that run. Running work finishes on its original revision, and manually started work stays queued.
 
 <span id="the-workflow-indicator" />
 

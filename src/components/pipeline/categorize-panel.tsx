@@ -72,7 +72,7 @@ interface CategorizePanelProps {
             override?: CategorizeSubmission,
         ) => Promise<ItemOperationResult>,
     ) => Promise<void>;
-    onTranscribe?: () => void;
+    onTranscribe?: (profileId?: string) => void;
 }
 
 const MANUAL_ONLY = "__manual_only__";
@@ -222,6 +222,11 @@ export function CategorizePanel({
     const [profileChoice, setProfileChoice] = useState(
         initialProfileChoice(data),
     );
+    const [preview, setPreview] = useState<{
+        folderId: string;
+        resolution: ProcessingResolution;
+    } | null>(null);
+    const previewRequest = useRef(0);
     const [details, setDetails] = useState(profileDetails ?? {});
     const [previewing, setPreviewing] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -233,7 +238,20 @@ export function CategorizePanel({
             profileChoice !== initialProfileChoice(data) ||
             (newFolderOpen && audience.length > 0),
     );
-    const defaultProfileUnavailable = unresolvedAccountDefault(data);
+    const displayedResolution =
+        mode === "folder" && preview?.folderId === folderId
+            ? preview.resolution
+            : data.resolution;
+    const previewData =
+        displayedResolution === data.resolution
+            ? data
+            : {
+                  ...data,
+                  currentProfile: null,
+                  resolution: displayedResolution,
+              };
+    const prefilledChoice = initialProfileChoice(previewData);
+    const defaultProfileUnavailable = unresolvedAccountDefault(previewData);
     const roots = folders.filter(
         (folder) =>
             folder.parentId === null &&
@@ -286,17 +304,20 @@ export function CategorizePanel({
         if (data.currentProfile) {
             byId.set(data.currentProfile.id, data.currentProfile);
         }
-        if (data.resolution.status === "choose") {
-            for (const candidate of data.resolution.candidates) {
+        if (displayedResolution.status === "choose") {
+            for (const candidate of displayedResolution.candidates) {
                 if (candidate.kind === "profile") {
                     byId.set(candidate.profile.id, candidate.profile);
                 }
             }
-        } else if (data.resolution.status === "resolved") {
-            byId.set(data.resolution.profile.id, data.resolution.profile);
+        } else if (displayedResolution.status === "resolved") {
+            byId.set(
+                displayedResolution.profile.id,
+                displayedResolution.profile,
+            );
         }
         return [...byId.values()];
-    }, [data]);
+    }, [data, displayedResolution]);
     const selectedFolder = folders.find((folder) => folder.id === folderId);
     const hasPlacement =
         mode === "profile"
@@ -306,15 +327,14 @@ export function CategorizePanel({
     if (profileChoice === ORGANIZATION_DEFAULT) {
         selectedProfileId = data.organizationDefault?.id;
     }
-    if (profileChoice === UNAVAILABLE_DEFAULT) selectedProfileId = undefined;
+    if (profileChoice === UNAVAILABLE_DEFAULT || profileChoice === MANUAL_ONLY)
+        selectedProfileId = undefined;
     const selectedProfile = profileOptions.find(
         (profile) => profile.id === selectedProfileId,
     );
-    const selectedDetails =
-        profileChoice === MANUAL_ONLY || !selectedProfileId
-            ? null
-            : details[selectedProfileId];
-    const prefilledChoice = initialProfileChoice(data);
+    const selectedDetails = selectedProfileId
+        ? details[selectedProfileId]
+        : null;
 
     const openNewFolder = (name: string) => {
         setNewFolderName(name);
@@ -328,9 +348,29 @@ export function CategorizePanel({
         setNewFolderOpen(true);
     };
 
+    const folderIdsForSelection = (id: string) => {
+        const target = folders.find((folder) => folder.id === id);
+        if (target?.scope !== "org" || target.restricted || target.restricting)
+            return [id];
+        return [
+            ...new Set([
+                id,
+                ...projectedFolderIds().filter((folderId) =>
+                    folders.some(
+                        (folder) =>
+                            folder.id === folderId &&
+                            (folder.restricted || folder.restricting),
+                    ),
+                ),
+            ]),
+        ];
+    };
+
     const selectFolder = async (nextFolderId: string) => {
         setFolderId(nextFolderId);
+        const request = ++previewRequest.current;
         if (!nextFolderId || mode === "profile") return;
+        setPreview(null);
         setPreviewing(true);
         try {
             const response = await fetch(
@@ -338,18 +378,31 @@ export function CategorizePanel({
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ folderIds: [nextFolderId] }),
+                    body: JSON.stringify({
+                        folderIds: folderIdsForSelection(nextFolderId),
+                    }),
                 },
             );
             if (!response.ok) throw new Error(String(response.status));
             const body = (await response.json()) as {
                 resolution: ProcessingResolution;
             };
-            setProfileChoice(resolutionChoice(body.resolution));
+            if (request !== previewRequest.current) return;
+            setPreview({ folderId: nextFolderId, resolution: body.resolution });
+            setProfileChoice(
+                initialProfileChoice({
+                    ...data,
+                    currentProfile: null,
+                    resolution: body.resolution,
+                }),
+            );
         } catch {
-            toast.error(i18n("The profile preview could not be loaded."));
+            if (request === previewRequest.current) {
+                setProfileChoice("");
+                toast.error(i18n("The profile preview could not be loaded."));
+            }
         } finally {
-            setPreviewing(false);
+            if (request === previewRequest.current) setPreviewing(false);
         }
     };
 
@@ -432,25 +485,7 @@ export function CategorizePanel({
             try {
                 const confirmation = confirmFiling(data.itemId, folderId);
                 if (confirmation) await confirmation;
-                const target = folders.find((folder) => folder.id === folderId);
-                if (
-                    target?.scope === "org" &&
-                    !target.restricted &&
-                    !target.restricting
-                )
-                    folderIds = [
-                        ...new Set([
-                            ...folderIds,
-                            ...projectedFolderIds().filter((id) =>
-                                folders.some(
-                                    (folder) =>
-                                        folder.id === id &&
-                                        (folder.restricted ||
-                                            folder.restricting),
-                                ),
-                            ),
-                        ]),
-                    ];
+                folderIds = folderIdsForSelection(folderId);
             } catch {
                 return;
             }
@@ -778,7 +813,14 @@ export function CategorizePanel({
                         <Button
                             type="button"
                             variant="outline"
-                            onClick={onTranscribe}
+                            disabled={previewing && !data.currentProfile}
+                            onClick={() =>
+                                onTranscribe?.(
+                                    data.currentProfile
+                                        ? undefined
+                                        : selectedProfileId || undefined,
+                                )
+                            }
                         >
                             {i18n("Transcribe now")}
                         </Button>

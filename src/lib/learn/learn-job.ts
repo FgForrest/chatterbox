@@ -17,13 +17,13 @@ import { lockTrimRecording, resolveTrimInTx } from "@/db/queries/trim-state";
 import {
     asyncJobs,
     chatterItems,
-    itemProcessing,
     learnRuns,
     mailContents,
     mailMessages,
     recordings,
     transcriptions,
 } from "@/db/schema";
+import { retryOnDeadlock } from "@/lib/deadlock-retry";
 import { AppError, ErrorCode } from "@/lib/errors";
 import type { AppLocale } from "@/lib/i18n/config";
 import { nudge } from "@/lib/jobs/nudge";
@@ -33,10 +33,18 @@ import { isUntimed } from "@/lib/knowledge/correction-anchors";
 import { selectMeetEventInTx } from "@/lib/knowledge/meet-identities";
 import { vocabularyVersion } from "@/lib/knowledge/vocabulary";
 import { learnRunDead, learnRunOpen } from "@/lib/learn/learn-open";
+import { effectiveManualOnly } from "@/lib/pipeline/effective-profile";
 import { requestAdvanceInTx } from "@/lib/pipeline/trigger";
+import {
+    lockProfileAssignmentInTx,
+    stepIsAutomatic,
+} from "@/lib/profiles/automatic";
 import { BUILTIN_PROMPTS_VERSION } from "@/lib/profiles/prompts";
 import { resolveStepProvider } from "@/lib/profiles/providers";
-import { resolveItemProfile } from "@/lib/profiles/resolve";
+import {
+    type ResolvedItemProfile,
+    resolveItemProfile,
+} from "@/lib/profiles/resolve";
 import { resolveManualItemProfile } from "@/lib/profiles/resolve-manual";
 import { trimHolds } from "@/lib/recordings/trim-proposal";
 import type { RecordingViewContext } from "@/lib/sharing/access";
@@ -90,6 +98,17 @@ export interface StartedLearnRun {
     created: boolean;
 }
 
+/** The current binding requires Learn to be started by hand. */
+export class AutomaticLearnDisabledError extends AppError {
+    constructor() {
+        super(
+            ErrorCode.INVALID_INPUT,
+            "Automatic Learn is off in this item's profile.",
+            400,
+        );
+    }
+}
+
 /**
  * Start a Learn run on one transcript of a recording in a view, or return
  * the one already queued or running there. The caller authorized the view
@@ -135,7 +154,7 @@ export async function startLearnRun(input: {
         );
     }
     const view: RecordingView = access.view;
-    const profile = await (trigger === "manual"
+    const initialProfile = await (trigger === "manual"
         ? resolveManualItemProfile
         : resolveItemProfile)(
         access.recordingId,
@@ -143,25 +162,26 @@ export async function startLearnRun(input: {
         access.ownerUserId,
         actorUserId,
     );
-    const learnSettings = profile.settings.steps.learn;
-    if (trigger === "auto" && !learnSettings.automatic) {
-        throw new AppError(
-            ErrorCode.INVALID_INPUT,
-            "Automatic Learn is off in this item's profile.",
-            400,
-        );
-    }
-    const provider = await resolveStepProvider({
-        step: "learn",
-        pin: learnSettings.provider,
-        actorUserId,
-    });
-    await settleDeadLearnRuns(access.recordingId);
+    const assertAutomaticLearn = (
+        profile: ResolvedItemProfile,
+        manualOnly = profile.manualOnly,
+    ) => {
+        if (
+            trigger === "auto" &&
+            (manualOnly || !stepIsAutomatic(profile.settings, "learn"))
+        ) {
+            throw new AutomaticLearnDisabledError();
+        }
+    };
     // The run, under the lock sharing, withdrawal, rewrites and erasure
     // take, with the transcript read and the writer rule checked there: a
     // share, withdrawal, rewrite or erase that landed since the route
     // authorized the actor is seen.
-    const insertRun = async (tx: Tx) => {
+    const insertRun = async (
+        tx: Tx,
+        profile: ResolvedItemProfile,
+        payerUserId: string,
+    ) => {
         if (access.kind === "mail") {
             return insertMailRunInTx(tx, {
                 access,
@@ -170,7 +190,7 @@ export async function startLearnRun(input: {
                 actsForOrganization,
                 profileRevisionId: profile.revisionId,
                 profileOwnerUserId: profile.profile.ownerUserId,
-                payerUserId: provider.payerUserId,
+                payerUserId,
                 requestLocale: input.requestLocale,
             });
         }
@@ -284,7 +304,7 @@ export async function startLearnRun(input: {
                 vocabularyVersion: await vocabularyVersion(tx),
                 profileRevisionId: profile.revisionId,
                 builtinPromptsVersion: BUILTIN_PROMPTS_VERSION,
-                payerUserId: provider.payerUserId,
+                payerUserId,
                 inputs: {
                     ...(input.requestLocale
                         ? { requestLocale: input.requestLocale }
@@ -302,7 +322,11 @@ export async function startLearnRun(input: {
             transcriptionId: transcript.id,
         };
     };
-    const started = await db.transaction(async (tx) => {
+    const enqueueWithProfile = async (
+        tx: Tx,
+        profile: ResolvedItemProfile,
+        payerUserId: string,
+    ) => {
         if (access.kind === "audio")
             await lockTrimRecording(tx, access.ownerUserId, access.recordingId);
         await tx
@@ -322,23 +346,29 @@ export async function startLearnRun(input: {
                       ),
             )
             .for("share");
-        await lockPipelineTargetsInTx(
+        const processing = await lockProfileAssignmentInTx(
             tx,
-            [{ itemId: access.recordingId, userId: access.ownerUserId }],
+            { itemId: access.recordingId, userId: access.ownerUserId },
             trigger !== "manual",
         );
+        if (trigger === "auto") {
+            const current = await resolveItemProfile(
+                access.recordingId,
+                view,
+                access.ownerUserId,
+                actorUserId,
+                undefined,
+                undefined,
+                tx,
+            );
+            assertAutomaticLearn(
+                current,
+                effectiveManualOnly(processing) || current.manualOnly,
+            );
+            if (current.revisionId !== profile.revisionId)
+                return { changedProfile: current };
+        }
         if (access.kind === "audio") {
-            const [processing] = await tx
-                .select({ phases: itemProcessing.phases })
-                .from(itemProcessing)
-                .where(
-                    and(
-                        eq(itemProcessing.itemId, access.recordingId),
-                        eq(itemProcessing.userId, access.ownerUserId),
-                        eq(itemProcessing.view, "private"),
-                    ),
-                )
-                .limit(1);
             if (trigger === "auto" && trimHolds(processing?.phases.trim))
                 throw new JobDeferredError(
                     1000,
@@ -351,7 +381,7 @@ export async function startLearnRun(input: {
                     reason: "bypassed_manual",
                 });
         }
-        const inserted = await insertRun(tx);
+        const inserted = await insertRun(tx, profile, payerUserId);
         if ("open" in inserted) {
             if (inserted.open.jobId) {
                 const [job] = await tx
@@ -476,7 +506,33 @@ export async function startLearnRun(input: {
             .set({ jobId: queued.job.id, updatedAt: new Date() })
             .where(eq(learnRuns.id, runId));
         return { runId, jobId: queued.job.id, created: true };
-    });
+    };
+    const payerFor = async (profile: ResolvedItemProfile) => {
+        assertAutomaticLearn(profile);
+        const provider = await resolveStepProvider({
+            step: "learn",
+            pin: profile.settings.steps.learn.provider,
+            actorUserId,
+        });
+        return provider.payerUserId;
+    };
+    const payer = await payerFor(initialProfile);
+    await settleDeadLearnRuns(access.recordingId, access.ownerUserId);
+    let started = await db.transaction((tx) =>
+        enqueueWithProfile(tx, initialProfile, payer),
+    );
+    if (started.changedProfile) {
+        const current = started.changedProfile;
+        const newPayer = await payerFor(current);
+        started = await db.transaction((tx) =>
+            enqueueWithProfile(tx, current, newPayer),
+        );
+    }
+    if (started.changedProfile)
+        throw new JobDeferredError(
+            1000,
+            "Waiting for the processing profile assignment to settle",
+        );
     if (started.created) nudge();
     return started;
 }
@@ -628,9 +684,12 @@ async function insertMailRunInTx(
  * Fail the runs of a recording still queued or running whose job is gone
  * (buried after a crash, or never queued): nothing will finish them.
  */
-export async function settleDeadLearnRuns(recordingId: string): Promise<void> {
+export async function settleDeadLearnRuns(
+    recordingId: string,
+    ownerUserId?: string,
+): Promise<void> {
     const advances = await db.transaction((tx) =>
-        settleDeadLearnRunsInTx(tx, recordingId),
+        settleDeadLearnRunsInTx(tx, recordingId, ownerUserId),
     );
     if (advances.some(Boolean)) nudge();
 }
@@ -641,6 +700,23 @@ export async function settleDeadLearnRunsInTx(
     recordingId: string,
     ownerUserId?: string,
 ) {
+    const [target] = await tx
+        .select({ userId: learnRuns.userId })
+        .from(learnRuns)
+        .where(
+            and(
+                eq(learnRuns.itemId, recordingId),
+                ownerUserId ? eq(learnRuns.userId, ownerUserId) : undefined,
+                learnRunDead(),
+            ),
+        )
+        .limit(1);
+    if (!target) return [];
+    await lockPipelineTargetsInTx(
+        tx,
+        [{ itemId: recordingId, userId: target.userId }],
+        true,
+    );
     const settled = await tx
         .update(learnRuns)
         .set({
@@ -652,7 +728,7 @@ export async function settleDeadLearnRunsInTx(
         .where(
             and(
                 eq(learnRuns.itemId, recordingId),
-                ownerUserId ? eq(learnRuns.userId, ownerUserId) : undefined,
+                eq(learnRuns.userId, target.userId),
                 learnRunDead(),
             ),
         )
@@ -678,36 +754,50 @@ export async function failLearnRunAfterTerminalJob(
     actorUserId: string,
     errorCode: string,
 ): Promise<string | null> {
-    const result = await db.transaction(async (tx) => {
-        const [settled] = await tx
-            .update(learnRuns)
-            .set({
-                status: "failed",
-                errorCode,
-                finishedAt: new Date(),
-                updatedAt: new Date(),
-            })
-            .where(
-                and(
-                    eq(learnRuns.id, runId),
-                    eq(learnRuns.actorUserId, actorUserId),
-                    inArray(learnRuns.status, ["queued", "running"]),
-                ),
-            )
-            .returning({
-                itemId: learnRuns.itemId,
-                userId: learnRuns.userId,
-                view: learnRuns.view,
+    const result = await retryOnDeadlock(() =>
+        db.transaction(async (tx) => {
+            const runWhere = and(
+                eq(learnRuns.id, runId),
+                eq(learnRuns.actorUserId, actorUserId),
+                inArray(learnRuns.status, ["queued", "running"]),
+            );
+            const [target] = await tx
+                .select({ itemId: learnRuns.itemId, userId: learnRuns.userId })
+                .from(learnRuns)
+                .where(runWhere)
+                .limit(1);
+            if (!target) return null;
+            await lockPipelineTargetsInTx(tx, [target], true);
+            const [settled] = await tx
+                .update(learnRuns)
+                .set({
+                    status: "failed",
+                    errorCode,
+                    finishedAt: new Date(),
+                    updatedAt: new Date(),
+                })
+                .where(
+                    and(
+                        runWhere,
+                        eq(learnRuns.userId, target.userId),
+                        eq(learnRuns.itemId, target.itemId),
+                    ),
+                )
+                .returning({
+                    itemId: learnRuns.itemId,
+                    userId: learnRuns.userId,
+                    view: learnRuns.view,
+                });
+            if (!settled) return null;
+            const advance = await requestAdvanceInTx(tx, {
+                itemId: settled.itemId,
+                userId: settled.userId,
+                view: settled.view,
+                reason: "learn-settled",
             });
-        if (!settled) return null;
-        const advance = await requestAdvanceInTx(tx, {
-            itemId: settled.itemId,
-            userId: settled.userId,
-            view: settled.view,
-            reason: "learn-settled",
-        });
-        return { advance, itemId: settled.itemId };
-    });
+            return { advance, itemId: settled.itemId };
+        }),
+    );
     if (result?.advance) nudge();
     return result?.itemId ?? null;
 }

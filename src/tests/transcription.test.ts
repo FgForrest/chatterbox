@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { resolvedAudioProfile } from "@/tests/profiles/seeded-profile-fixture";
 
-const profileMocks = vi.hoisted(() => ({ resolveItemProfile: vi.fn() }));
+const profileMocks = vi.hoisted(() => ({
+    resolveItemProfile: vi.fn(),
+    loadSelectedProfileRevision: vi.fn(),
+}));
 vi.mock("@/lib/profiles/resolve", () => ({
     resolveItemProfile: profileMocks.resolveItemProfile,
+    loadSelectedProfileRevision: profileMocks.loadSelectedProfileRevision,
 }));
 vi.mock("@/lib/pipeline/trigger", () => ({
     requestAdvanceInTx: vi.fn().mockResolvedValue(null),
@@ -434,10 +438,12 @@ describe("Transcription", () => {
             syncTitleToPlaud,
             retitled,
             title = { automatic: true },
+            providerMissing = false,
         }: {
             syncTitleToPlaud: boolean;
             retitled: boolean;
             title?: { automatic: boolean };
+            providerMissing?: boolean;
         }) {
             const profile = resolvedAudioProfile({
                 autoGenerateTitle: title.automatic,
@@ -480,29 +486,33 @@ describe("Transcription", () => {
                 .mockReturnValueOnce({
                     from: vi.fn().mockReturnValue({
                         where: vi.fn().mockReturnValue({
-                            limit: vi.fn().mockResolvedValue([
-                                {
-                                    id: "creds-1",
-                                    userId: mockUserId,
-                                    provider: "openai",
-                                    apiKey: "encrypted-key",
-                                    defaultModel: "whisper-1",
-                                    baseUrl: null,
-                                    isDefaultTranscription: true,
-                                    isDefaultEnhancement: false,
-                                    isDefaultLearn: false,
-                                    inputUsdPerMillion: null,
-                                    outputUsdPerMillion: null,
-                                    audioUsdPerHour: null,
-                                    disabledAt: null,
-                                    createdAt: new Date(
-                                        "2026-01-01T00:00:00.000Z",
-                                    ),
-                                    updatedAt: new Date(
-                                        "2026-01-01T00:00:00.000Z",
-                                    ),
-                                },
-                            ]),
+                            limit: vi.fn().mockResolvedValue(
+                                providerMissing
+                                    ? []
+                                    : [
+                                          {
+                                              id: "creds-1",
+                                              userId: mockUserId,
+                                              provider: "openai",
+                                              apiKey: "encrypted-key",
+                                              defaultModel: "whisper-1",
+                                              baseUrl: null,
+                                              isDefaultTranscription: true,
+                                              isDefaultEnhancement: false,
+                                              isDefaultLearn: false,
+                                              inputUsdPerMillion: null,
+                                              outputUsdPerMillion: null,
+                                              audioUsdPerHour: null,
+                                              disabledAt: null,
+                                              createdAt: new Date(
+                                                  "2026-01-01T00:00:00.000Z",
+                                              ),
+                                              updatedAt: new Date(
+                                                  "2026-01-01T00:00:00.000Z",
+                                              ),
+                                          },
+                                      ],
+                            ),
                         }),
                     }),
                 })
@@ -597,6 +607,7 @@ describe("Transcription", () => {
 
             return {
                 txInsert,
+                txInsertValues,
                 txUpdate,
                 recordingBumpSet,
                 titleUpdateSet,
@@ -618,6 +629,70 @@ describe("Transcription", () => {
             expect(mockCreate).toHaveBeenCalledWith(
                 expect.objectContaining({ language: "cs" }),
                 expect.anything(),
+            );
+        });
+
+        it("fails Transcribe now when the account profile's provider pin is gone", async () => {
+            const profile = resolvedAudioProfile();
+            profile.settings.steps.transcribe.provider = {
+                scope: "personal",
+                credentialId: "missing-pin",
+            };
+            const { mockCreate } = stubTitledRun({
+                syncTitleToPlaud: false,
+                retitled: true,
+                providerMissing: true,
+            });
+            profileMocks.resolveItemProfile.mockResolvedValue(profile);
+
+            await expect(
+                transcribeRecording(mockUserId, mockRecordingId),
+            ).resolves.toMatchObject({
+                success: false,
+                errorCode: "PROFILE_PROVIDER_UNAVAILABLE",
+            });
+            expect(mockCreate).not.toHaveBeenCalled();
+        });
+
+        it("loads the card-selected revision and keeps the account language", async () => {
+            const { mockCreate, txInsertValues } = stubTitledRun({
+                syncTitleToPlaud: false,
+                retitled: true,
+            });
+            const profile = resolvedAudioProfile({
+                defaultTranscriptionLanguage: "de",
+            });
+            profile.settings.steps.transcribe.provider = {
+                scope: "personal",
+                credentialId: "creds-1",
+            };
+            profileMocks.loadSelectedProfileRevision.mockResolvedValue(profile);
+            await expect(
+                transcribeRecording(mockUserId, mockRecordingId, {
+                    profileRevisionId: "card-revision",
+                }),
+            ).resolves.toMatchObject({ success: true });
+            expect(
+                profileMocks.loadSelectedProfileRevision,
+            ).toHaveBeenCalledWith({
+                revisionId: "card-revision",
+                actorUserId: mockUserId,
+                channel: "audio",
+                view: "private",
+            });
+            expect(profileMocks.resolveItemProfile).not.toHaveBeenCalled();
+            expect(mockCreate).toHaveBeenCalledWith(
+                expect.objectContaining({ language: "cs" }),
+                expect.anything(),
+            );
+            expect(txInsertValues).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    profileRevisionId: profile.revisionId,
+                    inputs: expect.objectContaining({
+                        language: "cs",
+                        profileProviderId: "creds-1",
+                    }),
+                }),
             );
         });
 

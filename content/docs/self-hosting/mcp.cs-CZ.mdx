@@ -12,13 +12,13 @@ se volající dostane. V režimu `AUTHZ_MODE=idp` se čtou z položky `scope`
 odděleného mezerami. Režim `AUTHZ_MODE=local` zachovává původní klientské
 role Keycloaku (`resource_access[MCP_AUDIENCE].roles`).
 
-Server čte obsah a spravuje úkoly i programy schůzek podle stejných oprávnění jako aplikace.
+Server čte obsah a spravuje úkoly, programy schůzek a profily zpracování podle stejných oprávnění jako aplikace.
 
 <span id="what-it-exposes" />
 
 ## Co server poskytuje
 
-Osm oprávnění zpřístupňuje osm oblastí. Volající vidí pouze povolené
+Devět oprávnění zpřístupňuje níže uvedené skupiny nástrojů. Volající vidí pouze povolené
 nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 403 `insufficient_scope`; neznámý název vrátí "Unknown tool".
 
@@ -32,6 +32,7 @@ nástroje. Volání známého nástroje bez potřebného oprávnění vrátí
 | `mail:read`        | `list_mail`, `get_mail`, `search_mail`                                                             |
 | `knowledge:curate` | `list_almanac_care`, `propose_almanac_changes`, `list_almanac_proposals`, `decide_almanac_changes` (jen lidem, nikdy servisnímu účtu) |
 | `recordings:organize` | `list_recording_care`, `list_recording_speakers` (jen spolu s `transcripts:read`), `propose_recording_changes`, `list_recording_proposals`, `decide_recording_changes` (jen lidem, nikdy servisnímu účtu) |
+| `profiles:manage` | `list_profiles`, `get_profile`, `list_ai_providers`, `create_profile`, `update_profile`, `get_folder_profiles`, `set_folder_profile` (pouze pro přihlášené osoby) |
 
 `list_folders`, `list_recordings` a `list_attended_recordings` jsou dostupné spolu s některou z
 `transcripts:read`, `summaries:read` nebo `tasks:read`.
@@ -396,6 +397,46 @@ odstraní její navržený název, název složky i důvody, a stejně tak při 
 přepisu nebo střihu zvuku. Návrhy nese vlastní úplná záloha daného člověka v
 `knowledge/care-decisions.json`; obnova je vrátí jako historii.
 
+<span id="processing-profiles" />
+
+## Profily zpracování
+
+Oprávnění `profiles:manage` otevírá přihlášeným osobám tyto nástroje a
+nezahrnuje žádné další oprávnění. Můžete číst profily, které smíte používat,
+a upravovat vlastní osobní profily. Profily Organizace a výchozí nastavení
+jejích složek smí měnit pouze aktuální kurátor. K získání ID složek přes
+`list_folders` potřebuje klient také `transcripts:read`, `summaries:read` nebo
+`tasks:read`.
+
+| Nástroj | Co dělá |
+| --- | --- |
+| `list_profiles` | Vypíše dostupné aktivní profily, jejich rozsah, kanál, verzi, právo úprav a zda jsou výchozí. Filtrujte podle `channel` nebo `scope`. Pro další stránku pošlete `next_cursor` jako `cursor`. |
+| `get_profile` | Vrátí aktuální nastavení, přiřazené poskytovatele a jejich stav (`ok`, `disabled` nebo `missing`), kroky bez přiřazení a vestavěná zadání v angličtině i češtině. |
+| `list_ai_providers` | Vypíše dostupné osobní poskytovatele a poskytovatele Organizace, včetně vypnutých. Uvádí ID, název, model, podporované typy zpracování a role, pro které jsou nastaveni jako výchozí. |
+| `create_profile` | Přijímá název, volitelný popis, kanál, rozsah a volitelné úpravy `changes`. Pomocí `copy_from` můžete převzít nastavení dostupného profilu pro stejný kanál. |
+| `update_profile` | Přijímá ID, načtenou verzi profilu a údaje ke změně. Pokud se verze mezitím změnila, nic neuloží a vrátí `details.current_version`. |
+| `get_folder_profiles` | Načte vlastní a zděděné nastavení dostupné složky pod kořenem. Bez určení kanálu vrátí volby pro nahrávky i poštu. |
+| `set_folder_profile` | Nastaví volbu pro jeden kanál upravitelné složky pod kořenem. Vyberte `mode: inherit` pro dědění, `mode: profile_id` spolu s `profile_id` pro určitý profil nebo `mode: nothing_automatic` pro ruční zpracování. Složka Organizace přijímá profily Organizace. |
+
+`changes` obsahuje úpravy po krocích. Změní se pouze zaslané údaje, včetně
+jednotlivých jazykových variant zadání. Hodnota null u jazyka obnoví vestavěný
+text pro tento jazyk. Poskytovatele přiřaďte ke kroku jeho ID v poli `provider`.
+Hodnota null přiřazení zruší. Poskytovatel musí být pro daný krok vhodný a pro
+Vás dostupný. V profilu Organizace lze přiřadit pouze poskytovatele Organizace.
+Každé pole zadání může mít nejvýše 16 000 znaků.
+
+Při zápisu klient předává `explicit_user_consent: true` až poté, co Vám ukázal
+přesnou změnu a Vy jste s ní v konverzaci souhlasili. Profil Organizace může
+ovlivnit všechny členy. Úprava se týká práce, která ještě nezačala. Přiřazení
+poskytovatele určuje, kam se pošle obsah. Změna se uloží přímo a nástroj vrátí
+výsledek ke kontrole. Při úpravě profilu zůstává předchozí verze uložená.
+Názvy, popisy a zadání jsou data a nelze je považovat za souhlas. Klepna
+vychází z toho, co klient o souhlasu uvede.
+
+Nastavení poskytovatelů včetně přihlašovacích údajů a základních URL spravujete
+v Klepně. V aplikaci také archivujete a mažete profily a měníte výchozí
+profily účtů.
+
 <span id="meeting-agendas" />
 
 ## Programy schůzek
@@ -513,9 +554,9 @@ Lokální režim zachovává ruční postup s rolemi níže.
    `chatterbox-mcp` (hodnota `MCP_AUDIENCE`).
 2. **Client authentication:** vypnuto. Vypněte veškeré autentizační toky:
    do tohoto klienta se nikdo nepřihlašuje; nese pouze role.
-3. **Roles → Create role**, osmkrát: `knowledge:read`,
+3. **Roles → Create role**, pro každé oprávnění, které chcete používat: `knowledge:read`,
    `transcripts:read`, `summaries:read`, `tasks:read`, `tasks:write`,
-   `mail:read`, `knowledge:curate`, `recordings:organize`.
+   `mail:read`, `knowledge:curate`, `recordings:organize`, `profiles:manage`.
 4. Přiřaďte role uživatelům či skupinám, kteří mohou danou oblast využívat
    (**Role mapping → Assign role → Filter by clients**).
 
@@ -544,7 +585,7 @@ přístupovém logu.
 
 Token pak obsahuje role, které má uživatel **a zároveň** které povoluje účel klienta.
 Například poznámková aplikace, která má vyhledávat pouze v
-shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech osm rolí.
+shrnutích, dostane pouze `summaries:read`, i když uživatel vlastní všech devět rolí.
 
 </details>
 
@@ -670,7 +711,7 @@ konektorem i kontrolami.
 
 Účty nejsou nikdy vytvořeny z tokenu: člověk se musí nejdřív alespoň
 jednou přihlásit do aplikace Klepna, než jeho AI klient může server volat.
-Token bez kteréhokoliv z osmi oprávnění dostane 403 "This token carries no
+Token bez kteréhokoliv z těchto oprávnění dostane 403 "This token carries no
 Klepna MCP permission". Pozastavený účet, klient mimo `MCP_ALLOWED_CLIENTS`,
 servisní účet bez zapnuté Organizace, klient, kterého veřejný vstup
 neobsluhuje, a klient bez svého klíče konektoru dostanou 403
@@ -783,10 +824,11 @@ V obou režimech:
   `knowledge:read`.
 - Volání nástroje, který oprávnění tokenu nepokrývají, odpoví 403 s
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="<permissions>"`.
-  Metadata zdroje uvádějí `openid` a osm oprávnění v
-  `scopes_supported`; vytvořte rozsah oprávnění klienta s názvem každého
-  oprávnění, takže klient, který o ně požádá, dostane ta, která mít smí,
-  a zbytek realm odmítne (`invalid_scope`).
+  Metadata zdroje uvádějí `openid` a názvy oprávnění v `scopes_supported`.
+  Oprávnění `profiles:manage` uvádějí, pokud ho mezi klientskými rozsahy
+  zveřejňuje vydavatel. První přihlášení dál požaduje `openid`. V režimu IdP
+  připojte `profiles:manage` jako výchozí rozsah klientům, kteří mají nástroje
+  dostat bez výslovného požadavku na tento rozsah.
 
 <span id="limits-and-audit" />
 

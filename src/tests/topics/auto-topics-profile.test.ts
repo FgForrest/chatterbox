@@ -14,6 +14,12 @@ vi.mock("@/db/queries/async-jobs", () => ({
     delayBehindBacklog: vi.fn(),
     enqueueJob: mocks.enqueueJob,
     getActiveJob: mocks.getActiveJob,
+    pipelineJobTransaction: (run: (tx: object) => Promise<unknown>) => run({}),
+}));
+vi.mock("@/db/queries/trim-state", () => ({ lockTrimRecording: vi.fn() }));
+vi.mock("@/lib/profiles/automatic", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    mayEnqueueAutomaticStepInTx: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/env", () => ({
     env: { AUTO_SUMMARY_RATE_LIMIT_PER_HOUR: 20 },

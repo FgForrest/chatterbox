@@ -39,7 +39,7 @@ Chatterbox never sees a password. Keycloak never sees what Claude asks.
 ## Before you start
 
 - The [external MCP server](./mcp) works on your internal network:
-  `MCP_AUDIENCE` set, the `chatterbox-mcp` resource client with its eight
+  `MCP_AUDIENCE` set, the `chatterbox-mcp` resource client with its needed
   roles in place, and people holding the roles they should have.
 - Keycloak 26.6 or later is recommended; Chatterbox's tests run against
   26.6.4. The realm's discovery document and token endpoint must be
@@ -72,16 +72,20 @@ In the realm's admin console, **Clients → Create client**:
    them as audiences, to every token Claude holds.
 6. **Client scopes → `claude-dedicated` → Scope:** turn **Full scope
    allowed** off, then **Assign role** and pick the `chatterbox-mcp` roles
-   Claude may carry. All eight let each person's own roles decide; leave
+   Claude may carry. Allowing all nine lets each person's own roles decide; leave
    out `tasks:write` if Claude should never change a task,
-   `knowledge:curate` if it should never propose or apply changes to the Almanac, and
-   `recordings:organize` if it should not look over people's own recordings
-   and propose or change how they are ordered.
+   `knowledge:curate` if it should never propose or apply changes to the Almanac,
+   `recordings:organize` if it should not organize recordings, and
+   `profiles:manage` if it should not read or manage processing profiles.
 7. **Credentials:** copy the **Client secret** for the Claude Owner.
 8. Optional: **Settings → Login settings → Consent required** on. The
    realm then asks each person once whether to let Claude in. It is a
    courtesy, not a control: Keycloak does not ask again and does not show
    which Claude account receives the access.
+
+Step 6 describes `AUTHZ_MODE=local`. With `AUTHZ_MODE=idp`, no permission
+uses a role: attach an OIDC client scope of the same name for each one Claude
+may carry, as described in [Keycloak setup](./mcp#keycloak-setup).
 
 ### `claude-code`, for Claude Code
 
@@ -296,7 +300,7 @@ and `mcp_access_log` has a `denied` row with the person's `sub`.
 | Reason | Meaning | Fix |
 | --- | --- | --- |
 | `no-account` | The person has never signed in to Chatterbox. | They sign in to Chatterbox once, then connect again. |
-| `no-roles` | The token carries none of the eight roles. | Give the person a role on `chatterbox-mcp`, and the client its scope mapping. |
+| `no-roles` | The token carries none of the MCP roles. | Give the person a role on `chatterbox-mcp`, and the client its scope mapping. |
 | `client-not-allowed` | The client is not in `MCP_ALLOWED_CLIENTS`. | Add it. |
 | `client-not-public` | A client outside `MCP_PUBLIC_CLIENTS` came through the public entrance. | Expected for `claude-code` from outside; add a personal client you forgot. |
 | `connector-key` | `X-API-Key` is missing or wrong. | Check the connector's request header; re-add the connector. |
@@ -353,7 +357,7 @@ its audience, and a sign-in for another server's URL is refused with
 `invalid_target`. Refreshed tokens and requests without `resource` (the
 realm's other applications, service accounts) keep `chatterbox-mcp`, which
 Chatterbox still accepts. Requests without `resource` are not affected.
-Known on Keycloak 26.6.4: a person without any of the eight roles gets a
+Known on Keycloak 26.6.4: a person without any of the MCP roles gets a
 Keycloak server error when connecting, instead of Chatterbox's 403. Try it
 on a test realm first; the end-to-end stack has an override for it (see
 [Trying it locally](./mcp#trying-it-locally)).
@@ -387,7 +391,10 @@ on a test realm first; the end-to-end stack has an override for it (see
   in Chatterbox, or Claude states that the person explicitly agreed;
   Chatterbox [cannot check that](mcp#deciding-through-the-client). People can block single
   tools in Claude (**Customize → Connectors →** the connector), and you
-  can leave `tasks:write` out of the `claude` client's scope.
+  can leave `tasks:write` out of the `claude` client's scope. With
+  `profiles:manage`, Claude can also save a profile or folder default directly
+  after stating the person's explicit consent. Provider configuration stays
+  in Chatterbox settings.
 - **Anthropic holds the tokens.** Claude stores each person's tokens on
   Anthropic's side. They are good only for Chatterbox, the access token for
   15 minutes, and the refresh token works only with the client's secret,

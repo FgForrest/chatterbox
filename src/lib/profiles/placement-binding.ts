@@ -1,21 +1,33 @@
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { db } from "@/db";
+import { settleTerminalJobInTx } from "@/db/queries/async-jobs";
 import { lockProfileRevisionInTx } from "@/db/queries/profile-revision-guard";
+import {
+    placementVisibleCondition,
+    restrictedMemberCondition,
+} from "@/db/queries/restricted-folders";
 import {
     asyncJobs,
     chatterItems,
     itemProcessing,
+    learnRuns,
+    processingProfiles,
     recordingFolderAssignments,
     recordingFolders,
 } from "@/db/schema";
 import { AppError, ErrorCode } from "@/lib/errors";
+import { releaseAutoLearnHoldInTx } from "@/lib/learn/auto-learn";
 import { LEARN_JOB_KIND } from "@/lib/learn/learn-job";
-import type { ProfileStepName } from "@/lib/pipeline/types";
+import type { PhaseRecord, ProfileStepName } from "@/lib/pipeline/types";
+import { stepIsAutomatic } from "@/lib/profiles/automatic";
+import { loadItemProfileRevision } from "@/lib/profiles/resolve";
 import {
     resolveChannelDefaultProfile,
     resolveProfileForPlacements,
 } from "@/lib/profiles/resolve-for-placement";
+import type { ProfileSettings } from "@/lib/profiles/settings";
 import { TITLE_JOB_KIND } from "@/lib/recordings/title-job";
+import { TRIM_JOB_KIND } from "@/lib/recordings/trim-job";
 import { recordingJobSubject } from "@/lib/sharing/view";
 import { SUMMARY_JOB_KIND } from "@/lib/summary/summary-job";
 import { TOPICS_JOB_KIND } from "@/lib/topics/topics-job";
@@ -29,23 +41,31 @@ const JOB_STEPS: Record<string, ProfileStepName> = {
     [TITLE_JOB_KIND]: "title",
     [TRANSCRIPTION_JOB_KIND]: "transcribe",
     [LEARN_JOB_KIND]: "learn",
+    [TRIM_JOB_KIND]: "trim",
 };
 
 /** Bind future steps to the current placement while the caller holds the item lock. */
 export async function bindPlacementProfileInTx(
     tx: Tx,
-    input: { itemId: string; ownerUserId: string; orgUserId: string },
+    input: {
+        itemId: string;
+        ownerUserId: string;
+        orgUserId: string;
+        canReadRestricted?: boolean;
+        destinationFolderId?: string;
+        preserveFolderChoice?: boolean;
+        withdrawal?: boolean;
+    },
 ): Promise<void> {
+    const ownedProcessing = and(
+        eq(itemProcessing.itemId, input.itemId),
+        eq(itemProcessing.userId, input.ownerUserId),
+        eq(itemProcessing.view, "private"),
+    );
     const [processing] = await tx
         .select()
         .from(itemProcessing)
-        .where(
-            and(
-                eq(itemProcessing.itemId, input.itemId),
-                eq(itemProcessing.userId, input.ownerUserId),
-                eq(itemProcessing.view, "private"),
-            ),
-        )
+        .where(ownedProcessing)
         .for("update")
         .limit(1);
     if (!processing) return;
@@ -73,6 +93,21 @@ export async function bindPlacementProfileInTx(
         .select({
             folderId: recordingFolders.id,
             ownerId: recordingFolders.userId,
+            withheld: recordingFolderAssignments.withheld,
+            restrictedAt: recordingFolders.restrictedAt,
+            restrictingAt: recordingFolders.restrictingAt,
+            visible: sql<boolean>`coalesce(${and(
+                placementVisibleCondition({
+                    userId: input.ownerUserId,
+                    isCurator: input.canReadRestricted ?? false,
+                }),
+                input.canReadRestricted
+                    ? undefined
+                    : or(
+                          isNull(recordingFolders.restrictingAt),
+                          restrictedMemberCondition(input.ownerUserId),
+                      ),
+            )}, false)`,
         })
         .from(recordingFolderAssignments)
         .innerJoin(
@@ -83,13 +118,6 @@ export async function bindPlacementProfileInTx(
             and(
                 eq(recordingFolderAssignments.itemId, input.itemId),
                 eq(recordingFolderAssignments.userId, input.ownerUserId),
-                or(
-                    eq(recordingFolders.userId, input.ownerUserId),
-                    and(
-                        eq(recordingFolderAssignments.withheld, false),
-                        isNull(recordingFolders.restrictedAt),
-                    ),
-                ),
                 inArray(recordingFolders.userId, [
                     input.ownerUserId,
                     input.orgUserId,
@@ -106,8 +134,7 @@ export async function bindPlacementProfileInTx(
                 .map((row) => row.folderId),
             view: "private",
             executor: tx,
-            // These placements are owned or open; restricted Organization defaults never apply.
-            isCurator: false,
+            isCurator: input.canReadRestricted ?? false,
             organizationUserId: input.orgUserId,
             ignoreItemAssignment: true,
             seedProfiles: false,
@@ -119,41 +146,107 @@ export async function bindPlacementProfileInTx(
         )
             return;
     }
-    const shared = placements.some((row) => row.ownerId === input.orgUserId);
-    if (!shared && !categorized.placementProfile) return;
+    const previous = categorized.placementProfile ?? {
+        profileId: processing.profileId,
+        profileRevisionId: processing.profileRevisionId,
+        manualOnly: processing.manualOnly,
+    };
+    const organizationPlacements = placements.filter(
+        (row) => row.ownerId === input.orgUserId,
+    );
+    const open = organizationPlacements.filter(
+        (row) => !row.withheld && !row.restrictedAt && !row.restrictingAt,
+    );
+    const destination = organizationPlacements.find(
+        (row) => row.folderId === input.destinationFolderId,
+    );
+    const shared = open.length > 0;
+    if (
+        !destination &&
+        !shared &&
+        organizationPlacements.some((row) => !row.visible)
+    )
+        return;
+
+    const resolveAsOrganization = Boolean(destination || shared);
+    const folderIds = destination
+        ? [destination.folderId]
+        : (shared ? open : placements)
+              .filter((row) => row.visible)
+              .map((row) => row.folderId);
+    if (
+        !resolveAsOrganization &&
+        !organizationPlacements.length &&
+        !input.withdrawal &&
+        !categorized.placementProfile
+    )
+        return;
+
+    if (categorized.profileSource === "folder" && input.preserveFolderChoice)
+        return;
+
     const resolution = await resolveProfileForPlacements({
         ownerUserId: input.ownerUserId,
         itemId: input.itemId,
         channel: item.kind,
-        folderIds: placements
-            .filter(
-                (row) =>
-                    row.ownerId ===
-                    (shared ? input.orgUserId : input.ownerUserId),
-            )
-            .map((row) => row.folderId),
-        view: shared ? "org" : "private",
+        folderIds,
+        view: resolveAsOrganization ? "org" : "private",
         executor: tx,
-        isCurator: false,
+        isCurator: input.canReadRestricted ?? false,
         organizationUserId: input.orgUserId,
         ignoreItemAssignment: true,
         seedProfiles: false,
         throwOnUnavailable: false,
     });
-    if (shared && resolution.status !== "resolved") return;
+    const profileSource =
+        resolution.status === "resolved" ? resolution.source : undefined;
+    if (
+        resolveAsOrganization &&
+        profileSource !== "folder" &&
+        categorized.profileSource === "folder" &&
+        previous.profileId
+    ) {
+        const [organizationProfile] = await tx
+            .select({ id: processingProfiles.id })
+            .from(processingProfiles)
+            .where(
+                and(
+                    eq(processingProfiles.id, previous.profileId),
+                    eq(processingProfiles.ownerUserId, input.orgUserId),
+                    eq(processingProfiles.scope, "organization"),
+                ),
+            )
+            .limit(1);
+        if (organizationProfile) return;
+    }
+    const withdrawing = input.withdrawal && !organizationPlacements.length;
+    if (resolution.status !== "resolved" && !withdrawing) return;
+    if (!resolveAsOrganization && !withdrawing && profileSource !== "folder")
+        return;
+
+    const profileOwnerUserId =
+        resolution.status === "resolved"
+            ? resolution.profile.ownerUserId
+            : null;
     const placementProfile =
         resolution.status === "resolved" && resolution.profile.currentRevisionId
             ? {
                   profileId: resolution.profile.id,
-                  profileRevisionId: resolution.profile.currentRevisionId,
+                  profileRevisionId:
+                      profileSource === "folder" &&
+                      categorized.profileSource === "folder" &&
+                      previous.profileId === resolution.profile.id &&
+                      previous.profileRevisionId
+                          ? previous.profileRevisionId
+                          : resolution.profile.currentRevisionId,
                   manualOnly: resolution.manualOnly,
               }
             : undefined;
-    if (placementProfile && resolution.status === "resolved") {
+    if (placementProfile && profileOwnerUserId) {
         try {
             await lockProfileRevisionInTx(
                 tx,
-                resolution.profile.ownerUserId,
+                profileOwnerUserId,
                 placementProfile.profileRevisionId,
             );
         } catch (error) {
@@ -172,48 +265,66 @@ export async function bindPlacementProfileInTx(
             return;
         }
     }
-    const oldRevision =
-        categorized.placementProfile?.profileRevisionId ??
-        processing.profileRevisionId ??
-        (
-            await resolveChannelDefaultProfile({
-                ownerUserId: input.ownerUserId,
-                channel: item.kind,
-                view: "private",
-                seedProfiles: false,
-                throwOnUnavailable: false,
-                executor: tx,
-                organizationUserId: input.orgUserId,
-            })
-        )?.currentRevisionId;
-    const heldProfiles = { ...categorized.heldProfiles };
     const jobs = await tx
-        .select({ id: asyncJobs.id, kind: asyncJobs.kind })
+        .select({
+            id: asyncJobs.id,
+            kind: asyncJobs.kind,
+            status: asyncJobs.status,
+            payload: asyncJobs.payload,
+        })
         .from(asyncJobs)
         .where(
             and(
                 eq(asyncJobs.userId, input.ownerUserId),
-                eq(
-                    asyncJobs.subjectId,
+                inArray(asyncJobs.subjectId, [
                     recordingJobSubject(input.itemId, "private"),
-                ),
+                    recordingJobSubject(input.itemId, "org"),
+                ]),
                 inArray(asyncJobs.status, ["pending", "processing"]),
                 inArray(asyncJobs.kind, Object.keys(JOB_STEPS)),
             ),
-        );
-    const activeJobIds = new Set(jobs.map((job) => job.id));
-    for (const step of Object.values(JOB_STEPS)) {
-        const held = heldProfiles[step];
-        if (held && !activeJobIds.has(held.jobId)) delete heldProfiles[step];
-    }
+        )
+        .orderBy(asyncJobs.id)
+        .for("update");
+    const oldRevision =
+        previous.profileRevisionId ??
+        (jobs.some((job) => job.status === "processing")
+            ? (
+                  await resolveChannelDefaultProfile({
+                      ownerUserId: input.ownerUserId,
+                      channel: item.kind,
+                      view: "private",
+                      seedProfiles: false,
+                      throwOnUnavailable: false,
+                      executor: tx,
+                      organizationUserId: input.orgUserId,
+                  })
+              )?.currentRevisionId
+            : undefined);
+    const newRevision =
+        placementProfile?.profileRevisionId ?? processing.profileRevisionId;
+    const newSettings =
+        placementProfile && resolution.status === "resolved"
+            ? newRevision === resolution.profile.currentRevisionId
+                ? resolution.profile.settings
+                : (
+                      await loadItemProfileRevision({
+                          itemId: input.itemId,
+                          ownerUserId: input.ownerUserId,
+                          revisionId: placementProfile.profileRevisionId,
+                          executor: tx,
+                      })
+                  ).settings
+            : undefined;
+    const heldProfiles: NonNullable<PhaseRecord["heldProfiles"]> = {};
     for (const job of jobs) {
         const step = JOB_STEPS[job.kind];
-        if (step && oldRevision && heldProfiles[step]?.jobId !== job.id) {
-            heldProfiles[step] = {
-                jobId: job.id,
-                profileRevisionId: oldRevision,
-            };
-        }
+        if (!step || job.status !== "processing") continue;
+        const held = categorized.heldProfiles?.[step];
+        const revision =
+            held?.jobId === job.id ? held.profileRevisionId : oldRevision;
+        if (revision && revision !== newRevision)
+            heldProfiles[step] = { jobId: job.id, profileRevisionId: revision };
     }
     await tx
         .update(itemProcessing)
@@ -227,20 +338,129 @@ export async function bindPlacementProfileInTx(
                 : {}),
             phases: {
                 ...phases,
+                ...(phases.trim &&
+                newRevision &&
+                jobs.some(
+                    (job) =>
+                        job.id === phases.trim?.jobId &&
+                        job.status === "pending",
+                )
+                    ? {
+                          trim: {
+                              ...phases.trim,
+                              profileRevisionId: newRevision,
+                          },
+                      }
+                    : {}),
                 categorize: {
                     ...categorized,
                     profileChoice: "placement",
+                    profileSource,
                     placementProfile,
                     heldProfiles,
                 },
             },
             updatedAt: new Date(),
         })
-        .where(
-            and(
-                eq(itemProcessing.itemId, input.itemId),
-                eq(itemProcessing.userId, input.ownerUserId),
-                eq(itemProcessing.view, "private"),
-            ),
-        );
+        .where(ownedProcessing);
+    await rebindPendingJobsInTx(
+        tx,
+        input,
+        jobs,
+        newRevision,
+        placementProfile?.manualOnly ?? false,
+        newSettings,
+    );
+}
+
+async function rebindPendingJobsInTx(
+    tx: Tx,
+    input: { itemId: string; ownerUserId: string; orgUserId: string },
+    jobs: Pick<
+        typeof asyncJobs.$inferSelect,
+        "id" | "kind" | "status" | "payload"
+    >[],
+    revisionId: string | null,
+    manualOnly: boolean,
+    settings: ProfileSettings | undefined,
+): Promise<void> {
+    const disabledReason = (step: ProfileStepName) =>
+        manualOnly
+            ? "manual_only"
+            : settings && !stepIsAutomatic(settings, step)
+              ? "profile_off"
+              : undefined;
+    for (const job of jobs) {
+        if (job.status !== "pending" || job.payload.trigger === "manual")
+            continue;
+        const step = JOB_STEPS[job.kind];
+        if (!step) continue;
+        const reason = disabledReason(step);
+        if (
+            job.kind === LEARN_JOB_KIND &&
+            typeof job.payload.runId === "string"
+        ) {
+            const runWhere = and(
+                eq(learnRuns.id, job.payload.runId),
+                eq(learnRuns.jobId, job.id),
+                eq(learnRuns.userId, input.ownerUserId),
+                eq(learnRuns.itemId, input.itemId),
+                eq(learnRuns.trigger, "auto"),
+                inArray(learnRuns.status, ["queued", "running"]),
+            );
+            if (reason) {
+                const now = new Date();
+                const [run] = await tx
+                    .update(learnRuns)
+                    .set({
+                        status: "failed",
+                        errorCode: reason,
+                        finishedAt: now,
+                        updatedAt: now,
+                    })
+                    .where(runWhere)
+                    .returning({ id: learnRuns.id });
+                if (!run) continue;
+            } else {
+                await tx
+                    .update(learnRuns)
+                    .set({
+                        profileRevisionId: revisionId,
+                        updatedAt: new Date(),
+                    })
+                    .where(runWhere);
+            }
+        } else if (
+            !reason &&
+            revisionId &&
+            typeof job.payload.profileRevisionId === "string" &&
+            job.payload.profileRevisionId !== revisionId
+        ) {
+            await tx
+                .update(asyncJobs)
+                .set({
+                    payload: { ...job.payload, profileRevisionId: revisionId },
+                    updatedAt: new Date(),
+                })
+                .where(
+                    and(
+                        eq(asyncJobs.id, job.id),
+                        eq(asyncJobs.userId, input.ownerUserId),
+                    ),
+                );
+        }
+        if (reason) {
+            await settleTerminalJobInTx(tx, {
+                jobId: job.id,
+                cancelForUserId: input.ownerUserId,
+                status: "failed",
+                code: reason,
+                result: { outcome: { kind: "skipped", reason } },
+            });
+        }
+    }
+    if (disabledReason("learn"))
+        await releaseAutoLearnHoldInTx(tx, input.itemId, input.orgUserId, {
+            ownerUserId: input.ownerUserId,
+        });
 }

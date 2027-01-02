@@ -652,10 +652,7 @@ describe("CategorizePanel", () => {
         expect(fetchMock).toHaveBeenCalledWith(
             "/api/recordings/item-1/categorize",
             expect.objectContaining({
-                body: JSON.stringify({
-                    folderIds: ["sales"],
-                    profileId: "profile-2",
-                }),
+                body: JSON.stringify({ folderIds: ["sales"] }),
             }),
         );
     });
@@ -740,6 +737,21 @@ describe("CategorizePanel", () => {
         expect(screen.queryByText("Loading profile automation…")).toBeNull();
     });
 
+    it("transcribes with the already assigned profile without posting an override", () => {
+        const onTranscribe = vi.fn();
+        render(
+            <CategorizePanel
+                data={{ ...base, currentProfile: base.profiles[0] }}
+                kind="audio"
+                mode="folder"
+                profileDetails={details}
+                onTranscribe={onTranscribe}
+            />,
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Transcribe now" }));
+        expect(onTranscribe).toHaveBeenCalledWith(undefined);
+    });
+
     it("offers Transcribe now only for audio", () => {
         const onTranscribe = vi.fn();
         const { rerender } = render(
@@ -753,6 +765,7 @@ describe("CategorizePanel", () => {
         );
         fireEvent.click(screen.getByRole("button", { name: "Transcribe now" }));
         expect(onTranscribe).toHaveBeenCalledOnce();
+        expect(onTranscribe).toHaveBeenCalledWith("profile-1");
 
         rerender(
             <CategorizePanel
